@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from app import guard, mail, notify, obs, publishing, revocation, sync, vox
 from app.demo import keep
-from app.link.pgstore import forget_pending
+from app.link.pgstore import forget_commands, forget_pending
 from app.routes import lockdown as lockdown_route
 from app.config import settings
 from app.db import SystemSession
@@ -70,6 +70,9 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
         pruned = run_job("settings prune", publishing.prune)
         if pruned:
             log.info("settings: removed %d old version(s)", pruned)
+        old = run_job("old commands", lambda db: forget_commands(db, utcnow()))
+        if old:
+            log.info("link: removed %d old command(s)", old)
         forgotten = run_job("pending controllers", lambda db: forget_pending(db, utcnow()))
         if forgotten:
             log.info("link: forgot %d controller(s) never claimed", forgotten)

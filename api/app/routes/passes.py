@@ -10,10 +10,11 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -28,6 +29,10 @@ from app.throttle import Throttle
 router = APIRouter()
 VISITORS = "entry.visitors.manage"
 pass_throttle = Throttle(limit=30, window_s=60)
+# Ceilings on what a session can make the platform do (audit ENT-A-10): passes per person per hour (each one stores and sends settings to every
+# controller of the site), and pass mail per organization per day (the shared mail account's quota and name).
+issue_throttle = Throttle(limit=30, window_s=3600)
+mail_throttle = Throttle(limit=200, window_s=86400)
 
 
 def get_mailer() -> mail.Sender:          # overridden in tests
@@ -46,8 +51,8 @@ class PassIn(BaseModel):
     visitor_name: str = Field(min_length=1, max_length=128)
     visitor_email: Optional[str] = Field(default=None, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     group_id: uuid.UUID
-    valid_from: datetime
-    valid_to: datetime
+    valid_from: AwareDatetime          # with a time zone: a bare time would be a server error (audit ENT-A-11)
+    valid_to: AwareDatetime
 
 
 def view(p: VisitorPass, group: str, now: datetime) -> Dict[str, Any]:
@@ -55,6 +60,12 @@ def view(p: VisitorPass, group: str, now: datetime) -> Dict[str, Any]:
             "valid_from": p.valid_from.isoformat(), "valid_to": p.valid_to.isoformat(), "state": passes.state(p, now), "host": p.host_label,
             "created_at": p.created_at.isoformat(), "emailed": p.emailed_at is not None, "link": link(crypto.unseal(p.token_sealed)),
             "revoked_by": p.revoked_by_label or None}
+
+
+def _local(t: datetime, tz: Optional[str]) -> str:
+    """A time as the visitor will read it: in the site's time zone, which it names (ENT-A-11)."""
+    zone = ZoneInfo(tz or "UTC")
+    return f"{t.astimezone(zone):%a %b %d, %Y %H:%M} ({t.astimezone(zone).tzname()})"
 
 
 def _fail(e: passes.PassError) -> HTTPException:
@@ -81,6 +92,8 @@ def list_passes(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session 
 def issue(site_id: uuid.UUID, body: PassIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db),
           send: mail.Sender = Depends(get_mailer)) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, VISITORS)            # the person, checked in their own session first
+    if not issue_throttle.allow(str(ctx.who.id)):
+        raise problem({"code": "too_many", "detail": "Too many passes in the last hour: try again later"}, 429)
     name, email = " ".join(body.visitor_name.split()), (body.visitor_email or "")
     if not name:
         raise problem({"code": "invalid", "detail": "Give the visitor's name"})
@@ -97,9 +110,9 @@ def issue(site_id: uuid.UUID, body: PassIn, ctx: Ctx = Depends(tenant_ctx), db: 
         group = s.get(AccessGroup, p.group_id).name
         s.commit()
         send = mail.for_tenant(s, ctx.tenant_id, send)          # the demo organization: never mailed
-        if email:
+        if email and mail_throttle.allow(str(ctx.tenant_id)):     # past the day's ceiling: the pass stands, the host shares its link
             body_text = (f"{ctx.who.name or 'Your host'} made you a pass for {site.name}{f', {site.address}' if site.address else ''}.\n\n"
-                         f"From {p.valid_from:%a %b %d, %Y %H:%M} to {p.valid_to:%a %b %d, %Y %H:%M} (UTC).\n\nYour pass: {link(token)}\n")
+                         f"From {_local(p.valid_from, site.timezone)} to {_local(p.valid_to, site.timezone)}.\n\nYour pass: {link(token)}\n")
             try:
                 if send(email, f"Your pass for {site.name}", body_text):
                     p.emailed_at = _now()

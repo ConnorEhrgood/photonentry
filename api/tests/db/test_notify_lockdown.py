@@ -90,3 +90,24 @@ def test_a_site_with_some_doors_locked_down_names_them(client, world, link, db):
     box = Outbox()
     run(box)
     assert "(Side door)" in box.sent[0][2]
+
+
+def test_a_mail_service_that_fails_partway_sends_only_to_those_still_waiting(client, world, link, db):
+    """ENT-A-10: each recipient is recorded as their mail goes."""
+    setup_site(client, world, link)
+    emails(db, world)
+    lock(client, world)
+
+    class Flaky(Outbox):
+        broken = True
+
+        def __call__(self, to, subject, body):
+            if len(self.sent) == 2 and self.broken:
+                raise httpx.ConnectError("down")
+            self.sent.append((to, subject, body))
+            return self.result
+    box = Flaky()
+    assert run(box) == 0 and len(box.sent) == 2
+    box.broken = False
+    assert run(box) == 1
+    assert len(box.sent) == 4 and len({to for to, _, _ in box.sent}) == 4                  # nobody twice

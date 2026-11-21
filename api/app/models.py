@@ -431,6 +431,8 @@ class Lockdown(Base):
     end_commands: Mapped[List[str]] = mapped_column(JSONB, default=list)
     start_notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))   # mailed to the site's admins and operators (app/notify.py)
     end_notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    start_notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)     # who has had each notice (app/notify.py): never twice
+    end_notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)
 
 
 # ---- 6. commissioning (Step 6; ARCHITECTURE §7.2, §7.7) ----

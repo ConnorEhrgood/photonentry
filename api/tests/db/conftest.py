@@ -24,6 +24,7 @@ from app.models import Base
 from app.oidc import TokenVerifier
 from app.link import service
 from app.routes import cardholders, controllers, directory_notify
+from app.routes import passes as passes_route
 from tests.fake_directory import FakeDirectory
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -56,6 +57,8 @@ def clean(schema):
     cardholders.clash_throttle.hits.clear()
     controllers.claim_throttle.hits.clear()
     service.hello_throttle.hits.clear()
+    passes_route.issue_throttle.hits.clear()
+    passes_route.mail_throttle.hits.clear()
 
 
 @pytest.fixture()
@@ -92,7 +95,8 @@ def client(fake, link):
 
 
 def token_for(sub: str, **over) -> str:
-    claims = {"sub": sub, "iss": settings.oidc_issuer, "aud": settings.oidc_audience, "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}
+    claims = {"sub": sub, "iss": settings.oidc_issuer, "aud": settings.oidc_audience, "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+              "client_id": settings.oidc_web_client_id}
     claims.update(over)
     return jwt.encode(claims, KEY, algorithm="RS256")
 

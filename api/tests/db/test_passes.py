@@ -235,3 +235,18 @@ def test_a_controller_with_no_doors_gets_nothing(client, world, link):
     assert r.status_code == 201
     out = client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=auth("a-admin")).json()["controllers"]
     assert [c["controller_id"] for c in out] == [ids["controller"]]
+
+
+def test_pass_times_need_a_time_zone_and_the_mail_uses_the_sites(client, world, link, mailer, db):
+    """ENT-A-11: a time without a zone is refused (it was a server error), and the visitor reads the window in the site's time."""
+    ids = setup_site(client, world, link)
+    group = visitors_group(client, world, ids)
+    publish(client, world)
+    db.execute(text("UPDATE site SET timezone = 'America/New_York' WHERE id = :s"), {"s": world.a1})
+    db.commit()
+    r = client.post(f"/tenants/{world.a}/sites/{world.a1}/passes", headers=auth("a-op"), json={
+        "visitor_name": "V", "group_id": group, "valid_from": "2030-01-01T09:00:00", "valid_to": "2030-01-01T10:00:00"})
+    assert r.status_code == 422
+    assert issue(client, world, group, visitor_email="vera@example.com").status_code == 201
+    body = mailer.sent[-1][2]
+    assert "(EST)" in body or "(EDT)" in body

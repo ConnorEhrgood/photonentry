@@ -12,7 +12,7 @@ from app import access, rls
 from app.access import Grant
 from app.config import settings
 from app.db import SystemSession, get_db
-from app.models import Access, Person, utcnow
+from app.models import Access, Person, Tenant, utcnow
 from app.oidc import TokenError, TokenVerifier, default_verifier
 from app.sync import DirectoryFactory, resolve
 from app.throttle import Throttle
@@ -78,9 +78,10 @@ def _unauthorized() -> HTTPException:
 
 
 def another_app(claims: Dict[str, Any]) -> bool:
-    """Was the token issued to another app than PhotonEntry's web client? PhotonID names the client in `client_id` (access tokens) or `azp`."""
+    """Was the token issued to another app than PhotonEntry's web client? PhotonID names the client in `client_id` (access tokens) or `azp`.
+    A token that names no client is not ours either (audit 2026-11-17, XP-2): the claim must be there and equal."""
     client = claims.get("client_id") or claims.get("azp")
-    return bool(settings.oidc_web_client_id and client and client != settings.oidc_web_client_id)
+    return bool(settings.oidc_web_client_id and client != settings.oidc_web_client_id)
 
 
 def _person(authorization: Optional[str], db: Session, verifier: TokenVerifier, directory: Optional[DirectoryFactory], any_app: bool) -> Who:
@@ -167,6 +168,9 @@ def load_ctx(db: Session, who: Who, tenant_id: uuid.UUID) -> Optional[Ctx]:
     """The person's context in a tenant, or None if they have no live access there."""
     row = db.execute(select(Access).where(Access.person_id == who.id, Access.tenant_id == tenant_id)).scalar_one_or_none()
     if row is None or not access.is_active(Grant.from_row(row), utcnow()):
+        return None
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None or tenant.status == "removed":      # an archived organization keeps its access rows, not its use (audit ENT-A-9)
         return None
     return Ctx(who, tenant_id, Grant.from_row(row))
 

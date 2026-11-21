@@ -345,7 +345,8 @@ def test_unlock_from_an_intercom_call_and_its_events(world):
     assert local(w, "/v1/nothing")[0] == 404
 
     want = ["PhotonEntry/Intercom/Refused", "PhotonEntry/Intercom/Unlock", "PhotonEntry/Intercom/Tamper", "PhotonEntry/Intercom/CallStarted"]
-    until(lambda: all(t in topics(w, cid) for t in want), "the intercom's events in the cloud")
+    until(lambda: all(t in topics(w, cid) for t in want) and sum(e.data.get("Reason") == "no_call" for e in w.cloud.store.events(cid)) == 2,
+          "the intercom's events in the cloud")
     events = w.cloud.store.events(cid)
     assert [e.seq for e in events] == list(range(1, len(events) + 1))            # numbered with the controller's own, once, in order
     refused = [e for e in events if e.topic == "PhotonEntry/Intercom/Refused"]

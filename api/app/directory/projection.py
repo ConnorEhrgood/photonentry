@@ -15,7 +15,8 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from app.models import Access, Person, Site, SyncState, Tenant
+from app import audit
+from app.models import Access, Cardholder, Person, Site, SyncState, Tenant
 from app.roles import ROLES
 from photonid_directory_client.projection import Doc, Projection
 
@@ -86,7 +87,7 @@ class DbProjection(Projection):
         row.slug, row.former_slugs = doc.get("slug", ""), sorted(doc.get("former_slugs") or [])     # absent from a directory before 2026-11-13
         row.partner_id = _uuid(doc["partner_id"]) if doc.get("partner_id") else None
         row.products = sorted(doc.get("products") or [])
-        row.demo = bool(doc.get("demo"))                     # the demo organization (photon-suite DEMO.md); absent before 2026-11-14: false
+        row.demo = doc.get("demo") is True                     # the demo organization (photon-suite DEMO.md); absent before 2026-11-14: false
         # An archived organization is not ours to serve: its access is kept but the tenant is "removed" like one that lost its entitlement.
         row.status = {"active": "active", "suspended": "suspended"}.get(doc["status"], "removed")
         self.db.flush()
@@ -150,6 +151,12 @@ class DbProjection(Projection):
             pid = _uuid(key)
             self.db.execute(update(Person).where(Person.id == pid).values(active=False))
             self.db.execute(delete(Access).where(Access.person_id == pid))
+            # Someone removed from PhotonID has left: their card and PIN stop too, not only their sign-in (audit ENT-A-9). The cardholder is
+            # suspended and kept (an admin may lift it); the worker's sweep takes it to the doors (app/revocation.py).
+            for h in self.db.execute(select(Cardholder).where(Cardholder.person_id == pid, Cardholder.suspended.is_(False))).scalars().all():
+                h.suspended = True
+                audit.record(self.db, actor_id=None, actor_label="PhotonID directory", actor_source="platform", action="cardholder.suspend",
+                             tenant_id=h.tenant_id, target_type="cardholder", target_id=h.id, name=h.name, reason="removed from PhotonID")
         else:
             person, _, org = key.partition(":")
             self.db.execute(delete(Access).where(Access.person_id == _uuid(person), Access.tenant_id == _uuid(org)))

@@ -337,3 +337,33 @@ def test_an_organizations_slugs_reach_our_copy_and_me(fake, db, client):
     assert (t.slug, t.former_slugs) == ("cedar", ["cedar-works-llc", "cw"])
     me = client.get("/me", headers=auth("ann")).json()["tenants"][0]
     assert (me["slug"], me["former_slugs"]) == ("cedar", ["cedar-works-llc", "cw"])
+
+
+def test_someone_removed_from_photonid_loses_their_card_too(client, fake, world, db):
+    """ENT-A-9: removal suspends the cardholder linked to the person (audited), and the worker's sweep takes it to the doors."""
+    from app.models import AuditLog, Cardholder
+    from tests.db.conftest import auth
+    holder = client.post(f"/tenants/{world.a}/cardholders", headers=auth("a-admin"), json={"name": "Op", "person_id": str(world.pid("a-op"))}).json()
+    fake.remove_person(world.people["a-op"])
+    assert pull(fake).ok
+    db.expire_all()
+    assert db.get(Cardholder, uuid.UUID(holder["id"])).suspended is True
+    entry = db.execute(select(AuditLog).where(AuditLog.action == "cardholder.suspend")).scalar_one()
+    assert entry.actor_label == "PhotonID directory" and entry.detail["reason"] == "removed from PhotonID"
+
+
+def test_an_archived_organization_keeps_no_use(client, fake, world, db):
+    """ENT-A-9: an organization the directory archived ('removed') is refused even where access rows remain."""
+    from sqlalchemy import text as sql
+    from tests.db.conftest import auth
+    assert client.get(f"/tenants/{world.a}/sites", headers=auth("a-owner")).status_code == 200
+    db.execute(sql("UPDATE tenant SET status = 'removed' WHERE id = :t"), {"t": world.a})
+    db.commit()
+    assert client.get(f"/tenants/{world.a}/sites", headers=auth("a-owner")).status_code == 404
+
+
+def test_only_a_true_demo_flag_makes_a_demo_organization(fake, db):
+    """DEMO-10: a non-empty string such as "false" is not the flag."""
+    yes, odd = fake.add_org("Demo", demo=True), fake.add_org("Odd", demo="false")
+    assert pull(fake).ok
+    assert db.get(Tenant, uuid.UUID(yes)).demo is True and db.get(Tenant, uuid.UUID(odd)).demo is False

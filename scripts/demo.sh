@@ -20,6 +20,13 @@ cd "$(dirname "$0")/.."
 CMD=${1:?usage: scripts/demo.sh build|seed|reset|remove|status <sim> [<entry>]}
 SIM=${2:?the demo simulator host (an SSH alias)}
 SIM_BASE=${DEMO_SIM_BASE:-/opt/photon/photonentry-demo}       # overridable for a test host
+# Never on a production host (audit DEMO-8): not the alias prod, not the host the stack runs on, not an alias that resolves to a known production
+# address (PROD_ADDRESSES, space-separated).
+PROD_ADDRESSES=${PROD_ADDRESSES:-144.202.2.169}
+sim_address=$(ssh -G "$SIM" 2>/dev/null | awk '$1 == "hostname" {print $2; exit}')
+if [ "$SIM" = prod ] || [ "$SIM" = "${3:-}" ] || { [ -n "$sim_address" ] && [[ " $PROD_ADDRESSES " == *" $sim_address "* ]]; }; then
+  echo "refusing: $SIM is a production host or the PhotonEntry host itself; the simulators run on a host of their own" >&2; exit 2
+fi
 ENTRY_BASE=${DEMO_ENTRY_BASE:-/opt/photon/photonentry}
 
 sim() {   # run a compose command for the simulators on <sim>

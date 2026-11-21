@@ -98,7 +98,8 @@ def test_another_apps_token_is_accepted_here_only(client, world):
     # The account app's token: our audience, its own client id.
     assert ask(client, world, client_id="account-app").status_code == 200
     assert client.get("/me", headers={"Authorization": f"Bearer {token_for('a-admin', client_id='account-app')}"}).status_code == 401
-    assert client.get("/me", headers={"Authorization": f"Bearer {token_for('a-admin', azp='account-app')}"}).status_code == 401
+    assert client.get("/me", headers={"Authorization": f"Bearer {token_for('a-admin', client_id=None, azp='account-app')}"}).status_code == 401
+    assert client.get("/me", headers={"Authorization": f"Bearer {token_for('a-admin', client_id=None)}"}).status_code == 401      # names no client (XP-2)
     assert client.get("/me", headers={"Authorization": f"Bearer {token_for('a-admin', client_id='entry-web')}"}).status_code == 200
     # Without our audience it is no token of ours at all, here too.
     assert ask(client, world, aud="someone-else", client_id="account-app").status_code == 401

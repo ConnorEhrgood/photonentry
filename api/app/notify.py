@@ -5,8 +5,8 @@ The worker sends them, never the request that locks the doors: a slow or failing
 its start and its end were mailed. Recipients: every active person with an email whose role **at that site** can start or end a lockdown
 (`entry.lockdown`: operators, admins, owners; partner staff included, they are the customer's admins too). A notice the worker could not send
 within an hour is marked and dropped (a late "locked down" email misleads more than none: the banner on every page still shows it). With no mail
-configured, nothing is sent and the notices are marked, so configuring mail later does not send old ones. If the mail service fails partway, the
-next pass sends that notice to everyone again: a few people may get it twice, which is better than someone not getting it.
+configured, nothing is sent and the notices are marked, so configuring mail later does not send old ones. Each recipient is recorded as their mail
+goes (audit 2026-11-17, ENT-A-10): if the mail service fails partway, the next pass sends the notice only to those who have not had it.
 """
 from __future__ import annotations
 
@@ -56,13 +56,22 @@ def message(db: Session, lk: Lockdown, ending: bool) -> Tuple[str, str]:
 def _send_all(db: Session, lk: Lockdown, ending: bool, send: mail.Sender, now: datetime) -> Optional[bool]:
     """True: sent (or nothing to send); None: mail is not configured; False: the mail service failed (try again next pass)."""
     subject, body = message(db, lk, ending)
+    done = list(lk.end_notified_to if ending else lk.start_notified_to)
     for email, _name in recipients(db, lk, now):
+        if email in done:
+            continue
         try:
             if send(email, subject, body) is None:
                 return None
         except httpx.HTTPError as e:
             log.warning("lockdown notice failed: %s", type(e).__name__)
             return False
+        done.append(email)
+        if ending:
+            lk.end_notified_to = list(done)
+        else:
+            lk.start_notified_to = list(done)
+        db.commit()
     return True
 
 

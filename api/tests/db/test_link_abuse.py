@@ -65,3 +65,42 @@ def test_controllers_never_claimed_are_forgotten_after_a_day(link, db):
     assert forget_pending(db, now + timedelta(seconds=CLAIM_TTL_S + 60)) == 1
     assert db.execute(select(Controller)).first() is None
     assert DEVICE["model"] == "AXIS A1610"
+
+
+def test_old_commands_are_forgotten_but_a_lockdowns_are_kept(client, world, link, db):
+    """ENT-A-10: the command table does not grow without bound."""
+    from app.link.pgstore import forget_commands
+    from tests.db.test_routes import setup_site
+    ids = setup_site(client, world, link)
+    client.post(f"/tenants/{world.a}/doors/{ids['front']}/action", headers=auth("a-op"), json={"action": "lock"})
+    client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("a-op"), json={"on": True, "reason": "Drill"})
+    now = datetime.now(timezone.utc)
+    assert forget_commands(db, now) == 0
+    assert forget_commands(db, now + timedelta(days=31)) == 1
+    assert {k for k, in db.execute(text("SELECT kind FROM link_command")).all()} == {"lockdown"}
+
+
+def test_passes_per_person_and_pass_mail_per_organization_have_ceilings(client, world, link, db):
+    """ENT-A-10."""
+    from app.routes import passes as route
+    from tests.db.test_passes import Mailer, issue, publish, visitors_group
+    from tests.db.test_routes import setup_site
+    m = Mailer()
+    client.app.dependency_overrides[route.get_mailer] = lambda: m
+    route.issue_throttle.hits.clear()
+    route.mail_throttle.hits.clear()
+    try:
+        ids = setup_site(client, world, link)
+        group = visitors_group(client, world, ids)
+        publish(client, world)
+        for _ in range(route.mail_throttle.limit):
+            route.mail_throttle.allow(world.a)
+        r = issue(client, world, group, visitor_email="v@example.com")
+        assert r.status_code == 201 and r.json()["emailed"] is False and m.sent == []        # the pass stands, unmailed
+        for _ in range(route.issue_throttle.limit - 1):
+            route.issue_throttle.allow(str(world.pid("a-op")))
+        assert issue(client, world, group).status_code == 429
+    finally:
+        client.app.dependency_overrides.pop(route.get_mailer, None)
+        route.issue_throttle.hits.clear()
+        route.mail_throttle.hits.clear()

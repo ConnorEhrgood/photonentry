@@ -266,6 +266,18 @@ def forget_pending(db: Session, now: datetime) -> int:
     return n
 
 
+COMMANDS_KEPT = timedelta(days=30)
+
+
+def forget_commands(db: Session, now: datetime) -> int:
+    """The worker: commands finished or expired more than 30 days ago (the audit trail keeps who sent what). A lockdown's are kept: its record
+    shows each door's answer."""
+    n = db.execute(delete(LinkCommand).where(LinkCommand.created_at < now - COMMANDS_KEPT, LinkCommand.kind.notin_(("lockdown", "lockdown_release")),
+                                              (LinkCommand.done.is_(True)) | (LinkCommand.expires_at < now))).rowcount
+    db.commit()
+    return n
+
+
 def new_command(kind: str, door: str, actor: str, now: datetime) -> Command:
     return Command(id=f"cmd_{secrets.token_hex(8)}", kind=kind, door=door, actor=actor, expires_at=now + timedelta(seconds=COMMAND_TTL_S[kind]))
 
