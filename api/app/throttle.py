@@ -48,6 +48,14 @@ class Throttle:
         q.append(now)
         return True
 
+    def full(self, key: str) -> bool:
+        """Whether `key` has used its whole window, without counting a hit."""
+        now = self.clock()
+        q = self.hits.get(key)
+        while q and now - q[0] > self.window_s:
+            q.popleft()
+        return bool(q) and len(q) >= self.limit
+
     def check(self, request: Request) -> None:
         if not self.allow(client_key(request)):
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts")

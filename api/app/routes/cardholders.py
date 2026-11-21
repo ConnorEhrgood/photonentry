@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -29,9 +29,26 @@ from app.deps import Ctx, require_somewhere
 from app.document import Card
 from app.models import Access, AccessGroup, Cardholder, CardholderGroup, Credential, utcnow
 from app.routes.common import log, not_found, problem, site_of
+from app.throttle import Throttle
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
 MAX_IMPORT_ROWS = 5000
+# "That card or PIN already belongs to someone" tells the asker that a PIN is in use somewhere in the organization (audit 2026-11-17, ENT-A-3).
+# Each such answer is in the audit trail, an import stops at the first one, and a person gets a few a day: then no card or PIN is checked.
+clash_throttle = Throttle(limit=10, window_s=86400)
+
+
+def _may_check_credentials(ctx: Ctx) -> None:
+    if clash_throttle.full(str(ctx.who.id)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many cards or PINs that were already taken today: try again tomorrow")
+
+
+def _clash(db: Session, ctx: Ctx, holder_id: Optional[uuid.UUID], kind: str, where: str) -> None:
+    """Record a clash (audit entry, in a transaction of its own so a refused request keeps it) and count it against the person."""
+    db.rollback()
+    clash_throttle.allow(str(ctx.who.id))
+    log(db, ctx, "credential.clash", target_type="cardholder", target_id=holder_id or "", kind=kind, where=where)
+    db.commit()
 
 
 class CardholderIn(BaseModel):
@@ -287,11 +304,13 @@ def add_credential(holder_id: uuid.UUID, body: CredentialIn, ctx: Ctx = Depends(
                    db: Session = Depends(get_db)) -> Dict[str, Any]:
     h = _holder(db, ctx, holder_id, "entry.credential.issue", change=True)
     _check_validity(body.valid_from, body.valid_to)
+    _may_check_credentials(ctx)
     c = _new_credential(ctx, h, body)
     db.add(c)
     try:
         db.flush()
     except IntegrityError:
+        _clash(db, ctx, holder_id, body.kind, "add")
         raise problem({"code": "credential_exists", "detail": "That card or PIN already belongs to someone in this organization"}, 409)
     log(db, ctx, "credential.issue", target_type="credential", target_id=c.id, cardholder=str(h.id), kind=c.kind, hint=c.hint)
     db.commit()
@@ -366,6 +385,8 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
         raise problem({"code": "bad_columns", "detail": f"Columns must include name and may be: {', '.join(sorted(COLUMNS))}"})
     groups = {g.name.lower(): g for g in db.execute(select(AccessGroup).where(AccessGroup.site_id == site.id)).scalars()}
     existing = {h.ref: h for h in db.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.ref.is_not(None))).scalars()}
+    if issue and headers & {"card_number", "pin"}:
+        _may_check_credentials(ctx)
     known_prints = set(db.execute(select(Credential.fingerprint).where(Credential.tenant_id == ctx.tenant_id)).scalars()) if issue else set()
 
     plan: List[Dict[str, Any]] = []
@@ -380,6 +401,10 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
             if planned["holder"] is not None:
                 _may_update(db, ctx, planned["holder"], bool(planned["credentials"]))
             plan.append(planned)
+        except Taken as e:
+            # Stop at the first card or PIN someone else holds: each such answer says a value is in use (ENT-A-3).
+            _clash(db, ctx, None, e.kind, f"import line {line}")
+            raise problem({"code": "invalid_rows", "problems": errors + [f"line {line}: {e}; nothing after this line was checked"]})
         except ValueError as e:
             errors.append(f"line {line}: {e}")
     if errors:
@@ -387,6 +412,9 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
     summary = {"rows": len(plan), "new": sum(1 for p in plan if p["holder"] is None), "updated": sum(1 for p in plan if p["holder"] is not None),
                "credentials": sum(len(p["credentials"]) for p in plan)}
     if body.dry_run:
+        if summary["credentials"]:
+            log(db, ctx, "cardholder.import_check", site_id=site.id, target_type="site", target_id=site.id, **summary)
+            db.commit()
         return {"dry_run": True, **summary}
     for p in plan:
         h = p["holder"]
@@ -406,6 +434,13 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
     log(db, ctx, "cardholder.import", site_id=site.id, target_type="site", target_id=site.id, **summary)
     db.commit()
     return {"dry_run": False, **summary}
+
+
+class Taken(ValueError):
+    """A card or PIN of the file that someone in the organization already holds."""
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 def _may_update(db: Session, ctx: Ctx, h: Cardholder, credentials: bool) -> None:
@@ -443,8 +478,11 @@ def _plan_row(row: Dict[str, str], groups: Dict[str, AccessGroup], existing: Dic
         raise ValueError("you may not issue credentials")
     for c in creds:
         _, fp, _ = _seal(c)
-        if fp in known_prints or fp in seen_prints:
-            raise ValueError(f"that {'card' if c.kind == 'card' else 'PIN'} already belongs to someone")
+        what = "card" if c.kind == "card" else "PIN"
+        if fp in seen_prints:
+            raise ValueError(f"that {what} is on another line of this file")
+        if fp in known_prints:
+            raise Taken(c.kind, f"that {what} already belongs to someone")
         seen_prints.add(fp)
     return {"name": name, "ref": ref, "email": row.get("email", ""), "holder": existing.get(ref) if ref else None,
             "groups": [groups[n] for n in names], "credentials": creds}

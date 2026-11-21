@@ -22,7 +22,7 @@ from app.link.service import Link
 from app.main import create_app
 from app.models import Base
 from app.oidc import TokenVerifier
-from app.routes import directory_notify
+from app.routes import cardholders, directory_notify
 from tests.fake_directory import FakeDirectory
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -52,6 +52,7 @@ def clean(schema):
         c.execute(text(f"TRUNCATE {', '.join(t.name for t in Base.metadata.sorted_tables)} RESTART IDENTITY CASCADE"))
     resolve_throttle.hits.clear()
     directory_notify.notify_throttle.hits.clear()
+    cardholders.clash_throttle.hits.clear()
 
 
 @pytest.fixture()
