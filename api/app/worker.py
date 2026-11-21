@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 
-from app import guard, mail, notify, obs, sync, vox
+from app import guard, mail, notify, obs, revocation, sync, vox
 from app.demo import keep
 from app.config import settings
 from app.db import SystemSession
@@ -27,6 +27,7 @@ TICK_S = 15
 PUBLISH_RETRY_S = 600
 VOX_SYNC_S = 3600
 DEMO_TRIM_S = 86400
+SWEEP_S = 300
 HEARTBEAT_FILE = os.environ.get("WORKER_HEARTBEAT_FILE", "/tmp/worker.ok")   # the container healthcheck reads its age
 
 
@@ -44,6 +45,14 @@ def run_job(what: str, job: Callable[[Any], Any]) -> Any:
 def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
     """One pass: whatever is due. `state` remembers when each job last ran."""
     now = clock()
+    stored = run_job("removals", lambda db: revocation.retry_pending(db, utcnow()))
+    if stored:
+        log.info("removals: %d site(s) stored for their controllers", stored)
+    if now - state.get("sweep", float("-inf")) >= SWEEP_S:
+        state["sweep"] = now
+        swept = run_job("removal sweep", lambda db: revocation.sweep(db, utcnow()))
+        if swept:
+            log.warning("removal sweep: %d site(s) still carried something taken away", swept)
     sent = run_job("guard", lambda db: sum(r.sent for r in guard.forward_all(db, guard.http_post, utcnow())))
     if sent:
         log.info("guard: sent %d event(s)", sent)

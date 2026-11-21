@@ -53,6 +53,7 @@ describe('people, changed', () => {
       [`GET ${T}/sites/s1/groups`]: [{ id: 'g1', name: 'Staff', rules: [] }], [`GET ${T}/sites/s2/groups`]: [],
       [`PATCH ${T}/cardholders/h1`]: (b: unknown) => ({ ...ann, ...(b as object) }), [`PUT ${T}/cardholders/h1/groups`]: { ...ann, suspended: true },
       [`GET ${T}/cardholders/h1/credentials`]: () => creds,
+      [`GET ${T}/cardholders/h1`]: () => ({ ...ann, doors: creds.length ? 'updating' : 'waiting' }),
       [`PATCH ${T}/cardholders/h1/credentials/k1`]: () => { creds = [{ ...creds[0], enabled: false }]; return creds[0] },
       [`DELETE ${T}/cardholders/h1/credentials/k1`]: () => { creds = []; return null },
     })
@@ -65,9 +66,12 @@ describe('people, changed', () => {
     expect(await within(dialog).findByText(/facility 7 …213/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Turn off' }))
     expect(await within(dialog).findByText('Turned off')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Reaching the doors')).toBeInTheDocument()          // turned off, not yet applied at the doors
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
     await user.click(within(dialog).getByRole('button', { name: 'Yes' }))
     expect(await within(dialog).findByText('None yet.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('Not at the doors yet')).toBeInTheDocument()
+    expect(within(dialog).getByText(/old settings still work there/)).toBeInTheDocument()
     await user.selectOptions(within(dialog).getByLabelText('Format'), 'w34')
     expect(within(dialog).queryByLabelText('Facility code')).not.toBeInTheDocument()
     await user.click(within(dialog).getByLabelText(/Suspended/))

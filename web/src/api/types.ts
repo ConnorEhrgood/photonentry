@@ -74,6 +74,8 @@ export interface Cardholder {
   valid_from: string | null
   valid_to: string | null
   groups: string[]
+  /** Whether the doors of the cardholder's sites have the newest settings: a suspension or a removed card works there only once `current`. */
+  doors?: 'current' | 'updating' | 'waiting'
 }
 
 export interface Credential {

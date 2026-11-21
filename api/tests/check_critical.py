@@ -37,6 +37,7 @@ CRITICAL = [
     "api/app/unlock.py",                # which doors a person may open from the app
     "api/app/routes/unlock.py",
     "api/app/consolefeed.py",           # what a PhotonConsole feed sees: one organization, never people
+    "api/app/revocation.py",            # taking access away at the doors without a publish
 ]
 
 data = json.load(open(sys.argv[1]))["files"]

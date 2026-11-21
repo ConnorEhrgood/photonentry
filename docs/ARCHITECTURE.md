@@ -334,6 +334,10 @@ FusionPBX staging exists already (Vox's CT 610).
 | **`entry-link`** (crashed, updating) | **Normal**: the controller decides alone | Wait | No | No: use a credential | Kept in the controller's event log (the last 30,000); backfilled when it returns |
 | **Controller power** | Battery or listed supply backup, then each lock goes to its **wired** state | — | — | — | Gap |
 
+- **Removals need no publish:** suspending a cardholder, shortening their validity, taking them out of a group, removing them, or turning off or
+  removing a card or PIN is sent at once to every site whose published settings carry them, without the admin's other drafts
+  (`app/revocation.py`). The People page says "Reaching the doors" until each controller has applied it, and "Not at the doors yet" while a
+  site cannot take new settings (the worker retries, and sweeps every site every five minutes so a removal is never lost).
 - **Revocation offline:** a credential revoked while a site is cut off stays valid there until it reconnects. The app shows unapplied changes
   per door ("Back door: not applied, offline since 14:02").
 - **A replaced controller** is claimed, and the cloud sends it the whole configuration; nothing on site is needed.

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import Ctx, tenant_ctx
 from app.document import Holiday, Rule, Window
-from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, Schedule, Site, SitePublication, utcnow
+from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, PendingRepublish, Schedule, Site, SitePublication, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app import publishing, sitedoc, templates
 
@@ -288,6 +288,7 @@ def publish(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = De
     """Compile the site for each of its controllers and store a new settings version wherever the settings changed. Nothing is stored when any
     controller's settings cannot be compiled: a site is published whole or not at all."""
     site = site_of(db, ctx, site_id, MANAGE)
+    publishing.lock_site(db, site.id)              # no pass or removal may store older settings in between (ENT-A-6)
     try:
         doc = sitedoc.build(db, site)
     except ValidationError as e:
@@ -307,6 +308,9 @@ def publish(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = De
         db.flush()
     except IntegrityError:
         raise problem({"code": "publish_conflict", "detail": "Someone published this site at the same moment: try again"}, 409)
+    pending = db.get(PendingRepublish, site.id)
+    if pending is not None:
+        db.delete(pending)                         # what was waiting to reach the doors is in this publish
     log(db, ctx, "site.publish", site_id=site.id, target_type="site", target_id=site.id,
         versions={o["controller_id"]: o["version"] for o in out if o["changed"]})
     db.commit()

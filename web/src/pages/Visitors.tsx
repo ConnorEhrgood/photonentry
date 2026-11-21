@@ -56,7 +56,12 @@ export function VisitorsPage() {
                   <td data-label="">{(p.state === 'active' || p.state === 'upcoming') && (
                     <ConfirmButton small label="Revoke" confirm="Revoke this pass now?" onConfirm={async () => {
                       setError(null)
-                      try { await api.post(`${base}/passes/${p.id}/revoke`); await list.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+                      try {
+                        const r = await api.post<{ doors?: string }>(`${base}/passes/${p.id}/revoke`)
+                        // Revoked all the same; the site's doors get it as soon as they can take new settings (retried every few seconds).
+                        if (r?.doors === 'waiting') setError('Revoked, but not at the doors yet: the site cannot take new settings right now. It is retried every few seconds.')
+                        await list.reload()
+                      } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
                     }} />
                   )}</td>
                 </tr>

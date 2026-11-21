@@ -518,3 +518,16 @@ class VisitorPass(Base):
     emailed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     revoked_by_label: Mapped[str] = mapped_column(String(200), default="")
+
+
+# ---- 8. removals that have not reached the doors yet (audit 2026-11-17, ENT-A-2; app/revocation.py) ----
+
+
+class PendingRepublish(Base):
+    """A site whose settings had to change (a card revoked, a cardholder suspended) but could not be stored for its controllers yet. The worker
+    tries again; the app shows the people concerned as not yet at the doors."""
+    __tablename__ = "pending_republish"
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    error: Mapped[str] = mapped_column(Text, default="")

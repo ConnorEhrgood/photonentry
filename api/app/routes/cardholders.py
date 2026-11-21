@@ -23,11 +23,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import crypto
-from app.db import get_db
+from app import crypto, revocation
+from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere
 from app.document import Card
-from app.models import Access, AccessGroup, Cardholder, CardholderGroup, Credential
+from app.models import Access, AccessGroup, Cardholder, CardholderGroup, Credential, utcnow
 from app.routes.common import log, not_found, problem, site_of
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
@@ -79,10 +79,26 @@ class CredentialPatch(BaseModel):
     valid_to: Optional[datetime] = None
 
 
-def holder_view(h: Cardholder, groups: List[uuid.UUID]) -> Dict[str, Any]:
+def holder_view(h: Cardholder, groups: List[uuid.UUID], doors: str = "current") -> Dict[str, Any]:
+    """`doors`: whether the controllers of the cardholder's sites have the newest settings (app/revocation.py `site_state`): `current`,
+    `updating` (sent, not applied yet) or `waiting` (not sent yet: the worker retries). A suspension or a revoked card works at the doors only once
+    this is `current`."""
     return {"id": str(h.id), "name": h.name, "ref": h.ref, "email": h.email, "person_id": str(h.person_id) if h.person_id else None,
             "suspended": h.suspended, "valid_from": h.valid_from.isoformat() if h.valid_from else None,
-            "valid_to": h.valid_to.isoformat() if h.valid_to else None, "groups": sorted(str(g) for g in groups)}
+            "valid_to": h.valid_to.isoformat() if h.valid_to else None, "groups": sorted(str(g) for g in groups), "doors": doors}
+
+
+def _view(db: Session, h: Cardholder, left: Set[uuid.UUID] = frozenset()) -> Dict[str, Any]:
+    """`left`: sites the cardholder has just left, whose doors are still to hear of it."""
+    members = _memberships(db, [h.id])[h.id]
+    states = revocation.site_state(db, {m.site_id for m in members} | set(left))
+    return holder_view(h, [m.group_id for m in members], revocation.worst(states.values()))
+
+
+def _take_away(ctx: Ctx, holder_ids: List[uuid.UUID]) -> None:
+    """After a change is committed: whatever it took away reaches the doors now, at every site that has the cardholder (app/revocation.py)."""
+    with SystemSession() as s:
+        revocation.take_away(s, ctx.tenant_id, holder_ids, ctx.who.id, utcnow())
 
 
 def credential_view(c: Credential) -> Dict[str, Any]:
@@ -158,7 +174,8 @@ def _check_validity(valid_from: Optional[datetime], valid_to: Optional[datetime]
 def list_cardholders(ctx: Ctx = Depends(require_somewhere("entry.cardholders.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     rows = db.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id).order_by(Cardholder.name)).scalars().all()
     members = _memberships(db, [h.id for h in rows])
-    return [holder_view(h, [m.group_id for m in members[h.id]]) for h in rows
+    states = revocation.site_state(db, {m.site_id for ms in members.values() for m in ms})
+    return [holder_view(h, [m.group_id for m in members[h.id]], revocation.worst(states[m.site_id] for m in members[h.id])) for h in rows
             if visible(ctx, {m.site_id for m in members[h.id]}, "entry.cardholders.view")]
 
 
@@ -179,8 +196,7 @@ def add_cardholder(body: CardholderIn, ctx: Ctx = Depends(require_somewhere("ent
 
 @router.get("/cardholders/{holder_id}")
 def get_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.cardholders.view")), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    h = _holder(db, ctx, holder_id)
-    return holder_view(h, _groups_of(db, [h.id])[h.id])
+    return _view(db, _holder(db, ctx, holder_id))
 
 
 @router.patch("/cardholders/{holder_id}")
@@ -199,7 +215,8 @@ def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Dep
         raise problem({"code": "ref_exists", "detail": "Another cardholder has that reference"}, 409)
     log(db, ctx, "cardholder.change", target_type="cardholder", target_id=h.id, fields=sorted(changes))
     db.commit()
-    return holder_view(h, _groups_of(db, [h.id])[h.id])
+    _take_away(ctx, [h.id])
+    return _view(db, h)
 
 
 @router.delete("/cardholders/{holder_id}", status_code=204)
@@ -217,6 +234,7 @@ def remove_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere
     db.delete(h)
     log(db, ctx, "cardholder.remove", target_type="cardholder", target_id=h.id, name=h.name)
     db.commit()
+    _take_away(ctx, [h.id])
 
 
 @router.put("/cardholders/{holder_id}/groups")
@@ -226,7 +244,7 @@ def set_groups(holder_id: uuid.UUID, body: GroupsIn, ctx: Ctx = Depends(require_
     h = _holder(db, ctx, holder_id)
     current = {m.group_id: m for m in db.execute(select(CardholderGroup).where(CardholderGroup.cardholder_id == h.id)).scalars()}
     wanted = set(body.group_ids)
-    added, removed = [], []
+    added, removed, left = [], [], set()
     for gid in wanted - set(current):
         g = db.get(AccessGroup, gid)
         if g is None or g.tenant_id != ctx.tenant_id:
@@ -236,11 +254,14 @@ def set_groups(holder_id: uuid.UUID, body: GroupsIn, ctx: Ctx = Depends(require_
         added.append(str(g.id))
     for gid in set(current) - wanted:
         ctx.need("entry.cardholders.manage", current[gid].site_id)
+        left.add(current[gid].site_id)
         db.delete(current[gid])
         removed.append(str(gid))
     log(db, ctx, "cardholder.groups", target_type="cardholder", target_id=h.id, added=sorted(added), removed=sorted(removed))
     db.commit()
-    return holder_view(h, sorted(wanted))
+    if removed:
+        _take_away(ctx, [h.id])
+    return _view(db, h, left)
 
 
 # ---- credentials ----
@@ -304,6 +325,7 @@ def patch_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, body: Crede
     _check_validity(c.valid_from, c.valid_to)
     log(db, ctx, "credential.change", target_type="credential", target_id=c.id, fields=sorted(changes))
     db.commit()
+    _take_away(ctx, [holder_id])
     return credential_view(c)
 
 
@@ -314,6 +336,7 @@ def revoke_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, ctx: Ctx =
     db.delete(c)
     log(db, ctx, "credential.revoke", target_type="credential", target_id=c.id, kind=c.kind, hint=c.hint)
     db.commit()
+    _take_away(ctx, [holder_id])
 
 
 # ---- bulk import ----

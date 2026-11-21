@@ -118,14 +118,10 @@ def revoke(site_id: uuid.UUID, pass_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx
         p = s.get(VisitorPass, pass_id)
         if p.site_id != site.id:
             raise not_found()
-        try:
-            passes.revoke(s, p, s.get(Site, site.id), by_id=ctx.who.id, by_label=ctx.who.label, actor_source=ctx.source, now=_now())
-        except passes.PassError as e:
-            s.rollback()
-            raise _fail(e)
+        doors = passes.revoke(s, p, s.get(Site, site.id), by_id=ctx.who.id, by_label=ctx.who.label, actor_source=ctx.source, now=_now())
         group = s.get(AccessGroup, p.group_id)
         s.commit()
-        return view(p, group.name if group else "", _now())
+        return {**view(p, group.name if group else "", _now()), "doors": doors}
 
 
 @router.get("/passes/v1/{token}")

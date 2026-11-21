@@ -18,6 +18,14 @@ function useAllGroups(sites: Site[] | null) {
   }, [api, current?.id, sites])
 }
 
+/** What the doors have of a person's last change: suspending someone, or removing or turning off a card, reaches the doors without a publish,
+ *  but only once each controller has applied it. */
+export function DoorsBadge({ doors }: { doors?: Cardholder['doors'] }) {
+  if (doors === 'updating') return <StatusBadge tone="info">Reaching the doors</StatusBadge>
+  if (doors === 'waiting') return <StatusBadge tone="error">Not at the doors yet</StatusBadge>
+  return null
+}
+
 /** The people who open doors (cardholders: PhotonEntry's own records), their groups and their cards and PINs. */
 export function PeoplePage() {
   const { api } = useAuth()
@@ -56,7 +64,7 @@ export function PeoplePage() {
                   </td>
                   <td data-label="Reference">{p.ref ?? ''}</td>
                   <td data-label="Groups">{p.groups.map((id) => { const g = groupName(id); return g ? (multi ? `${g.name} (${g.site.name})` : g.name) : null }).filter(Boolean).join(', ') || <span className="ph-hint">None</span>}</td>
-                  <td data-label="State">{p.suspended ? <StatusBadge tone="warning">Suspended</StatusBadge> : <StatusBadge tone="ok">Active</StatusBadge>}</td>
+                  <td data-label="State">{p.suspended ? <StatusBadge tone="warning">Suspended</StatusBadge> : <StatusBadge tone="ok">Active</StatusBadge>} <DoorsBadge doors={p.doors} /></td>
                 </tr>
               ))}
             </tbody>
@@ -126,13 +134,20 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
           </label>
         ))}
       </fieldset>
-      {saved && <label className="ph-check"><input type="checkbox" checked={suspended} onChange={(e) => setSuspended(e.target.checked)} /> Suspended (every card and PIN stops working)</label>}
+      {saved && <label className="ph-check"><input type="checkbox" checked={suspended} onChange={(e) => setSuspended(e.target.checked)} /> Suspended (their cards and PINs stop working once the doors have the change)</label>}
+      {saved && saved.doors && saved.doors !== 'current' && (
+        <p className="ph-hint" role="status"><DoorsBadge doors={saved.doors} />{' '}
+          {saved.doors === 'waiting' ? 'A site could not take the change yet; it is retried every few seconds. Until then the old settings still work there.'
+            : 'The change is on its way: the doors keep the old settings until their controller applies it.'}</p>
+      )}
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">
         <button className="ph-btn" disabled={!name.trim()} onClick={() => void save()}>{saved ? 'Save' : 'Add'}</button>
         <button className="ph-btn ph-btn-ghost" onClick={onClose}>Close</button>
       </div>
-      {saved && can('entry.credential.issue') && <Credentials holder={saved} />}
+      {saved && can('entry.credential.issue') && <Credentials holder={saved} onChanged={async () => {
+        setSaved(await api.get<Cardholder>(`/tenants/${t}/cardholders/${saved.id}`)); await onSaved()
+      }} />}
     </Modal>
   )
 }
@@ -140,7 +155,7 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
 const FORMATS = [{ key: 'h10301', label: '26-bit (facility + number)' }, { key: 'w34', label: '34-bit (intercom readers)' }, { key: 'raw', label: 'Raw number' }]
 
 /** A person's cards and PINs. A card number and a PIN are never shown again after they are entered: a card shows its last digits. */
-function Credentials({ holder }: { holder: Cardholder }) {
+function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () => Promise<void> }) {
   const { api } = useAuth()
   const { current } = useTenant()
   const base = `/tenants/${current!.id}/cardholders/${holder.id}/credentials`
@@ -170,8 +185,8 @@ function Credentials({ holder }: { holder: Cardholder }) {
           <li key={c.id} className="pe-item">
             {c.kind === 'card' ? <>Card {c.card_facility != null ? `facility ${c.card_facility} ` : ''}{c.hint}</> : 'PIN'}{' '}
             {c.enabled ? <StatusBadge tone="ok">Works</StatusBadge> : <StatusBadge tone="warning">Turned off</StatusBadge>}{' '}
-            <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void api.patch(`${base}/${c.id}`, { enabled: !c.enabled }).then(list.reload)}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
-            <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => api.del(`${base}/${c.id}`).then(list.reload)} />
+            <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void api.patch(`${base}/${c.id}`, { enabled: !c.enabled }).then(list.reload).then(onChanged)}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
+            <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => api.del(`${base}/${c.id}`).then(list.reload).then(onChanged)} />
           </li>
         ))}
         {list.data?.length === 0 && <li className="ph-hint">None yet.</li>}

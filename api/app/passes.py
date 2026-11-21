@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, crypto, publishing
 from app.document import SiteDocument
-from app.models import AccessGroup, Cardholder, CardholderGroup, Credential, Site, SitePublication, VisitorPass
+from app.models import AccessGroup, Cardholder, CardholderGroup, Credential, PendingRepublish, Site, SitePublication, VisitorPass
 
 MAX_DAYS = 31
 KEEP = timedelta(days=1)                 # a pass that ended is still sent for a day (the controller refuses it by its own clock)
@@ -58,6 +58,7 @@ def _holder(h: Cardholder, group: str, creds: List[Credential]) -> Dict[str, Any
 def republish(db: Session, site: Site, by: uuid.UUID, now: datetime) -> List[Dict[str, Any]]:
     """The site as last published, with today's passes and today's commissioned doors; stored for each controller whose settings changed.
     Used by passes and by commissioning (signing or voiding a record). Raises PassError."""
+    publishing.lock_site(db, site.id)               # before reading what was published (ENT-A-6)
     snap = db.get(SitePublication, site.id)
     if snap is None:
         raise PassError("not_published", "This site has never been published: an admin publishes it once, then passes can be issued", 409)
@@ -110,6 +111,7 @@ def _credential(db: Session, tenant_id: uuid.UUID, holder: Cardholder, kind: str
 def issue(db: Session, *, site: Site, group_id: uuid.UUID, visitor_name: str, visitor_email: str, valid_from: datetime, valid_to: datetime,
           host_id: uuid.UUID, host_label: str, actor_source: str, now: datetime, rnd: Random = secrets.randbelow) -> tuple:
     """Write the pass (in the system's session `db`), publish it, record it. Returns (pass, token). The caller commits."""
+    publishing.lock_site(db, site.id)
     group = db.get(AccessGroup, group_id)
     if group is None or group.site_id != site.id or not group.for_visitors:
         raise PassError("group_not_for_visitors", "Choose one of this site's access groups that admins opened to visitors")
@@ -140,17 +142,27 @@ def issue(db: Session, *, site: Site, group_id: uuid.UUID, visitor_name: str, vi
     return p, token
 
 
-def revoke(db: Session, p: VisitorPass, site: Site, *, by_id: uuid.UUID, by_label: str, actor_source: str, now: datetime) -> None:
-    """End a pass now: its cardholder is suspended (the controller refuses its PIN and card at once) and the site republished."""
+def revoke(db: Session, p: VisitorPass, site: Site, *, by_id: uuid.UUID, by_label: str, actor_source: str, now: datetime) -> str:
+    """End a pass now: its cardholder is suspended (the controller refuses its PIN and card at once) and the site republished. Returns "sent", or
+    "waiting" when the site cannot take new settings now: the pass is revoked all the same, and the worker sends it (audit ENT-A-8)."""
     if p.revoked_at is not None:
-        return
+        return "sent"
+    publishing.lock_site(db, site.id)
     p.revoked_at, p.revoked_by_label = now, by_label[:200]
     holder = db.get(Cardholder, p.cardholder_id)
     holder.suspended = True
     db.flush()
-    republish(db, site, by_id, now)
+    state = "sent"
+    try:
+        with db.begin_nested():
+            republish(db, site, by_id, now)
+    except PassError as e:
+        state = "waiting"
+        if db.get(PendingRepublish, site.id) is None:
+            db.add(PendingRepublish(site_id=site.id, tenant_id=site.tenant_id, since=now, error=e.detail[:500]))
     audit.record(db, actor_id=by_id, actor_label=by_label, actor_source=actor_source, action="pass.revoke", tenant_id=site.tenant_id,
-                 site_id=site.id, target_type="visitor_pass", target_id=p.id, visitor=p.visitor_name)
+                 site_id=site.id, target_type="visitor_pass", target_id=p.id, visitor=p.visitor_name, doors=state)
+    return state
 
 
 def state(p: VisitorPass, now: datetime) -> str:

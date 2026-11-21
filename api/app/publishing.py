@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.compiler.axis import CompileError, compile_controller
@@ -22,8 +22,15 @@ class PublishError(Exception):
         self.problems = problems
 
 
+def lock_site(db: Session, site_id: uuid.UUID) -> None:
+    """One writer of a site's settings at a time (audit 2026-11-17, ENT-A-6): an admin's publish, a pass, a commissioning sign-off and a removal
+    each take this before reading what was published, and hold it until their transaction ends (it can be taken again in the same one)."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext('publish:' || :s))"), {"s": str(site_id)})
+
+
 def store(db: Session, site: Site, doc: SiteDocument, created_by: Optional[uuid.UUID]) -> List[Dict[str, Any]]:
     """Each controller's {controller_id, version, changed}. Raises PublishError (nothing stored) when a controller's settings cannot be compiled."""
+    lock_site(db, site.id)
     controllers = db.execute(select(Controller).where(Controller.site_id == site.id, Controller.state != "pending")
                              .order_by(Controller.name)).scalars().all()
     compiled, problems = [], []

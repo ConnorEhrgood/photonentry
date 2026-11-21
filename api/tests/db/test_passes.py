@@ -204,11 +204,26 @@ def test_no_free_number_mail_not_configured_another_sites_pass_and_a_revoke_that
     client.app.dependency_overrides[route.get_mailer] = lambda: (lambda to, subject, body: None)       # no mail configured
     p = issue(client, world, group, visitor_email="vera@example.com").json()
     assert p["emailed"] is False
+    p2 = issue(client, world, group).json()
     assert client.post(f"/tenants/{world.a}/sites/{world.a2}/passes/{p['id']}/revoke", headers=auth("a-op")).status_code == 404
     from app.link.protocol import Inventory, InventoryDoor
     link.store.set_inventory(ids["controller"], Inventory(doors=[InventoryDoor(token="door1", access_points=["ap1in"])]))
+    # The site cannot take new settings now: the pass is revoked all the same, and the worker sends it once it can (audit ENT-A-8).
     r = client.post(f"/tenants/{world.a}/sites/{world.a1}/passes/{p['id']}/revoke", headers=auth("a-op"))
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "cannot_publish"
+    assert r.status_code == 200 and (r.json()["state"], r.json()["doors"]) == ("revoked", "waiting")
+    r2 = client.post(f"/tenants/{world.a}/sites/{world.a1}/passes/{p2['id']}/revoke", headers=auth("a-op"))
+    assert (r2.json()["state"], r2.json()["doors"]) == ("revoked", "waiting")                  # the site was already waiting
+    from app import revocation
+    with SystemSession() as s:
+        assert revocation.retry_pending(s, datetime.now(timezone.utc)) == 0                  # still cannot
+        assert revocation.site_state(s, [uuid.UUID(world.a1)]) == {uuid.UUID(world.a1): "waiting"}
+    from tests.db.test_routes import INVENTORY
+    link.store.set_inventory(ids["controller"], INVENTORY)
+    with SystemSession() as s:
+        assert revocation.retry_pending(s, datetime.now(timezone.utc)) == 1
+        assert revocation.site_state(s, [uuid.UUID(world.a1)]) == {uuid.UUID(world.a1): "updating"}
+    pin = next(c for c in latest(link, ids)["credentials"] if c["IdData"][0] == {"Name": "PIN", "Value": p["pin"]})
+    assert pin["Enabled"] is False
     assert route.get_mailer() is route.mail.send
 
 
