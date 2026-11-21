@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app import crypto
 from app.compiler.axis import CompileError, compile_controller
 from app.document import SiteDocument
 from app.link.pgstore import notify
@@ -20,6 +21,20 @@ class PublishError(Exception):
     def __init__(self, problems: List[str]) -> None:
         super().__init__("; ".join(problems))
         self.problems = problems
+
+
+PRUNE = text(
+    "DELETE FROM settings_version sv USING controller c WHERE sv.controller_id = c.id AND sv.version < LEAST("
+    "(SELECT max(s2.version) FROM settings_version s2 WHERE s2.controller_id = c.id) - 1, "
+    "CASE WHEN c.applied_version > 0 THEN c.applied_version ELSE 2147483647 END)")
+
+
+def prune(db: Session) -> int:
+    """The worker (system session): old settings versions are of no use, and each holds every card and PIN of its site. Keep each controller's
+    newest, the one before it, and the one it has applied (audit 2026-11-17, ENT-A-4). Returns how many went."""
+    n = db.execute(PRUNE).rowcount
+    db.commit()
+    return n
 
 
 def lock_site(db: Session, site_id: uuid.UUID) -> None:
@@ -48,11 +63,11 @@ def store(db: Session, site: Site, doc: SiteDocument, created_by: Optional[uuid.
     for c, settings in compiled:
         latest = db.execute(select(SettingsVersion).where(SettingsVersion.controller_id == c.id)
                             .order_by(SettingsVersion.version.desc()).limit(1)).scalar_one_or_none()
-        if latest is not None and latest.document == settings:
+        if latest is not None and crypto.open_json(latest.document) == settings:
             out.append({"controller_id": str(c.id), "version": latest.version, "changed": False})
             continue
         version = (latest.version if latest else 0) + 1
-        db.add(SettingsVersion(controller_id=c.id, version=version, tenant_id=site.tenant_id, site_id=site.id, document=settings,
+        db.add(SettingsVersion(controller_id=c.id, version=version, tenant_id=site.tenant_id, site_id=site.id, document=crypto.seal_json(settings),
                                created_by=created_by))
         notify(db, c.id)
         out.append({"controller_id": str(c.id), "version": version, "changed": True})

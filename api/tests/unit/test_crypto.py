@@ -17,3 +17,12 @@ def test_missing_keys_are_refused(monkeypatch):
     monkeypatch.setattr(settings, "fingerprint_key", "")
     with pytest.raises(RuntimeError, match="FINGERPRINT_KEY"):
         crypto.fingerprint("pin", "1234")
+
+
+def test_documents_are_sealed_and_old_rows_still_open():
+    doc = {"credentials": [{"pin": "482190"}], "b": 1}
+    stored = crypto.seal_json(doc)
+    assert set(stored) == {"sealed"} and "482190" not in stored["sealed"]
+    assert crypto.open_json(stored) == doc
+    assert crypto.open_json(doc) == doc                     # written before sealing
+    assert crypto.open_json({"sealed": "x", "other": 1}) == {"sealed": "x", "other": 1}

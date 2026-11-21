@@ -26,7 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import passes, publishing
+from app import crypto, passes, publishing
 from app.models import (Cardholder, CardholderGroup, Controller, Credential, PendingRepublish, SettingsVersion, Site, SitePublication,
                         VisitorPass)
 
@@ -133,21 +133,20 @@ def apply_site(db: Session, site_id: uuid.UUID, holder_ids: Optional[Set[uuid.UU
     site = db.get(Site, site_id)
     if snap is None or site is None:
         return None
-    doc = reduce_document(db, site_id, snap.document, holder_ids)
-    if doc == snap.document:
+    published = crypto.open_json(snap.document)
+    doc = reduce_document(db, site_id, published, holder_ids)
+    if doc == published:
         return None
-    snap.document = doc
+    snap.document = crypto.seal_json(doc)
     db.flush()
     return _republish(db, site, by, now)
 
 
 def sites_carrying(db: Session, tenant_id: uuid.UUID, holder_ids: Iterable[uuid.UUID]) -> List[uuid.UUID]:
     """The sites whose published settings name one of these cardholders."""
-    out: Set[uuid.UUID] = set()
-    for hid in holder_ids:
-        probe = [{"id": str(hid)}]
-        out |= set(db.execute(select(SitePublication.site_id).where(SitePublication.tenant_id == tenant_id,
-                                                                     SitePublication.document["cardholders"].contains(probe))).scalars())
+    wanted = {str(h) for h in holder_ids}
+    out = [snap.site_id for snap in db.execute(select(SitePublication).where(SitePublication.tenant_id == tenant_id)).scalars()
+           if wanted & {e["id"] for e in crypto.open_json(snap.document).get("cardholders", [])}]
     return sorted(out)
 
 

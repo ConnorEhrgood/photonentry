@@ -65,7 +65,7 @@ def republish(db: Session, site: Site, by: uuid.UUID, now: datetime) -> List[Dic
     passes = db.execute(select(VisitorPass).where(VisitorPass.site_id == site.id)).scalars().all()
     pass_holders = {p.cardholder_id for p in passes}
     over = ended_ids(db, site.id, now)
-    doc = dict(snap.document)
+    doc = dict(crypto.open_json(snap.document))
     groups = {g["id"] for g in doc.get("access_groups", [])}
     keep = [c for c in doc.get("cardholders", []) if uuid.UUID(c["id"]) not in pass_holders]
     live = [p for p in passes if p.cardholder_id not in over and str(p.group_id) in groups]

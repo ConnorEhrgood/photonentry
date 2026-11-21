@@ -20,7 +20,7 @@ from app.deps import Ctx, tenant_ctx
 from app.document import Holiday, Rule, Window
 from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, PendingRepublish, Schedule, Site, SitePublication, utcnow
 from app.routes.common import log, not_found, problem, site_of
-from app import publishing, sitedoc, templates
+from app import crypto, publishing, sitedoc, templates
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}")
 VIEW, MANAGE = "entry.view", "entry.config.manage"
@@ -300,10 +300,10 @@ def publish(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = De
     # What was published, for visitors' passes: they are published from it, never from an admin's unpublished changes (app/passes.py).
     snap = db.get(SitePublication, site.id)
     if snap is None:
-        db.add(SitePublication(site_id=site.id, tenant_id=site.tenant_id, document=doc.model_dump(mode="json"), published_by=ctx.who.id,
+        db.add(SitePublication(site_id=site.id, tenant_id=site.tenant_id, document=crypto.seal_json(doc.model_dump(mode="json")), published_by=ctx.who.id,
                                published_at=utcnow()))
     else:
-        snap.document, snap.published_by, snap.published_at = doc.model_dump(mode="json"), ctx.who.id, utcnow()
+        snap.document, snap.published_by, snap.published_at = crypto.seal_json(doc.model_dump(mode="json")), ctx.who.id, utcnow()
     try:
         db.flush()
     except IntegrityError:

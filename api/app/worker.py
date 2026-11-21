@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 
-from app import guard, mail, notify, obs, revocation, sync, vox
+from app import guard, mail, notify, obs, publishing, revocation, sync, vox
 from app.demo import keep
 from app.config import settings
 from app.db import SystemSession
@@ -28,6 +28,7 @@ PUBLISH_RETRY_S = 600
 VOX_SYNC_S = 3600
 DEMO_TRIM_S = 86400
 SWEEP_S = 300
+PRUNE_S = 3600
 HEARTBEAT_FILE = os.environ.get("WORKER_HEARTBEAT_FILE", "/tmp/worker.ok")   # the container healthcheck reads its age
 
 
@@ -59,6 +60,11 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
     notified = run_job("lockdown mail", lambda db: notify.notify_lockdowns(db, mail.send, utcnow()))
     if notified:
         log.info("lockdown mail: %d notice(s)", notified)
+    if now - state.get("prune", float("-inf")) >= PRUNE_S:
+        state["prune"] = now
+        pruned = run_job("settings prune", publishing.prune)
+        if pruned:
+            log.info("settings: removed %d old version(s)", pruned)
     if now - state.get("demo_trim", float("-inf")) >= DEMO_TRIM_S:
         state["demo_trim"] = now
         trimmed = run_job("demo trim", lambda db: keep.trim(db, utcnow()))

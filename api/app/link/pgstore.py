@@ -26,6 +26,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app import crypto
 from app.link.protocol import Command, Event, Inventory
 from app.link.store import CLAIM_TTL_S, COMMAND_TTL_S, REDELIVER_S, Controller, NotFound, StoredCommand
 from app.models import Controller as ControllerRow
@@ -169,8 +170,8 @@ class PgStore:
         with self.sessions() as db:
             row = self._row(db, controller_id, lock=True)
             version = (db.execute(select(func.max(SettingsVersion.version)).where(SettingsVersion.controller_id == row.id)).scalar() or 0) + 1
-            db.add(SettingsVersion(controller_id=row.id, version=version, tenant_id=row.tenant_id, site_id=row.site_id, document=document,
-                                   created_by=created_by))
+            db.add(SettingsVersion(controller_id=row.id, version=version, tenant_id=row.tenant_id, site_id=row.site_id,
+                                   document=crypto.seal_json(document), created_by=created_by))
             notify(db, controller_id)
             db.commit()
             return version
@@ -179,7 +180,7 @@ class PgStore:
         with self.sessions() as db:
             row = db.execute(select(SettingsVersion).where(SettingsVersion.controller_id == controller_id)
                              .order_by(SettingsVersion.version.desc()).limit(1)).scalar_one_or_none()
-            return (row.version, row.document) if row else None
+            return (row.version, crypto.open_json(row.document)) if row else None
 
     # -- events ------------------------------------------------------------------------------------------------------------------------------
 
