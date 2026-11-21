@@ -1,7 +1,7 @@
 # The web app: built here (the photon-ui pieces are vendored into web/src), then served as static files by a pinned Caddy with its settings at
 # /config.js from the container's environment, so one image runs in every environment. Built from the REPOSITORY ROOT:
 #   docker build -f deploy/web/Dockerfile --build-arg BUILD_SHA=$(git rev-parse HEAD) .
-FROM node:22.23.3-alpine AS build
+FROM node:22.23.3-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS build
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund

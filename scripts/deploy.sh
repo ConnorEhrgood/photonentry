@@ -36,6 +36,21 @@ ssh "$HOST" "set -e; cd $BASE/releases/$SHA
   export BUILD_SHA=$SHA
   c() { docker compose --env-file $BASE/.env -f docker-compose.yml \"\$@\"; }
   c build --pull
+  # A migration that drops or rewrites data says DESTRUCTIVE in its docstring (OPERATIONS.md): then the database is dumped first, into a
+  # directory only the deploy user reads, keeping the newest three (audit ENT-B-11). No such migration, no dump.
+  destructive=
+  for m in api/alembic/versions/*.py; do
+    [ -e $BASE/current/\$m ] || ! grep -q DESTRUCTIVE \$m || destructive=\"\$destructive \$m\"
+  done
+  if [ -n \"\$destructive\" ]; then
+    docker inspect photonentry-db-1 >/dev/null 2>&1 || { echo 'a DESTRUCTIVE migration and no running database to dump first' >&2; exit 1; }
+    install -d -m 700 $BASE/pre-migration
+    f=$BASE/pre-migration/\$(date -u +%Y%m%dT%H%M%SZ)-$SHA.dump
+    (umask 077; docker exec photonentry-db-1 sh -c 'pg_dump -U \"\$POSTGRES_USER\" -Fc \"\$POSTGRES_DB\"' > \$f)
+    test -s \$f || { echo 'the pre-migration dump is empty: not migrating' >&2; exit 1; }
+    echo \"   dumped the database to \$f before a DESTRUCTIVE migration\"
+    ls -1t $BASE/pre-migration/*.dump | tail -n +4 | xargs -r rm -f
+  fi
   ln -sfn releases/$SHA $BASE/current.new && mv -Tf $BASE/current.new $BASE/current
   c up -d --remove-orphans
   for s in api worker web; do

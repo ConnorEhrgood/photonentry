@@ -171,3 +171,13 @@ def test_new_keys_are_refused_while_too_many_wait(store, monkeypatch):
     with pytest.raises(Full):
         store.hello("k3", b"r" * 32, "CCCC-CCCC", DEVICE, T0)
     assert store.hello("k1", b"p" * 32, "AAAA-AAAA", DEVICE, T0).state == "pending"
+
+
+def test_an_events_source_and_data_are_kept_within_bounds():
+    """ENT-B-9: a controller cannot make one event arbitrarily large; nothing is refused, only cut."""
+    from app.link import protocol
+    big = {f"k{i}" * 40: "v" * 5000 for i in range(100)}
+    e = Event(seq=1, occurred_at=T0, topic="t", source=big, data={"Reason": "x"})
+    assert len(e.source) == protocol.EVENT_KEYS and all(len(k) <= protocol.EVENT_KEY_LEN and len(v) == protocol.EVENT_VALUE_LEN
+                                                           for k, v in e.source.items())
+    assert e.data == {"Reason": "x"}

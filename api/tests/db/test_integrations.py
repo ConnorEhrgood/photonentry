@@ -92,6 +92,28 @@ def test_a_refusal_or_an_outage_stops_and_resumes_where_it_stopped(client, world
     assert [p["dedup_key"].split(":")[-1] for _, _, p in fake.got] == ["tok-1", "tok-2", "tok-3"]
 
 
+def test_an_event_guard_can_never_take_is_skipped_not_a_wall(client, world, link, db):
+    """ENT-B-7: one bad event must not hold back every later one; ENT-B-8: a person of another organization is never named."""
+    ids = setup_site(client, world, link)
+    connect(client, world)
+    other = uuid.uuid4()
+    with SystemSession() as s:
+        from app.models import Cardholder
+        s.add(Cardholder(id=other, tenant_id=uuid.UUID(world.b), name="Birch Person"))
+        s.commit()
+    grant = ("AccessControl/AccessGranted/Credential", {"AccessPointToken": "ap1in"}, {"CredentialHolderName": f"pe-u-{other}"})
+    events(link, ids["controller"], 1, [grant, grant, grant])
+    calls = []
+
+    def guard_post(url, token, payload):
+        calls.append(payload)
+        return 422 if len(calls) == 1 else 202
+    r = forward(guard_post)[0]
+    assert (r.sent, r.skipped, r.stopped) == (2, 1, None)
+    assert db.get(GuardCursor, uuid.UUID(ids["controller"])).seq == 3
+    assert all("Birch Person" not in p["label"] for p in calls)
+
+
 def test_a_forced_door_is_one_alarm_until_it_clears(client, world, link, db):
     ids = setup_site(client, world, link)
     connect(client, world)

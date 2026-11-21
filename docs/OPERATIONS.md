@@ -26,7 +26,7 @@ scripts/deploy.sh prod deploy/prod/20261120-1   # roll back: deploy the previous
 - **First time on a host:** `docker network create entry-edge`; add the host Caddy to `entry-edge` and copy `deploy/caddy/entry.caddy` into its
   sites folder (it uses the host's `secure` snippet); write `/opt/photon/photonentry/.env` from `.env.example` (§3); then the deploy.
 - **Migrations** run in `migrate` before the API and worker start, as the database owner (the only service with its password). Expand, then
-  contract (OPERATIONS.md §2.3); a migration that drops or rewrites data says `-- DESTRUCTIVE` in its docstring, and the deploy takes a backup first.
+  contract (OPERATIONS.md §2.3); a migration that drops or rewrites data says `-- DESTRUCTIVE` in its docstring, and the deploy takes a backup first (`scripts/deploy.sh`: a `pg_dump` into `/opt/photon/photonentry/pre-migration/`, mode 700, the newest three kept; no dump, no migration).
 - **Checked 2026-11-14 on LXC 800** (not a deploy): both images build, the stack starts with every service healthy (read-only, all
   capabilities dropped), migrations reach head, `/readyz` reports ready with its version, `/config.js` is served from the environment, logs are
   JSON; both Caddyfiles validate. Everything was removed afterwards.

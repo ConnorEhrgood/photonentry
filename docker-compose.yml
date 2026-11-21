@@ -151,6 +151,10 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+    # Hardened like the rest (audit ENT-B-10): read-only, no capabilities, not root. Caddy listens on 8080 and keeps its state in tmpfs.
+    <<: *hardened
+    user: "65534:65534"
+    tmpfs: [/tmp, /data, /config]
     logging: *logging
 
 volumes:

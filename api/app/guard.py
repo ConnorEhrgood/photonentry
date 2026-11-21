@@ -29,6 +29,8 @@ from app.events import Normal, normalize
 from app.models import Cardholder, Controller, Door, DoorAlarm, DoorEvent, GuardCursor, GuardLink
 
 log = logging.getLogger("photonentry.guard")
+# Answers that mean "this event can never be taken" (its data), as opposed to "not now" (401, 403, 429, 5xx: stop and try again later).
+UNSENDABLE = frozenset({400, 409, 413, 422})
 BATCH = 200
 CLIP = {"pre_s": 10, "post_s": 20}
 ALARM_KINDS = {"forced": "alarm", "held_open": "alarm", "tamper": "tamper"}
@@ -88,6 +90,7 @@ def message(e: DoorEvent, n: Normal, door: Door, holder: Optional[str], open_ala
 @dataclass
 class Result:
     sent: int = 0
+    skipped: int = 0           # events Guard refused for good (UNSENDABLE)
     stopped: Optional[str] = None
 
 
@@ -112,7 +115,8 @@ def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batc
                 alarms = {a.kind: a.dedup_key for a in db.execute(select(DoorAlarm).where(DoorAlarm.door_id == door.id)).scalars()}
                 hid = cardholder_id(e.data)
                 row = db.get(Cardholder, hid) if hid else None
-                holder = row.name if row else None
+                # The id comes from the device's own event data: never another organization's person (audit ENT-B-8).
+                holder = row.name if row is not None and row.tenant_id == link.tenant_id else None
                 msg = message(e, normalize(e.topic, e.data), door, holder, alarms)
             if msg is not None:
                 try:
@@ -120,6 +124,14 @@ def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batc
                 except httpx.HTTPError as err:
                     out.stopped = f"Guard could not be reached: {type(err).__name__}"
                     break
+                if status in UNSENDABLE:
+                    # Guard will never take this one event (bad data from a device, say): note it and go on, so it does not hold back every
+                    # later event of the organization (audit ENT-B-7).
+                    out.skipped += 1
+                    log.warning("guard: %s: event %s/%s refused for good (HTTP %d), skipped", link.tenant_id, c.id, e.seq, status)
+                    cursor.seq = e.seq
+                    db.commit()
+                    continue
                 if status >= 300:
                     out.stopped = f"Guard refused an event (HTTP {status})"
                     break

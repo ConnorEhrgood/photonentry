@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_EVENTS_PER_SYNC = 500
 
@@ -51,6 +51,9 @@ class Inventory(_Msg):
     doors: List[InventoryDoor] = Field(default_factory=list)
 
 
+EVENT_KEYS, EVENT_KEY_LEN, EVENT_VALUE_LEN = 32, 64, 1000      # what one event keeps of what a controller says
+
+
 class Event(_Msg):
     seq: int = Field(ge=1, description="Per controller, from 1, never reused: the controller's queue order")
     occurred_at: datetime = Field(description="The controller's time")
@@ -58,6 +61,12 @@ class Event(_Msg):
     source: Dict[str, str] = Field(default_factory=dict, description="e.g. AccessPointToken, DoorToken")
     data: Dict[str, str] = Field(default_factory=dict, description="e.g. CredentialToken, CredentialHolderName, Reason, State")
     ref: str = Field(default="", max_length=64, description="The controller's own id for the event, when it has one")
+
+    @field_validator("source", "data")
+    @classmethod
+    def _bounded(cls, v: Dict[str, str]) -> Dict[str, str]:
+        """Kept, never refused (a sync must not fail over one odd event): at most EVENT_KEYS keys, each key and value cut to size (ENT-B-9)."""
+        return {k[:EVENT_KEY_LEN]: val[:EVENT_VALUE_LEN] for k, val in list(v.items())[:EVENT_KEYS]}
 
 
 class CommandResult(_Msg):
