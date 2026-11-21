@@ -26,6 +26,11 @@ SHA=$(git rev-parse --verify "$REF^{commit}")
 if [ "$ENV" = prod ] && ! git merge-base --is-ancestor "$SHA" origin/main; then
   echo "$SHA is not on origin/main: production runs main only" >&2; exit 1
 fi
+# The vendored shell, sign-in and styles in that commit must be photon-ui's current copy (UI-6); fails when ../photon-ui is missing.
+VT=$(mktemp -d); git archive "$SHA" web/src | tar -x -C "$VT"
+node ../photon-ui/scripts/sync-vendored.mjs "$VT/web/src" --css --base --auth --check >/dev/null \
+  || { rm -rf "$VT"; echo "$SHA's web/src is out of date with photon-ui (or ../photon-ui is missing): node ../photon-ui/scripts/sync-vendored.mjs web/src --css --base --auth" >&2; exit 1; }
+rm -rf "$VT"
 echo "== deploying $SHA to $ENV"
 
 echo "== shipping the commit"
