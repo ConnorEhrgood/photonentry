@@ -4,9 +4,10 @@ The PhotonID directory decides a person's **grant** in an organization (role, wh
 optional expiry) and sends it with our copy of the directory. The role says which capabilities they have (app/roles.py). PhotonEntry's own fine
 limits (door groups) arrive with the features that need them and will only ever narrow.
 
-Site scope: a capability asked about a particular site is refused outside the grant's sites. A capability asked with no site is a role question
-only; the caller then lists data through `visible_site_ids`, so a site-limited person never sees another site's rows (row-level security enforces
-the same for sites).
+Site scope: a capability asked about a particular site is refused outside the grant's sites. A capability asked with no site is a question about
+the **whole organization**: only an entry that covers every site counts, so a site-limited admin is not an organization admin (audit 2026-11-17,
+ENT-A-1/ENT-A-7). Routes that act on site-owned rows without naming a site ask `allowed_somewhere` first and then check, or filter by, each site
+they touch (app/deps.py `require_somewhere`); row-level security enforces the same.
 """
 from __future__ import annotations
 
@@ -76,11 +77,18 @@ def role_at(grant: Grant, site_id: uuid.UUID) -> Optional[str]:
 
 
 def allowed(grant: Grant, capability: str, now: datetime, site_id: Optional[uuid.UUID] = None) -> bool:
+    """At a site: the strongest entry that covers it decides. With no site: the whole organization, so only entries that cover every site count."""
     if not is_active(grant, now):
         return False
-    # With no site this is a question about the role alone (the strongest entry); at a site it is the strongest entry that covers it.
-    role = grant.role if site_id is None else role_at(grant, site_id)
+    if site_id is None:
+        return any(e.scope_all and e.role in ROLES and capability in ROLES[e.role].capabilities for e in grant.entries)
+    role = role_at(grant, site_id)
     return role is not None and capability in ROLES[role].capabilities
+
+
+def allowed_somewhere(grant: Grant, capability: str, now: datetime) -> bool:
+    """At one site at least. Only a first gate: the caller must then check or filter each site it touches."""
+    return capability in capabilities(grant, now)
 
 
 def capabilities(grant: Grant, now: datetime) -> FrozenSet[str]:
@@ -95,6 +103,11 @@ def visible_site_ids(grant: Grant, all_site_ids: AbstractSet[uuid.UUID]) -> Froz
     return frozenset(all_site_ids) if grant.reach_all else frozenset(all_site_ids) & grant.reach_sites
 
 
-def sees_member(actor: Grant, target: Grant) -> bool:
-    """Whether a people list shows `target` to `actor`: everyone, for a whole-organization person; otherwise those who reach one of their sites."""
-    return actor.reach_all or target.reach_all or bool(actor.reach_sites & target.reach_sites)
+def sees_member(actor: Grant, target: Grant, capability: str = "entry.members.view") -> bool:
+    """Whether a people list shows `target` to `actor`: everyone, when an entry that lets the actor see members covers the whole organization;
+    otherwise those who reach one of the sites where the actor may see members."""
+    mine = [e for e in actor.entries if e.role in ROLES and capability in ROLES[e.role].capabilities]
+    if any(e.scope_all for e in mine):
+        return True
+    sites = frozenset().union(*(e.site_ids for e in mine))
+    return target.reach_all or bool(sites & target.reach_sites)

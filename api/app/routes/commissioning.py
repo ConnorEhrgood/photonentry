@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app import commissioning as rules
 from app.db import get_db
-from app.deps import Ctx, require, tenant_ctx
+from app.deps import Ctx, require, require_somewhere, tenant_ctx
 from app.models import Commissioning, Door, License, Site, Tenant, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.routes.tenants import PARTNER_LABEL
@@ -74,7 +74,7 @@ def _license(db: Session, ctx: Ctx, license_id: uuid.UUID) -> License:
 
 
 @router.get("/licenses")
-def list_licenses(ctx: Ctx = Depends(require("entry.view")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+def list_licenses(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> Dict[str, Any]:
     tenant = db.get(Tenant, ctx.tenant_id)
     q = select(License).where(License.removed_at.is_(None))
     owned = License.tenant_id == ctx.tenant_id

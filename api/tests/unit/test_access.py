@@ -48,8 +48,10 @@ def test_a_site_limited_grant_works_on_its_sites_and_nowhere_else(role):
         assert access.allowed(grant, cap, NOW, site_id=S1)
         assert access.allowed(grant, cap, NOW, site_id=S2)
         assert not access.allowed(grant, cap, NOW, site_id=S3)
-        assert access.allowed(grant, cap, NOW)          # a role question with no site
+        assert not access.allowed(grant, cap, NOW)      # no site means the whole organization: a site-limited grant never has it
+        assert access.allowed_somewhere(grant, cap, NOW)
     assert not access.allowed(grant, "entry.audit.view", NOW)    # not this role's, site or not
+    assert not access.allowed_somewhere(grant, "entry.audit.view", NOW)
 
 
 def test_a_whole_organization_grant_reaches_every_site():
@@ -121,3 +123,24 @@ def test_a_grant_is_read_from_its_row_with_its_others():
     assert grant.others == (Entry("viewer"), Entry("viewer", False, frozenset({S2})))
     empty = Grant.from_row(SimpleNamespace(role="viewer", scope_all=True, site_ids=None, source="direct", expires_at=None, others=None))
     assert empty.others == () and empty.site_ids == frozenset()
+
+
+def test_the_whole_organization_is_asked_of_entries_that_cover_it():
+    # Admin of S1, viewer of the whole organization (audit 2026-11-17, ENT-A-7): an organization question gets the viewer's answer only.
+    grant = Grant("admin", scope_all=False, site_ids=frozenset({S1}), others=(Entry("viewer"),))
+    assert access.allowed(grant, "entry.view", NOW)
+    assert not access.allowed(grant, "entry.config.manage", NOW)
+    assert access.allowed_somewhere(grant, "entry.config.manage", NOW)
+    assert not access.allowed(Grant("admin", others=(Entry("supervisor"),)), "entry.audit.view", NOW)
+    assert not access.allowed(g("admin", expires_at=NOW), "entry.view", NOW)
+
+
+def test_a_people_list_follows_the_entries_that_may_see_members():
+    site_admin = Grant("admin", scope_all=False, site_ids=frozenset({S1}), others=(Entry("viewer"),))
+    other_site = Grant("viewer", scope_all=False, site_ids=frozenset({S2}))
+    same_site = Grant("operator", scope_all=False, site_ids=frozenset({S1}))
+    assert not access.sees_member(site_admin, other_site)       # the whole-organization viewer entry may not see members
+    assert access.sees_member(site_admin, same_site)
+    assert access.sees_member(site_admin, g("viewer"))          # a whole-organization member reaches S1 too
+    assert access.sees_member(g("admin"), other_site)
+    assert not access.sees_member(g("viewer"), same_site)       # viewers see no members at all

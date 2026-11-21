@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, unlock
 from app.db import SystemSession, get_db
-from app.deps import Ctx, require
+from app.deps import Ctx, require_somewhere
 from app.link.pgstore import new_command, notify
 from app.models import Cardholder, Door, LinkCommand, Person
 from app.routes.common import not_found, problem
@@ -43,23 +43,23 @@ def _mine(s: Session, ctx: Ctx):
 
 
 @router.get("/doors")
-def my_doors(ctx: Ctx = Depends(require(OWN))) -> Dict[str, Any]:
+def my_doors(ctx: Ctx = Depends(require_somewhere(OWN))) -> Dict[str, Any]:
     with SystemSession() as s:
         _, holders = _mine(s, ctx)
         s.commit()                                   # a link made by email stays made
-        opts = unlock.options(s, ctx.tenant_id, holders, _now())
+        opts = unlock.options(s, ctx.tenant_id, holders, _now(), lambda site: ctx.can(OWN, site))
     return {"linked": bool(holders), "doors": [{"door_id": o.door_id, "door": o.door, "site_id": o.site_id, "site": o.site, "can_open": o.can_open,
                                                 "why": o.why, "why_text": WHY.get(o.why, "")} for o in opts]}
 
 
 @router.post("/doors/{door_id}/open", status_code=202)
-def open_door(door_id: uuid.UUID, ctx: Ctx = Depends(require(OWN))) -> Dict[str, Any]:
+def open_door(door_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere(OWN))) -> Dict[str, Any]:
     if not open_throttle.allow(str(ctx.who.id)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many tries: wait a minute")
     now = _now()
     with SystemSession() as s:
         _, holders = _mine(s, ctx)
-        opt = next((o for o in unlock.options(s, ctx.tenant_id, holders, now) if o.door_id == str(door_id)), None)
+        opt = next((o for o in unlock.options(s, ctx.tenant_id, holders, now, lambda site: ctx.can(OWN, site)) if o.door_id == str(door_id)), None)
         if opt is None:
             raise not_found()                        # not one of the person's doors
         if not opt.can_open:
@@ -76,7 +76,7 @@ def open_door(door_id: uuid.UUID, ctx: Ctx = Depends(require(OWN))) -> Dict[str,
 
 
 @router.get("/commands/{command_id}")
-def my_command(command_id: str, ctx: Ctx = Depends(require(OWN))) -> Dict[str, Any]:
+def my_command(command_id: str, ctx: Ctx = Depends(require_somewhere(OWN))) -> Dict[str, Any]:
     with SystemSession() as s:
         c = s.get(LinkCommand, command_id[:40])
         if c is None or c.tenant_id != ctx.tenant_id or c.actor_person_id != ctx.who.id:

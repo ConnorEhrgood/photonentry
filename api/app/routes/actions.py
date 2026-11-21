@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app import vox
 from app.db import get_db
 from app.events import normalize
-from app.deps import Ctx, require, tenant_ctx
+from app.deps import Ctx, require, require_somewhere, tenant_ctx
 from app.link.pgstore import new_command, notify
 from app.models import AuditLog, CallMatch, Cardholder, Controller, Door, DoorEvent, LinkCommand, utcnow
 from app.routes.common import log, not_found, problem, site_of
@@ -55,9 +55,9 @@ def door_action(door_id: uuid.UUID, body: DoorAction, ctx: Ctx = Depends(tenant_
 
 
 @router.get("/commands/{command_id}")
-def command_state(command_id: str, ctx: Ctx = Depends(require("entry.view")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+def command_state(command_id: str, ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> Dict[str, Any]:
     c = db.get(LinkCommand, command_id[:40])
-    if c is None or c.tenant_id != ctx.tenant_id:
+    if c is None or c.tenant_id != ctx.tenant_id or not ctx.can("entry.view", c.site_id):
         raise not_found()
     return {"id": c.id, "kind": c.kind, "done": c.done, "ok": c.ok, "error": c.error, "delivered": c.delivered_at is not None,
             "expires_at": c.expires_at.isoformat()}

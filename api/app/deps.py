@@ -141,7 +141,12 @@ class Ctx:
     grant: Grant
 
     def can(self, capability: str, site_id: Optional[uuid.UUID] = None) -> bool:
+        """At `site_id`; with no site, across the whole organization (a site-limited person never passes: app/access.py)."""
         return access.allowed(self.grant, capability, utcnow(), site_id)
+
+    def can_somewhere(self, capability: str) -> bool:
+        """At one site at least: a first gate only, the caller checks or filters every site it then touches."""
+        return access.allowed_somewhere(self.grant, capability, utcnow())
 
     @property
     def source(self) -> str:
@@ -175,9 +180,20 @@ def tenant_ctx(tenant_id: uuid.UUID, who: Who = Depends(current_person), db: Ses
 
 
 def require(capability: str):
-    """A dependency: the tenant context, provided the person's role has `capability` (403 otherwise). Site checks happen where a site is named."""
+    """A dependency for organization-wide routes (integrations, licenses, the audit trail): the tenant context, provided the person has
+    `capability` across the whole organization (403 otherwise; a site-limited person never passes)."""
     def dep(ctx: Ctx = Depends(tenant_ctx)) -> Ctx:
         if not ctx.can(capability):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed")
+        return ctx
+    return dep
+
+
+def require_somewhere(capability: str):
+    """A dependency for routes that act on site-owned rows without naming the site in the path: the person has `capability` at one site at least
+    (403 otherwise). The route itself must then check (`ctx.need`) or filter by every site it touches."""
+    def dep(ctx: Ctx = Depends(tenant_ctx)) -> Ctx:
+        if not ctx.can_somewhere(capability):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed")
         return ctx
     return dep

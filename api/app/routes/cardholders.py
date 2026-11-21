@@ -1,7 +1,10 @@
 """Cardholders (people who open doors: PhotonEntry's own records, decision 10), their access groups, and their credentials; bulk import from CSV.
 
-Cardholders belong to the organization: admins add and change them (`entry.cardholders.manage`), operators may read their names. A cardholder
-joins a site's access group only through an admin of that site, so a site-limited admin can never give anyone another site's doors.
+Cardholders belong to the organization, and **to the sites of their access groups**: a cardholder with groups at a site is changed (name, email,
+account link, suspension, validity, cards and PINs, removal) only by someone who manages cardholders at every one of those sites, and seen only by
+someone who may see cardholders at one of them (a cardholder with no groups yet opens nothing and is open to every admin). A cardholder joins a
+site's access group only through an admin of that site. So a site-limited admin can never give anyone another site's doors, nor take them over
+(audit 2026-11-17, ENT-A-1).
 Credentials (`entry.credential.issue`, sensitive) are readable by admins only. Card numbers and PINs are sealed, never returned (a card shows
 its last digits, a PIN nothing), and fingerprinted so that a card or PIN cannot belong to two cardholders of one organization.
 """
@@ -12,7 +15,7 @@ import io
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -22,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from app import crypto
 from app.db import get_db
-from app.deps import Ctx, require, tenant_ctx
+from app.deps import Ctx, require_somewhere
 from app.document import Card
 from app.models import Access, AccessGroup, Cardholder, CardholderGroup, Credential
 from app.routes.common import log, not_found, problem, site_of
@@ -87,17 +90,45 @@ def credential_view(c: Credential) -> Dict[str, Any]:
             "valid_from": c.valid_from.isoformat() if c.valid_from else None, "valid_to": c.valid_to.isoformat() if c.valid_to else None}
 
 
-def _groups_of(db: Session, holder_ids: List[uuid.UUID]) -> Dict[uuid.UUID, List[uuid.UUID]]:
-    out: Dict[uuid.UUID, List[uuid.UUID]] = {h: [] for h in holder_ids}
+def _memberships(db: Session, holder_ids: List[uuid.UUID]) -> Dict[uuid.UUID, List[CardholderGroup]]:
+    out: Dict[uuid.UUID, List[CardholderGroup]] = {h: [] for h in holder_ids}
     if holder_ids:
         for m in db.execute(select(CardholderGroup).where(CardholderGroup.cardholder_id.in_(holder_ids))).scalars():
-            out[m.cardholder_id].append(m.group_id)
+            out[m.cardholder_id].append(m)
     return out
 
 
-def _holder(db: Session, ctx: Ctx, holder_id: uuid.UUID) -> Cardholder:
+def _groups_of(db: Session, holder_ids: List[uuid.UUID]) -> Dict[uuid.UUID, List[uuid.UUID]]:
+    return {h: [m.group_id for m in ms] for h, ms in _memberships(db, holder_ids).items()}
+
+
+def sites_of(db: Session, holder_id: uuid.UUID) -> Set[uuid.UUID]:
+    """The sites a cardholder belongs to: those of its access groups."""
+    return {m.site_id for m in _memberships(db, [holder_id])[holder_id]}
+
+
+def visible(ctx: Ctx, sites: Set[uuid.UUID], capability: str) -> bool:
+    """A cardholder with no groups is everyone's; otherwise the person needs `capability` at one of its sites."""
+    return not sites or any(ctx.can(capability, s) for s in sites)
+
+
+def need_everywhere(ctx: Ctx, sites: Set[uuid.UUID], capability: str) -> None:
+    """403 unless the person has `capability` at every site the cardholder belongs to."""
+    for s in sorted(sites):
+        ctx.need(capability, s)
+
+
+def _holder(db: Session, ctx: Ctx, holder_id: uuid.UUID, capability: str = "entry.cardholders.view", change: bool = False) -> Cardholder:
+    """The cardholder, if this organization's and seen by the person (404 otherwise); with `change`, also `capability` at all of its sites (403)."""
     h = db.get(Cardholder, holder_id)
     if h is None or h.tenant_id != ctx.tenant_id:
+        raise not_found()
+    sites = sites_of(db, h.id)
+    if not visible(ctx, sites, "entry.cardholders.view"):
+        raise not_found()
+    if change:
+        need_everywhere(ctx, sites, capability)
+    elif not visible(ctx, sites, capability):
         raise not_found()
     return h
 
@@ -124,14 +155,15 @@ def _check_validity(valid_from: Optional[datetime], valid_to: Optional[datetime]
 
 
 @router.get("/cardholders")
-def list_cardholders(ctx: Ctx = Depends(require("entry.cardholders.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+def list_cardholders(ctx: Ctx = Depends(require_somewhere("entry.cardholders.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     rows = db.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id).order_by(Cardholder.name)).scalars().all()
-    groups = _groups_of(db, [h.id for h in rows])
-    return [holder_view(h, groups[h.id]) for h in rows]
+    members = _memberships(db, [h.id for h in rows])
+    return [holder_view(h, [m.group_id for m in members[h.id]]) for h in rows
+            if visible(ctx, {m.site_id for m in members[h.id]}, "entry.cardholders.view")]
 
 
 @router.post("/cardholders", status_code=201)
-def add_cardholder(body: CardholderIn, ctx: Ctx = Depends(require("entry.cardholders.manage")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+def add_cardholder(body: CardholderIn, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")), db: Session = Depends(get_db)) -> Dict[str, Any]:
     _check_validity(body.valid_from, body.valid_to)
     _check_person(db, ctx, body.person_id)
     h = Cardholder(id=uuid.uuid4(), tenant_id=ctx.tenant_id, **body.model_dump())
@@ -146,15 +178,15 @@ def add_cardholder(body: CardholderIn, ctx: Ctx = Depends(require("entry.cardhol
 
 
 @router.get("/cardholders/{holder_id}")
-def get_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require("entry.cardholders.view")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.cardholders.view")), db: Session = Depends(get_db)) -> Dict[str, Any]:
     h = _holder(db, ctx, holder_id)
     return holder_view(h, _groups_of(db, [h.id])[h.id])
 
 
 @router.patch("/cardholders/{holder_id}")
-def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Depends(require("entry.cardholders.manage")),
+def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")),
                      db: Session = Depends(get_db)) -> Dict[str, Any]:
-    h = _holder(db, ctx, holder_id)
+    h = _holder(db, ctx, holder_id, "entry.cardholders.manage", change=True)
     changes = body.model_dump(exclude_unset=True)
     if "person_id" in changes:
         _check_person(db, ctx, changes["person_id"], h.id)
@@ -171,14 +203,14 @@ def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Dep
 
 
 @router.delete("/cardholders/{holder_id}", status_code=204)
-def remove_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require("entry.cardholders.manage")), db: Session = Depends(get_db)) -> None:
-    h = _holder(db, ctx, holder_id)
+def remove_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")), db: Session = Depends(get_db)) -> None:
+    h = _holder(db, ctx, holder_id, "entry.cardholders.manage", change=True)   # a site-limited admin cannot take away another site's access
     memberships = db.execute(select(CardholderGroup).where(CardholderGroup.cardholder_id == h.id)).scalars().all()
+    sites = {m.site_id for m in memberships}
     for m in memberships:
-        ctx.need("entry.cardholders.manage", m.site_id)   # a site-limited admin cannot take away another site's access
         db.delete(m)
     if db.execute(select(Credential.id).where(Credential.cardholder_id == h.id)).first():
-        if not ctx.can("entry.credential.issue"):
+        if not (all(ctx.can("entry.credential.issue", s) for s in sites) and ctx.can_somewhere("entry.credential.issue")):
             raise problem({"code": "not_allowed", "detail": "Removing this cardholder revokes their credentials"}, 403)
         for c in db.execute(select(Credential).where(Credential.cardholder_id == h.id)).scalars():
             db.delete(c)
@@ -188,7 +220,7 @@ def remove_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require("entry.ca
 
 
 @router.put("/cardholders/{holder_id}/groups")
-def set_groups(holder_id: uuid.UUID, body: GroupsIn, ctx: Ctx = Depends(require("entry.cardholders.manage")),
+def set_groups(holder_id: uuid.UUID, body: GroupsIn, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")),
                db: Session = Depends(get_db)) -> Dict[str, Any]:
     """The cardholder's access groups, all sites together. Every group added or removed must be at a site where the person manages cardholders."""
     h = _holder(db, ctx, holder_id)
@@ -223,15 +255,16 @@ def _seal(body: CredentialIn) -> Tuple[str, str, str]:
 
 
 @router.get("/cardholders/{holder_id}/credentials")
-def list_credentials(holder_id: uuid.UUID, ctx: Ctx = Depends(require("entry.credential.issue")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    h = _holder(db, ctx, holder_id)
+def list_credentials(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.credential.issue")),
+                     db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    h = _holder(db, ctx, holder_id, "entry.credential.issue")
     return [credential_view(c) for c in db.execute(select(Credential).where(Credential.cardholder_id == h.id).order_by(Credential.created_at)).scalars()]
 
 
 @router.post("/cardholders/{holder_id}/credentials", status_code=201)
-def add_credential(holder_id: uuid.UUID, body: CredentialIn, ctx: Ctx = Depends(require("entry.credential.issue")),
+def add_credential(holder_id: uuid.UUID, body: CredentialIn, ctx: Ctx = Depends(require_somewhere("entry.credential.issue")),
                    db: Session = Depends(get_db)) -> Dict[str, Any]:
-    h = _holder(db, ctx, holder_id)
+    h = _holder(db, ctx, holder_id, "entry.credential.issue", change=True)
     _check_validity(body.valid_from, body.valid_to)
     c = _new_credential(ctx, h, body)
     db.add(c)
@@ -253,6 +286,7 @@ def _new_credential(ctx: Ctx, h: Cardholder, body: CredentialIn) -> Credential:
 
 
 def _credential(db: Session, ctx: Ctx, holder_id: uuid.UUID, credential_id: uuid.UUID) -> Credential:
+    _holder(db, ctx, holder_id, "entry.credential.issue", change=True)
     c = db.get(Credential, credential_id)
     if c is None or c.tenant_id != ctx.tenant_id or c.cardholder_id != holder_id:
         raise not_found()
@@ -260,7 +294,8 @@ def _credential(db: Session, ctx: Ctx, holder_id: uuid.UUID, credential_id: uuid
 
 
 @router.patch("/cardholders/{holder_id}/credentials/{credential_id}")
-def patch_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, body: CredentialPatch, ctx: Ctx = Depends(require("entry.credential.issue")),
+def patch_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, body: CredentialPatch,
+                     ctx: Ctx = Depends(require_somewhere("entry.credential.issue")),
                      db: Session = Depends(get_db)) -> Dict[str, Any]:
     c = _credential(db, ctx, holder_id, credential_id)
     changes = body.model_dump(exclude_unset=True)
@@ -273,7 +308,7 @@ def patch_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, body: Crede
 
 
 @router.delete("/cardholders/{holder_id}/credentials/{credential_id}", status_code=204)
-def revoke_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, ctx: Ctx = Depends(require("entry.credential.issue")),
+def revoke_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.credential.issue")),
                       db: Session = Depends(get_db)) -> None:
     c = _credential(db, ctx, holder_id, credential_id)
     db.delete(c)
@@ -294,7 +329,7 @@ COLUMNS = {"name", "ref", "email", "card_format", "card_facility", "card_number"
 
 
 @router.post("/cardholders/import")
-def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require("entry.cardholders.manage")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")), db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Cardholders from a spreadsheet: columns `name` (required), `ref`, `email`, `card_format` (h10301, w34, raw; default h10301),
     `card_facility`, `card_number`, `pin`, `groups` (names of the site's access groups, separated by `;`).
 
@@ -318,7 +353,10 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require("entry.cardhol
             raise problem({"code": "too_many_rows", "detail": f"At most {MAX_IMPORT_ROWS} rows per import"})
         row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
         try:
-            plan.append(_plan_row(row, groups, existing, issue, known_prints, seen_refs, seen_prints))
+            planned = _plan_row(row, groups, existing, issue, known_prints, seen_refs, seen_prints)
+            if planned["holder"] is not None:
+                _may_update(db, ctx, planned["holder"], bool(planned["credentials"]))
+            plan.append(planned)
         except ValueError as e:
             errors.append(f"line {line}: {e}")
     if errors:
@@ -345,6 +383,13 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require("entry.cardhol
     log(db, ctx, "cardholder.import", site_id=site.id, target_type="site", target_id=site.id, **summary)
     db.commit()
     return {"dry_run": False, **summary}
+
+
+def _may_update(db: Session, ctx: Ctx, h: Cardholder, credentials: bool) -> None:
+    """An import updates an existing cardholder only where the person could change it by hand (every site it belongs to)."""
+    for site_id in sites_of(db, h.id):
+        if not ctx.can("entry.cardholders.manage", site_id) or (credentials and not ctx.can("entry.credential.issue", site_id)):
+            raise ValueError(f"ref {h.ref} is someone with access at a site where you do not manage cardholders")
 
 
 def _plan_row(row: Dict[str, str], groups: Dict[str, AccessGroup], existing: Dict[str, Cardholder], issue: bool, known_prints: set,

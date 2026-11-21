@@ -23,7 +23,7 @@ from app import consolefeed, crypto, guard, vox
 from app.config import settings
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require
-from app.models import ConsoleFeedToken, Door, GuardLink, Intercom, Site, VoxLink
+from app.models import ConsoleFeedToken, Door, GuardLink, Intercom, Person, Site, VoxLink
 from app.routes.common import log, not_found, problem
 
 router = APIRouter()
@@ -192,16 +192,19 @@ class TokenIn(BaseModel):
     console_tenant_id: Optional[uuid.UUID] = None
 
 
-def _token_view(t: ConsoleFeedToken) -> Dict[str, Any]:
+def _token_view(t: ConsoleFeedToken, creators: Optional[Dict[uuid.UUID, Person]] = None) -> Dict[str, Any]:
+    """`created_by`: who made it, so an admin can revoke a leaver's tokens (a token belongs to the organization, not to its creator)."""
+    p = (creators or {}).get(t.created_by)
     return {"id": str(t.id), "name": t.name, "console_tenant_id": str(t.console_tenant_id) if t.console_tenant_id else None,
             "created_at": t.created_at.isoformat(), "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
-            "revoked": t.revoked_at is not None}
+            "revoked": t.revoked_at is not None, "created_by": (p.name or p.email) if p else "", "creator_active": bool(p and p.active)}
 
 
 @router.get("/tenants/{tenant_id}/integrations/console/tokens")
 def list_tokens(ctx: Ctx = Depends(require(MANAGE)), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    rows = db.execute(select(ConsoleFeedToken).where(ConsoleFeedToken.tenant_id == ctx.tenant_id).order_by(ConsoleFeedToken.created_at)).scalars()
-    return [_token_view(t) for t in rows]
+    rows = db.execute(select(ConsoleFeedToken).where(ConsoleFeedToken.tenant_id == ctx.tenant_id).order_by(ConsoleFeedToken.created_at)).scalars().all()
+    creators = {p.id: p for p in db.execute(select(Person).where(Person.id.in_({t.created_by for t in rows}))).scalars()} if rows else {}
+    return [_token_view(t, creators) for t in rows]
 
 
 @router.post("/tenants/{tenant_id}/integrations/console/tokens", status_code=201)

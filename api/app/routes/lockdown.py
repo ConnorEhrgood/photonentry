@@ -23,7 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import Ctx, require, tenant_ctx
+from app.deps import Ctx, require_somewhere, tenant_ctx
 from app.models import Door, LinkCommand, Lockdown, Site, utcnow
 from app.routes.actions import command
 from app.routes.common import log, problem, site_of
@@ -145,8 +145,8 @@ def site_lockdowns(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Sessi
 
 
 @router.get("/lockdowns/active")
-def active_lockdowns(ctx: Ctx = Depends(require("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+def active_lockdowns(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     """Every site of the organization this person reaches that is locked down now: the app's banner on every page."""
     rows = db.execute(select(Lockdown).where(Lockdown.tenant_id == ctx.tenant_id, Lockdown.ended_at.is_(None))
                       .order_by(Lockdown.started_at)).scalars().all()
-    return [view(db, lk) for lk in rows]
+    return [view(db, lk) for lk in rows if ctx.can("entry.view", lk.site_id)]

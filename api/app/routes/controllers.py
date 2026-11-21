@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import Ctx, require, tenant_ctx
+from app.deps import Ctx, require_somewhere, tenant_ctx
 from app.link.pgstore import notify
 from app.link.store import NotFound
 from app.models import Controller, SettingsVersion, utcnow
@@ -53,7 +53,7 @@ def _latest(db: Session, controller_id: uuid.UUID) -> Optional[int]:
 
 
 @router.get("/controllers")
-def list_controllers(ctx: Ctx = Depends(require("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+def list_controllers(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     sites = {s.id for s in visible_sites(db, ctx)}
     rows = db.execute(select(Controller).where(Controller.tenant_id == ctx.tenant_id).order_by(Controller.name)).scalars().all()
     return [view(c, _latest(db, c.id), ctx.who.is_platform_admin) for c in rows if c.site_id in sites]

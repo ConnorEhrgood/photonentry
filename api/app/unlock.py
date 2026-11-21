@@ -20,7 +20,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -72,14 +72,16 @@ def _valid(h: Cardholder, now: datetime) -> bool:
     return not h.suspended and (h.valid_from is None or h.valid_from <= now) and (h.valid_to is None or now < h.valid_to)
 
 
-def options(db: Session, tenant_id: uuid.UUID, holders: List[Cardholder], now: datetime) -> List[Option]:
-    """Every door the person's cardholders have a rule for, with whether it opens now and why not. Sorted by site, then door."""
+def options(db: Session, tenant_id: uuid.UUID, holders: List[Cardholder], now: datetime,
+            site_ok: Callable[[uuid.UUID], bool] = lambda _s: True) -> List[Option]:
+    """Every door the person's cardholders have a rule for, with whether it opens now and why not. Sorted by site, then door. `site_ok` limits
+    it to the sites where the person's own PhotonEntry access reaches (a site-limited door user opens nothing elsewhere from the app)."""
     live = [h for h in holders if _valid(h, now)]
     if not live:
         return []
     memberships = db.execute(select(CardholderGroup).where(CardholderGroup.cardholder_id.in_([h.id for h in live]))).scalars().all()
     groups = {g.id: g for g in db.execute(select(AccessGroup).where(AccessGroup.id.in_([m.group_id for m in memberships]))).scalars()}
-    site_ids = {g.site_id for g in groups.values()}
+    site_ids = {g.site_id for g in groups.values() if site_ok(g.site_id)}
     sites = {s.id: s for s in db.execute(select(Site).where(Site.id.in_(site_ids), Site.tenant_id == tenant_id, Site.status == "active")).scalars()}
     doors = {d.id: d for d in db.execute(select(Door).where(Door.site_id.in_(list(sites)))).scalars()}
     schedules = {s.id: s for s in db.execute(select(Schedule).where(Schedule.site_id.in_(list(sites)))).scalars()}

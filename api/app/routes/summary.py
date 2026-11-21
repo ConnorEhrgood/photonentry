@@ -34,12 +34,12 @@ def get_summary(response: Response, organization: Optional[uuid.UUID] = None, wh
         tenants = []
         for a, t in db.execute(select(Access, Tenant).join(Tenant, Tenant.id == Access.tenant_id).where(Access.person_id == who.id)).all():
             grant = access.Grant.from_row(a)
-            if t.status != "removed" and access.allowed(grant, VIEW, now):
+            if t.status != "removed" and access.allowed_somewhere(grant, VIEW, now):
                 tenants.append(t.id)
         return summary.cache.get(("all", who.id), lambda: summary.across(db, sorted(tenants), now))
     ctx = load_ctx(db, who, organization)
     tenant = db.get(Tenant, organization)
-    if ctx is None or tenant is None or tenant.status == "removed" or not ctx.can(VIEW):
+    if ctx is None or tenant is None or tenant.status == "removed" or not ctx.can_somewhere(VIEW):
         raise _no_access()
     g = ctx.grant
     # Row-level security gives the person exactly their grant's sites, so people with the same scope share an answer.

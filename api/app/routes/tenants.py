@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app import access
 from app.access import Grant
 from app.db import get_db
-from app.deps import Ctx, Who, current_person, require, tenant_ctx
+from app.deps import Ctx, Who, current_person, require_somewhere, tenant_ctx
 from app.models import Access, Person, Site, Tenant
 from app.roles import ROLES
 from app.routes.me import scope_json
@@ -20,10 +20,11 @@ router = APIRouter(prefix="/tenants/{tenant_id}")
 PARTNER_LABEL = "Partner support"
 
 
-def visible_sites(db: Session, ctx: Ctx) -> List[Site]:
+def visible_sites(db: Session, ctx: Ctx, capability: str = "entry.view") -> List[Site]:
+    """The organization's active sites where the person has `capability` (row-level security already hides the sites they do not reach)."""
     rows = db.execute(select(Site).where(Site.tenant_id == ctx.tenant_id, Site.status == "active").order_by(Site.name)).scalars().all()
-    keep = access.visible_site_ids(ctx.grant, {s.id for s in rows})     # row-level security already says the same; this keeps the rule in one place too
-    return [s for s in rows if s.id in keep]
+    keep = access.visible_site_ids(ctx.grant, {s.id for s in rows})
+    return [s for s in rows if s.id in keep and ctx.can(capability, s.id)]
 
 
 @router.get("")
@@ -34,18 +35,18 @@ def get_tenant(ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) ->
 
 
 @router.get("/sites")
-def list_sites(ctx: Ctx = Depends(require("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+def list_sites(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     return [{"id": str(s.id), "slug": s.slug, "name": s.name, "address": s.address, "timezone": s.timezone} for s in visible_sites(db, ctx)]
 
 
 @router.get("/members")
-def list_members(ctx: Ctx = Depends(require("entry.members.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+def list_members(ctx: Ctx = Depends(require_somewhere("entry.members.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     """PhotonEntry's view of the people the directory says have access here. People are added, removed and given roles in the directory ("Manage
     organization"); phone users (people who only have a phone) are PhotonEntry's own and arrive with Step 3."""
     rows = db.execute(select(Access, Person).join(Person, Person.id == Access.person_id).where(Access.tenant_id == ctx.tenant_id)).all()
     out = []
     for a, p in rows:
-        if not p.active or not access.sees_member(ctx.grant, Grant.from_row(a)):
+        if not p.active or not access.sees_member(ctx.grant, Grant.from_row(a), "entry.members.view"):
             continue
         partner = a.source == "partner"
         out.append({"person_id": str(p.id), "name": PARTNER_LABEL if partner else p.name, "email": "" if partner else p.email, "role": a.role,

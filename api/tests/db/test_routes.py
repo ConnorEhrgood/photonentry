@@ -31,12 +31,12 @@ def hello(link, code="ABCD-EFGH"):
     return signing.key_id(pub)
 
 
-def setup_site(client, world, link, who="a-admin", commissioned=True):
-    """Claim a controller at site a1, map its two doors, add office hours, a holiday, a staff group; returns the ids."""
+def setup_site(client, world, link, who="a-admin", commissioned=True, site=None, code="ABCD-EFGH"):
+    """Claim a controller at site a1 (or `site`), map its two doors, add office hours, a holiday, a staff group; returns the ids."""
     h = auth(who)
-    kid = hello(link)
-    t, s = world.a, world.a1
-    c = client.post(f"/tenants/{t}/controllers/claim", json={"code": "abcdefgh", "site_id": s, "name": "Front desk"}, headers=h)
+    kid = hello(link, code)
+    t, s = world.a, site or world.a1
+    c = client.post(f"/tenants/{t}/controllers/claim", json={"code": code.lower(), "site_id": s, "name": "Front desk"}, headers=h)
     assert c.status_code == 201, c.text
     cid = c.json()["id"]
     link.store.set_inventory(link.store.by_key(kid).id, INVENTORY)
