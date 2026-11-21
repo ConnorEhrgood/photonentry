@@ -174,6 +174,15 @@ describe('the daily pages', () => {
     expect(within(banner).getByRole('link', { name: 'See the doors' })).toHaveAttribute('href', '/org/t1/doors?site=s1')
   })
 
+  it('a lockdown that ended stays on the banner until every door confirms its release', async () => {
+    const releasing = [{ id: 'l1', site_id: 's1', site: 'Main office', whole_site: true, reason: 'Threat reported', source: 'app', started_by: 'A Op',
+      started_at: new Date().toISOString(), active: false, releasing: true, ended_at: new Date().toISOString(), ended_by: 'A Op', end_reason: 'Clear',
+      doors: [{ door_id: 'd1', door: 'Front', state: 'expired', error: '' }, { door_id: 'd2', door: 'Side', state: 'done', error: '' }] }]
+    app('/events', { [`GET ${T}/lockdowns/active`]: releasing, [`GET ${T}/sites/s1/events?limit=200`]: [] })
+    const banner = await screen.findByRole('alert')
+    expect(banner).toHaveTextContent('Main office: the lockdown ended, but 1 door(s) have not confirmed the release yet')
+  })
+
   it('doors: a viewer sees them without the buttons; an empty site offers setup', async () => {
     app('/doors', { [`GET ${T}/sites/s1/doors`]: DOORS, [`GET ${T}/sites/s1/schedules`]: [] }, meWith(VIEWER))
     expect(await screen.findByText('Main entrance')).toBeInTheDocument()

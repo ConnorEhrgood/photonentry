@@ -51,6 +51,11 @@ def test_a_lockdown_with_a_reason_its_doors_and_its_end(client, world, link, db)
     assert (over["active"], over["ended_by"], over["end_reason"]) == (False, "Partner support", "All clear from police")
     assert sorted(c["kind"] for c in r.json()["commands"]) == ["lockdown_release", "lockdown_release"]
     assert end(client, world).json()["detail"]["code"] == "not_locked_down"
+    # Ended, but on the banner until every door confirms its release (audit ENT-A-5).
+    releasing = client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json()
+    assert [(b["active"], b["releasing"]) for b in releasing] == [(False, True)]
+    for c in link.store.due_commands(ids["controller"], datetime.now(timezone.utc)):
+        link.store.finish_command(ids["controller"], c.id, True, "")
     assert client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json() == []
     trail = [(a.action, a.detail.get("reason")) for a in db.execute(select(AuditLog).order_by(AuditLog.id)).scalars() if "lockdown" in a.action]
     assert trail == [("site.lockdown", "Threat reported"), ("site.lockdown_end", "All clear from police")]
@@ -107,3 +112,55 @@ def test_two_lockdowns_at_once_and_doors_not_confirmed_in_time(client, world, li
     db.commit()
     shown = client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json()[0]
     assert [d["state"] for d in shown["doors"]] == ["expired", "sent"]
+
+
+def test_a_lockdown_is_sent_again_until_each_door_confirms_it_and_so_is_its_release(client, world, link, db):
+    """ENT-A-5: a controller offline for longer than a command lives, or out of service when the lockdown started, still gets it."""
+    from app.routes import lockdown as route
+    ids = setup_site(client, world, link)
+    db.execute(text("UPDATE controller SET state = 'disabled' WHERE id = :c"), {"c": ids["controller"]})
+    db.commit()
+    lk = lock(client, world).json()["lockdown"]
+    assert {d["state"] for d in lk["doors"]} == {"not_sent"}
+    now = datetime.now(timezone.utc)
+    assert route.resend(db, now) == 0                                     # still out of service
+    db.execute(text("UPDATE controller SET state = 'claimed' WHERE id = :c"), {"c": ids["controller"]})
+    db.commit()
+    assert route.resend(db, now) == 2
+    due = link.store.due_commands(ids["controller"], now)
+    assert sorted((c.kind, c.door, c.actor) for c in due) == [("lockdown", "door1", route.RESENT_BY), ("lockdown", "door2", route.RESENT_BY)]
+    assert route.resend(db, now) == 0                                     # on their way: not sent twice
+    link.store.finish_command(ids["controller"], due[0].id, True, "")
+    db.execute(text("UPDATE link_command SET expires_at = now() - interval '1 minute' WHERE id = :c"), {"c": due[1].id})
+    db.commit()
+    assert route.resend(db, now) == 1                                     # the one that expired unconfirmed
+    # Ended while a controller is away: the release is sent again until it is confirmed, and not while a newer lockdown holds the site.
+    r = end(client, world).json()
+    for c in r["commands"]:
+        db.execute(text("UPDATE link_command SET expires_at = now() - interval '1 minute' WHERE id = :c"), {"c": c["id"]})
+    db.commit()
+    assert route.resend(db, datetime.now(timezone.utc) + route.RELEASE_FOR) == 0     # a week on, it is no longer sent
+    assert route.resend(db, datetime.now(timezone.utc)) == 2
+    lock(client, world)
+    assert route.resend(db, datetime.now(timezone.utc)) == 0
+
+
+def test_remote_unlock_respects_lockdown_and_commissioning(client, world, link, db):
+    """ENT-A-5, ENT-A-12: an operator's remote unlock makes the same door checks as the app's own unlock."""
+    ids = setup_site(client, world, link, commissioned=False)
+    url = f"/tenants/{world.a}/doors/{ids['front']}/action"
+    assert client.post(url, headers=auth("a-op"), json={"action": "unlock"}).json()["detail"]["code"] == "not_commissioned"
+    assert client.post(url, headers=auth("a-admin"), json={"action": "unlock"}).status_code == 202          # the installer's test
+    assert client.post(url, headers=auth("a-op"), json={"action": "lock"}).status_code == 202               # locking is always allowed
+    from tests.db.conftest import commission_site
+    commission_site(world.a1)
+    lock(client, world)
+    assert client.post(url, headers=auth("a-admin"), json={"action": "access"}).json()["detail"]["code"] == "locked_down"
+    assert client.post(url, headers=auth("a-admin"), json={"action": "access", "override_lockdown": True}).status_code == 409   # not an owner
+    r = client.post(url, headers=auth("a-owner"), json={"action": "access", "override_lockdown": True})
+    assert r.status_code == 202
+    logged = db.execute(select(AuditLog).where(AuditLog.action == "door.access")).scalars().all()
+    assert [a.detail.get("override_lockdown") for a in logged] == [True]
+    # A locked-down door cannot be removed (its release would have nowhere to go).
+    r = client.delete(f"/tenants/{world.a}/sites/{world.a1}/doors/{ids['front']}", headers=auth("a-admin"))
+    assert r.status_code == 409

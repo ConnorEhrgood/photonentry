@@ -16,6 +16,7 @@ from sqlalchemy import text
 
 from app import guard, mail, notify, obs, publishing, revocation, sync, vox
 from app.demo import keep
+from app.routes import lockdown as lockdown_route
 from app.config import settings
 from app.db import SystemSession
 from app.deps import get_directory
@@ -54,6 +55,9 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
         swept = run_job("removal sweep", lambda db: revocation.sweep(db, utcnow()))
         if swept:
             log.warning("removal sweep: %d site(s) still carried something taken away", swept)
+    again = run_job("lockdown resend", lambda db: lockdown_route.resend(db, utcnow()))
+    if again:
+        log.warning("lockdown: sent %d command(s) again to doors that had not confirmed", again)
     sent = run_job("guard", lambda db: sum(r.sent for r in guard.forward_all(db, guard.http_post, utcnow())))
     if sent:
         log.info("guard: sent %d event(s)", sent)

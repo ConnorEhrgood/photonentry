@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import Ctx, tenant_ctx
 from app.document import Holiday, Rule, Window
-from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, PendingRepublish, Schedule, Site, SitePublication, utcnow
+from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, Lockdown, PendingRepublish, Schedule, Site, SitePublication, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app import crypto, publishing, sitedoc, templates
 
@@ -120,6 +120,9 @@ def remove_door(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tenan
             raise problem({"code": "door_in_use", "detail": f"Access group '{g.name}' opens this door: change the group first"}, 409)
     for i in db.execute(select(Intercom).where(Intercom.door_id == d.id)).scalars():
         raise problem({"code": "door_in_use", "detail": f"Intercom '{i.name}' is at this door: move or remove it first"}, 409)
+    for lk in db.execute(select(Lockdown).where(Lockdown.site_id == site.id, Lockdown.ended_at.is_(None))).scalars():
+        if str(d.id) in lk.door_ids:                 # its release would have nowhere to go (audit ENT-A-5)
+            raise problem({"code": "door_locked_down", "detail": "This door is locked down: end the lockdown first"}, 409)
     db.delete(d)
     log(db, ctx, "door.remove", site_id=site.id, target_type="door", target_id=d.id, name=d.name)
     db.commit()

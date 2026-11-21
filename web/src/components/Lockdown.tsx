@@ -36,7 +36,12 @@ export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
   const { path } = useTenant()
   return (
     <div className="ph-banner ph-banner-error pe-lockdown-banner" role="alert">
-      {lockdowns.map((l) => (
+      {lockdowns.map((l) => l.releasing ? (
+        <p key={l.id}>
+          <strong>{l.site}: the lockdown ended, but {l.doors.filter((d) => d.state !== 'done').length} door(s) have not confirmed the release yet</strong>.
+          {' '}It is sent again until they do. <Link to={path(`/doors?site=${l.site_id}`)}>See the doors</Link>
+        </p>
+      ) : (
         <p key={l.id}>
           <strong>{l.site} is locked down</strong>{l.whole_site ? '' : ` (${l.doors.length} door${l.doors.length === 1 ? '' : 's'})`}: {l.reason}.
           {' '}Since {ago(l.started_at)}, by {l.started_by}. <Link to={path(`/doors?site=${l.site_id}`)}>See the doors</Link>

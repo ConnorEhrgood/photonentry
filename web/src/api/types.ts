@@ -194,6 +194,8 @@ export interface Lockdown {
   ended_at: string | null
   ended_by: string | null
   end_reason: string | null
+  /** Ended, but a door has not confirmed its release yet (the worker sends it again): it may still be locked down there. */
+  releasing?: boolean
   doors: { door_id: string; door: string; state: 'sent' | 'done' | 'failed' | 'expired' | 'not_sent'; error: string }[]
 }
 

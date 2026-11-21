@@ -7,6 +7,10 @@ and who ended it and why.
 - **End** (the same capability), with a reason: the same doors released.
 - **Everyone at the site sees it** (the app's banner), and it is in the audit trail.
 - Egress and fire release are hardware and never touched (ARCHITECTURE §7.1).
+- **A lockdown is a state, not a one-shot command** (audit 2026-11-17, ENT-A-5): a command lives five minutes, so the worker sends a door's
+  lockdown again while the lockdown is active and the door has not confirmed it (its controller was offline or out of service), and sends its
+  release again until the door confirms that (`resend`). Until then the lockdown shows as `releasing` and stays on the banner. A door cannot be
+  removed during a lockdown, and remote unlocks of a locked-down door need the emergency override (app/routes/actions.py).
 
 Responders who keep working during a lockdown, and a wired panic input on the controller, wait for the bench: Axis documents neither on the
 VAPIX track (sim/reference/AXIS-LOCKDOWN.md).
@@ -14,6 +18,7 @@ VAPIX track (sim/reference/AXIS-LOCKDOWN.md).
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,13 +29,16 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import Ctx, require_somewhere, tenant_ctx
-from app.models import Door, LinkCommand, Lockdown, Site, utcnow
+from app.link.pgstore import new_command, notify
+from app.models import Controller, Door, LinkCommand, Lockdown, Site, utcnow
 from app.routes.actions import command
 from app.routes.common import log, problem, site_of
 from app.routes.tenants import PARTNER_LABEL
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
 LOCK = "entry.lockdown"
+RELEASE_FOR = timedelta(days=7)          # a release is sent again for a week at most (the banner shows it until then)
+RESENT_BY = "PhotonEntry (sent again)"
 
 
 class LockdownIn(BaseModel):
@@ -72,12 +80,15 @@ def view(db: Session, lk: Lockdown) -> Dict[str, Any]:
     ending = bool(lk.end_commands)
     by_door = dict(zip(lk.door_ids, lk.end_commands if ending else lk.start_commands))
     site = db.get(Site, lk.site_id)
+    door_states = [{"door_id": d, "door": doors[d].name if d in doors else "(removed)", **state(by_door.get(d, ""))} for d in lk.door_ids]
     return {
         "id": str(lk.id), "site_id": str(lk.site_id), "site": site.name if site else "", "whole_site": lk.whole_site, "reason": lk.reason,
         "source": lk.source, "started_by": _who(lk.started_by_label, lk.started_by_source), "started_at": lk.started_at.isoformat(),
         "active": lk.ended_at is None, "ended_at": lk.ended_at.isoformat() if lk.ended_at else None,
         "ended_by": _who(lk.ended_by_label, lk.ended_by_source) if lk.ended_at else None, "end_reason": lk.end_reason or None,
-        "doors": [{"door_id": d, "door": doors[d].name if d in doors else "(removed)", **state(by_door.get(d, ""))} for d in lk.door_ids],
+        # Ended, but a door has not confirmed its release yet: it may still be locked down at the controller.
+        "releasing": lk.ended_at is not None and any(d["state"] != "done" and d["door"] != "(removed)" for d in door_states),
+        "doors": door_states,
     }
 
 
@@ -146,7 +157,54 @@ def site_lockdowns(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Sessi
 
 @router.get("/lockdowns/active")
 def active_lockdowns(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    """Every site of the organization this person reaches that is locked down now: the app's banner on every page."""
-    rows = db.execute(select(Lockdown).where(Lockdown.tenant_id == ctx.tenant_id, Lockdown.ended_at.is_(None))
+    """Every site of the organization this person reaches that is locked down now, or whose lockdown ended but is not released at every door
+    yet (`releasing`): the app's banner on every page."""
+    since = utcnow() - RELEASE_FOR
+    rows = db.execute(select(Lockdown).where(Lockdown.tenant_id == ctx.tenant_id, (Lockdown.ended_at.is_(None)) | (Lockdown.ended_at > since))
                       .order_by(Lockdown.started_at)).scalars().all()
-    return [view(db, lk) for lk in rows if ctx.can("entry.view", lk.site_id)]
+    views = [view(db, lk) for lk in rows if ctx.can("entry.view", lk.site_id)]
+    return [v for v in views if v["active"] or v["releasing"]]
+
+
+def _again(db: Session, lk: Lockdown, sent: List[str], kind: str, now: datetime) -> List[str]:
+    """`sent` with a new command for each door whose last one was never sent or expired unconfirmed, where its controller is in service now."""
+    doors = {str(d.id): d for d in db.execute(select(Door).where(Door.site_id == lk.site_id)).scalars()}
+    cmds = {c.id: c for c in db.execute(select(LinkCommand).where(LinkCommand.id.in_([c for c in sent if c]))).scalars()}
+    out = list(sent) + [""] * (len(lk.door_ids) - len(sent))
+    for i, door_id in enumerate(lk.door_ids):
+        door, cid = doors.get(door_id), out[i]
+        c = cmds.get(cid)
+        if door is None or (cid and (c is None or c.done or c.expires_at > now)):
+            continue                                   # removed, or confirmed, refused (shown as failed) or still on its way
+        ctl = db.get(Controller, door.controller_id)
+        if ctl is None or ctl.state != "claimed":
+            continue
+        cmd = new_command(kind, door.controller_door, RESENT_BY, now)
+        db.add(LinkCommand(id=cmd.id, tenant_id=lk.tenant_id, site_id=lk.site_id, controller_id=ctl.id, kind=kind, door=door.controller_door,
+                           actor=RESENT_BY, actor_person_id=lk.ended_by if kind == "lockdown_release" else lk.started_by, expires_at=cmd.expires_at))
+        notify(db, ctl.id)
+        out[i] = cmd.id
+    return out
+
+
+def resend(db: Session, now: datetime) -> int:
+    """The worker (system session): an active lockdown is sent again to every door that has not confirmed it, and a lockdown that ended is
+    released again at every door that has not confirmed the release (for a week, and not while a newer lockdown holds the site). Returns how
+    many commands were sent."""
+    sent = 0
+    for lk in db.execute(select(Lockdown).where(Lockdown.ended_at.is_(None))).scalars().all():
+        again = _again(db, lk, lk.start_commands, "lockdown", now)
+        sent += sum(1 for a, b in zip(again, lk.start_commands + [""] * len(again)) if a != b)
+        lk.start_commands = again
+    locked = set(db.execute(select(Lockdown.site_id).where(Lockdown.ended_at.is_(None))).scalars())
+    newest: Dict[uuid.UUID, Lockdown] = {}
+    for lk in db.execute(select(Lockdown).where(Lockdown.ended_at > now - RELEASE_FOR).order_by(Lockdown.ended_at)).scalars().all():
+        newest[lk.site_id] = lk
+    for site_id, lk in newest.items():
+        if site_id in locked:
+            continue
+        again = _again(db, lk, lk.end_commands, "lockdown_release", now)
+        sent += sum(1 for a, b in zip(again, lk.end_commands + [""] * len(again)) if a != b)
+        lk.end_commands = again
+    db.commit()
+    return sent
