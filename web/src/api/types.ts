@@ -161,6 +161,9 @@ export interface Intercom {
   sip_synced_at: string | null
   last_fetch_at: string | null
   last_fetch_ip: string
+  rotated_at?: string | null
+  /** Its secrets were made new and it has not fetched from its new address yet. */
+  awaiting_new_settings?: boolean
   /** The demo's simulated intercoms (docs/DEMO.md); sent to Photon staff only. */
   simulated?: boolean
 }

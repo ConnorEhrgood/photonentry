@@ -205,6 +205,7 @@ WALK = {
     ("PATCH", S + "/intercoms/{intercom_id}"): ({"name": "X"}, NO),
     ("DELETE", S + "/intercoms/{intercom_id}"): (None, NO),
     ("GET", S + "/intercoms/{intercom_id}/setup"): (None, NO),
+    ("POST", S + "/intercoms/{intercom_id}/rotate"): (None, NO),
     ("GET", T + "/my/doors"): (None, OK),                   # their own cardholder's doors: they have none
     ("POST", T + "/my/doors/{door_id}/open"): (None, NO),
     ("GET", T + "/my/commands/{command_id}"): (None, NO),

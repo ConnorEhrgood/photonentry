@@ -17,12 +17,14 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import Ctx, require_somewhere, tenant_ctx
 from app.link.pgstore import notify
-from app.link.store import NotFound
-from app.models import Controller, SettingsVersion, utcnow
+from app.link.store import Ambiguous, NotFound
+from app.models import Controller, SettingsVersion, Tenant, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.routes.tenants import visible_sites
+from app.throttle import Throttle
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
+claim_throttle = Throttle(limit=10, window_s=60)          # per person (audit ENT-B-4)
 
 
 def get_link(request: Request):
@@ -61,12 +63,26 @@ def list_controllers(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Se
 
 @router.post("/controllers/claim", status_code=201)
 def claim(body: ClaimIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db), link=Depends(get_link)) -> Dict[str, Any]:
+    if not claim_throttle.allow(str(ctx.who.id)):
+        raise problem({"code": "too_many", "detail": "Too many tries: wait a minute"}, 429)
+    tenant = db.get(Tenant, ctx.tenant_id)
+    if tenant is not None and tenant.demo:
+        # The demo organization runs on its simulators only (DEMO.md rule 1): its seed claims them (app/demo/seed.py).
+        raise problem({"code": "demo_organization", "detail": "The demo organization takes only its simulated controllers"}, 409)
+    return claim_as(body, ctx, db, link)
+
+
+def claim_as(body: ClaimIn, ctx: Ctx, db: Session, link: Any) -> Dict[str, Any]:
+    """The claim itself (the route above, and the demo seed for its simulators)."""
     site = site_of(db, ctx, body.site_id, "entry.controller.manage")
-    code = body.code.upper().replace("-", "")
     try:
-        claimed = link.store.claim(f"{code[:4]}-{code[4:]}", str(ctx.tenant_id), str(site.id), utcnow())
+        claimed = link.store.claim(code_of(body.code), str(ctx.tenant_id), str(site.id), utcnow())
     except NotFound:
         raise problem({"code": "no_such_controller", "detail": "No controller is waiting with that code. Check the code on the controller."}, 404)
+    except Ambiguous:
+        # Anyone can say hello with a code they saw (audit ENT-B-4): never guess which controller is the real one.
+        raise problem({"code": "code_shown_twice", "detail": "Two controllers show that code. Restart the controller to get a new code, "
+                       "and claim it with that one."}, 409)
     c = db.get(Controller, uuid.UUID(claimed.id))
     if body.name:
         c.name = body.name
@@ -74,6 +90,11 @@ def claim(body: ClaimIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(g
         serial=c.device.get("serial", ""))
     db.commit()
     return view(c, None, ctx.who.is_platform_admin)
+
+
+def code_of(raw: str) -> str:
+    code = raw.upper().replace("-", "")
+    return f"{code[:4]}-{code[4:]}"
 
 
 def _controller(db: Session, ctx: Ctx, controller_id: uuid.UUID, capability: str) -> Controller:

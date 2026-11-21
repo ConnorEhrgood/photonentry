@@ -40,7 +40,10 @@ def fetch(token: str, name: str, request: Request) -> PlainTextResponse:
     if not general and not mac:
         raise _missing()
     with SystemSession() as db:
-        i = db.execute(select(Intercom).where(Intercom.provision_token_hash == akuvox.token_hash(token))).scalar_one_or_none()
+        h, now = akuvox.token_hash(token), datetime.now(timezone.utc)
+        i = db.execute(select(Intercom).where(Intercom.provision_token_hash == h)).scalar_one_or_none()
+        if i is None:                         # the address it had before its secrets were made new, for a week (audit ENT-B-2)
+            i = db.execute(select(Intercom).where(Intercom.provision_prev_hash == h, Intercom.provision_prev_until > now)).scalar_one_or_none()
         if i is None:
             raise _missing()
         if general:
@@ -49,10 +52,12 @@ def fetch(token: str, name: str, request: Request) -> PlainTextResponse:
             raise _missing()
         device = akuvox.Device(
             id=str(i.id), name=i.name, relay_target=relay_target(db, i), relay_secret=crypto.unseal(i.relay_secret_sealed),
-            admin_password=crypto.unseal(i.admin_password_sealed), provision_url=provision_url(token), sip_server=i.sip_server,
+            admin_password=crypto.unseal(i.admin_password_sealed), provision_url=provision_url(crypto.unseal(i.provision_token_sealed)), sip_server=i.sip_server,
             sip_port=i.sip_port, sip_transport=i.sip_transport, sip_user=i.sip_user, sip_outbound_proxy=i.sip_outbound_proxy,
             sip_password=crypto.unseal(i.sip_password_sealed) if i.sip_password_sealed else "")
         body = akuvox.render(device)
-        i.last_fetch_at, i.last_fetch_ip = datetime.now(timezone.utc), client_key(request)[:64]
+        i.last_fetch_at, i.last_fetch_ip = now, client_key(request)[:64]
+        if h == i.provision_token_hash:
+            i.provision_prev_hash, i.provision_prev_until = None, None       # it has moved to its new address
         db.commit()
     return PlainTextResponse(body, headers=_HEADERS)

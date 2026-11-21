@@ -12,8 +12,12 @@ after, docs/VOX.md), or typed in.
 """
 from __future__ import annotations
 
+import hashlib
+import ipaddress
+import re
 import secrets
 import uuid
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
@@ -24,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app import akuvox, crypto, vox
 from app.config import settings
-from app.db import get_db
+from app.db import SystemSession, get_db
 from app.deps import Ctx, tenant_ctx
 from app.models import Controller, Door, Intercom, Site, VoxLink, utcnow
 from app.routes.common import log, not_found, problem, site_of
@@ -32,6 +36,7 @@ from app.routes.integrations import get_vox_fetch
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}")
 MANAGE = "entry.config.manage"
+PROVISION_PREV_FOR = timedelta(days=7)
 _ADDRESS = r"^[A-Za-z0-9.-]{1,64}:\d{1,5}$"
 _STATION = r"^$|^[A-Za-z0-9_-]{1,64}$"
 
@@ -98,7 +103,20 @@ def relay_target(db: Session, i: Intercom) -> str:
         return i.relay_address
     door = db.get(Door, i.door_id)
     c = db.get(Controller, door.controller_id) if door is not None else None
-    return str(((c.health or {}) if c is not None else {}).get("local_endpoint", ""))
+    reported = str(((c.health or {}) if c is not None else {}).get("local_endpoint", ""))
+    return reported if lan_endpoint(reported) else ""
+
+
+def lan_endpoint(value: str) -> bool:
+    """What a controller reports may become the host of the intercom's unlock address (audit ENT-B-5): only a private IP address and a port."""
+    host, _, port = value.rpartition(":")
+    if not re.fullmatch(_ADDRESS, value) or not port.isdigit() or not 0 < int(port) < 65536:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.version == 4 and (ip.is_private or ip.is_link_local)          # loopback counts as private (the simulators)
 
 
 def provision_url(token: str) -> str:
@@ -113,7 +131,9 @@ def view(db: Session, i: Intercom, doors: Dict[uuid.UUID, Door], staff: bool = F
             "sip_server": i.sip_server, "sip_port": i.sip_port, "sip_transport": i.sip_transport, "sip_user": i.sip_user,
             "sip_password_set": bool(i.sip_password_sealed), "sip_outbound_proxy": i.sip_outbound_proxy, "vox_station_id": i.vox_station_id,
             "sip_synced_at": i.sip_synced_at.isoformat() if i.sip_synced_at else None,
-            "last_fetch_at": i.last_fetch_at.isoformat() if i.last_fetch_at else None, "last_fetch_ip": i.last_fetch_ip}
+            "last_fetch_at": i.last_fetch_at.isoformat() if i.last_fetch_at else None, "last_fetch_ip": i.last_fetch_ip,
+            # Its secrets were made new and it has not fetched from its new address yet (unlock from a call waits for that).
+            "rotated_at": i.rotated_at.isoformat() if i.rotated_at else None, "awaiting_new_settings": i.provision_prev_hash is not None}
 
 
 def _doors(db: Session, site: Site) -> Dict[uuid.UUID, Door]:
@@ -223,6 +243,26 @@ def remove_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, ctx: Ctx = Depen
     db.delete(i)
     log(db, ctx, "intercom.remove", site_id=site.id, target_type="intercom", target_id=i.id, name=i.name, mac=i.mac)
     db.commit()
+
+
+@router.post("/intercoms/{intercom_id}/rotate")
+def rotate(site_id: uuid.UUID, intercom_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """New secrets for the intercom (audit 2026-11-17, ENT-B-2): its relay key, its admin password and its provisioning address. The door's
+    controller gets the new key's hash at once (the site's published settings, with only this changed); the intercom picks everything up at its
+    next hourly fetch, from its old address, which serves it for a week. Until then unlock from a call is refused there."""
+    site = site_of(db, ctx, site_id, MANAGE)
+    i = _intercom(db, site, intercom_id)
+    secret, token, now = akuvox.new_password(), secrets.token_urlsafe(24), utcnow()
+    i.provision_prev_hash, i.provision_prev_until = i.provision_token_hash, now + PROVISION_PREV_FOR
+    i.relay_secret_sealed, i.admin_password_sealed = crypto.seal(secret), crypto.seal(akuvox.new_password())
+    i.provision_token_sealed, i.provision_token_hash, i.rotated_at = crypto.seal(token), akuvox.token_hash(token), now
+    log(db, ctx, "intercom.rotate", site_id=site.id, target_type="intercom", target_id=i.id, name=i.name)
+    db.commit()
+    from app import revocation
+    with SystemSession() as s:
+        doors = revocation.new_intercom_key(s, site.id, str(i.id), hashlib.sha256(secret.encode()).hexdigest(), ctx.who.id, now)
+        s.commit()
+    return {**view(db, i, _doors(db, site), ctx.who.is_platform_admin), "doors": doors or "not_published"}
 
 
 @router.get("/intercoms/{intercom_id}/setup")

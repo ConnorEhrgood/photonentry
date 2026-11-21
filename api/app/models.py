@@ -359,6 +359,11 @@ class Intercom(Base):
     admin_password_sealed: Mapped[str] = mapped_column(Text)                    # the intercom's web page (user admin)
     provision_token_sealed: Mapped[str] = mapped_column(Text)
     provision_token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # After its secrets are made new (audit ENT-B-2): the previous provisioning address still serves it for a week, so it can fetch the file
+    # that moves it to the new one; forgotten as soon as it fetches from the new one.
+    provision_prev_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    provision_prev_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)                     # the demo's (docs/DEMO.md)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

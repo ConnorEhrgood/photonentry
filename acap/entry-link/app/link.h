@@ -23,6 +23,7 @@ typedef struct {
     int event_poll_ms;
     const char *local_bind;     /* the intercoms' endpoint: address and port (0: off) */
     int local_port;
+    int call_window_s;          /* unlock from a call only within this long of a call the intercom placed, from its address (0: no check) */
 } link_config;
 
 /* Runs until a SIGTERM or SIGINT; returns the process exit status. */

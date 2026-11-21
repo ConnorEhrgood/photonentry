@@ -15,7 +15,8 @@ import base64
 import hashlib
 import secrets
 import threading
-from typing import Callable, Dict, Optional, Tuple
+from collections import deque
+from typing import Callable, Deque, Dict, Optional, Tuple
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -73,25 +74,38 @@ def parse(header: str) -> Dict[str, str]:
 
 class NonceCache:
     """Nonces seen per key inside the window. In memory: a restart forgets them, which a five-minute window makes harmless only together with
-    the time check (a request older than five minutes is refused anyway). Several API workers each keep their own; Step 2 moves it to Postgres."""
+    the time check (a request older than five minutes is refused anyway). Several API workers each keep their own; Step 2 moves it to Postgres.
+
+    Forgetting is in arrival order (a queue), not a scan of every entry on every request (audit 2026-11-17, ENT-B-1): a nonce is kept until no
+    request with its time can pass the time check any more (`t` + the window; at most two windows after it arrived)."""
 
     def __init__(self) -> None:
         self._seen: Dict[Tuple[str, str], int] = {}
+        self._order: Deque[Tuple[int, Tuple[str, str]]] = deque()
         self._lock = threading.Lock()
 
     def use(self, kid: str, nonce: str, t: int, now: int) -> bool:
         """Record the nonce; False if it was already used."""
         with self._lock:
-            for k in [k for k, when in self._seen.items() if when < now - WINDOW_S]:
-                del self._seen[k]
+            while self._order and self._order[0][0] < now:
+                self._seen.pop(self._order.popleft()[1], None)
             if (kid, nonce) in self._seen:
                 return False
             self._seen[(kid, nonce)] = t
+            self._order.append((now + 2 * WINDOW_S, (kid, nonce)))
             return True
 
 
+class NoReplayCheck:
+    """For requests that are harmless to replay (a hello: it only says "I exist, with this code"): nothing is recorded, so a stranger's hellos
+    cost the link no memory."""
+
+    def use(self, kid: str, nonce: str, t: int, now: int) -> bool:
+        return True
+
+
 def verify(header: Optional[str], method: str, path: str, body: bytes, public_key_for: Callable[[str], Optional[bytes]],
-           nonces: NonceCache, now: int) -> str:
+           nonces: "NonceCache | NoReplayCheck", now: int) -> str:
     """The key id of a correctly signed, fresh, unreplayed request, or LinkAuthError."""
     if not header:
         raise LinkAuthError("no signature")

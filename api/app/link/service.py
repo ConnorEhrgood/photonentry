@@ -25,10 +25,15 @@ from pydantic import ValidationError
 
 from app.link import signing
 from app.link.protocol import HelloRequest, HelloResponse, Settings, SyncRequest, SyncResponse
-from app.link.store import Store
+from app.link.store import Full, Store
+from app.throttle import Throttle, client_key
 
 log = logging.getLogger("photonentry.link")
 MAX_BODY = 4 * 1024 * 1024
+# Hellos per source address (audit 2026-11-17, ENT-B-1): a pending controller says hello every few seconds, so a site with a few new ones behind
+# one address stays well under this; a stranger making up keys does not get far.
+hello_throttle = Throttle(limit=120, window_s=60)
+NO_REPLAY_CHECK = signing.NoReplayCheck()
 
 
 def _utcnow() -> datetime:
@@ -62,6 +67,8 @@ def router(link: Link) -> APIRouter:
 
     @r.post("/hello")
     async def hello(request: Request):
+        if not hello_throttle.allow(client_key(request)):
+            return _refuse(429, "too many hellos from one address")
         body = await _body(request)
         if body is None:
             return _refuse(413, "body too large")
@@ -74,12 +81,16 @@ def router(link: Link) -> APIRouter:
             return _refuse(400, "public key is not 32 bytes")
         now = link.clock()
         try:
-            # The key in the body must be the key that signed: a hello proves possession of the private key it names.
-            kid = signing.verify(request.headers.get(signing.HEADER), "POST", request.url.path, body, lambda _k: public, link.nonces,
+            # The key in the body must be the key that signed: a hello proves possession of the private key it names. A hello is harmless to
+            # replay (it says "I exist, with this code"), so its nonce is not recorded: strangers' hellos cost the link no memory.
+            kid = signing.verify(request.headers.get(signing.HEADER), "POST", request.url.path, body, lambda _k: public, NO_REPLAY_CHECK,
                                  int(now.timestamp()))
         except signing.LinkAuthError as e:
             return _refuse(401, str(e))
-        c = await run_in_threadpool(link.store.hello, kid, public, msg.claim_code, msg.device.model_dump(), now)
+        try:
+            c = await run_in_threadpool(link.store.hello, kid, public, msg.claim_code, msg.device.model_dump(), now)
+        except Full:
+            return _refuse(503, "too many controllers waiting to be claimed")
         return HelloResponse(state=c.state, controller_id=c.id if c.state == "claimed" else None).model_dump(mode="json")
 
     @r.post("/sync")

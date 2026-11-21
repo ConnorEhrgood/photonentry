@@ -83,7 +83,7 @@ static long num(const cJSON *o, const char *k, long dflt) {
     return cJSON_IsNumber(v) ? (long)v->valuedouble : dflt;
 }
 
-static void load_state(link_state *s) {
+static int load_state(link_state *s) {
     char path[1024];
     path_join(path, sizeof path, s->cfg->state_dir, "state.json");
     char *text = read_file(path, NULL);
@@ -96,8 +96,9 @@ static void load_state(link_state *s) {
     const cJSON *e = cJSON_GetObjectItemCaseSensitive(o, "apply_error");
     snprintf(s->apply_error, sizeof s->apply_error, "%s", cJSON_IsString(e) ? e->valuestring : "");
     const cJSON *c = cJSON_GetObjectItemCaseSensitive(o, "claim_code");
+    int rc = 0;
     if (cJSON_IsString(c) && strlen(c->valuestring) == 9) snprintf(s->claim, sizeof s->claim, "%s", c->valuestring);
-    else claim_code_new(s->claim);
+    else rc = claim_code_new(s->claim);
     cJSON_Delete(o);
     /* Events queued but not acknowledged keep their numbers; new ones continue after the highest. */
     const cJSON *ev;
@@ -107,6 +108,7 @@ static void load_state(link_state *s) {
     text = read_file(path, NULL);
     s->settings = text ? cJSON_Parse(text) : NULL;
     free(text);
+    return rc;
 }
 
 static void save_settings(link_state *s) {
@@ -506,12 +508,57 @@ static void *control_thread(void *arg) {
 
 /* -- the intercoms' endpoint (local.h) ------------------------------------------------------------------------------------------------------ */
 
+#define LOCAL_PEERS 32                  /* addresses whose refusals are counted (the oldest is reused) */
+#define LOCAL_CALLS 32                  /* intercoms whose last call is remembered */
+
+typedef struct {
+    char peer[64];
+    int fails;                  /* refused requests from this address in the current minute */
+    time_t window;
+} peer_fails;
+
+typedef struct {
+    char id[64], peer[64];      /* the intercom, and the address its call report came from */
+    time_t at;                  /* when it reported a call it placed (0: none, or the call ended) */
+} intercom_call;
+
 typedef struct {
     link_state *s;
     vapix v;
-    int fails;                  /* refused requests in the current minute */
-    time_t fail_window, refused_noted;
+    peer_fails peers[LOCAL_PEERS];  /* refusals are counted per address: one noisy device cannot lock the real intercoms out (ENT-B-6) */
+    intercom_call calls[LOCAL_CALLS];
+    time_t refused_noted;
 } local_ctx;
+
+/* This address's refusal counter for the current minute. */
+static peer_fails *peer_slot(local_ctx *c, const char *peer, time_t now) {
+    peer_fails *oldest = &c->peers[0];
+    for (int i = 0; i < LOCAL_PEERS; i++) {
+        peer_fails *p = &c->peers[i];
+        if (strcmp(p->peer, peer) == 0) {
+            if (now - p->window >= 60) { p->window = now; p->fails = 0; }
+            return p;
+        }
+        if (p->window < oldest->window) oldest = p;
+    }
+    snprintf(oldest->peer, sizeof oldest->peer, "%s", peer);
+    oldest->window = now;
+    oldest->fails = 0;
+    return oldest;
+}
+
+/* The intercom's call record (a free or the oldest slot when `make`), or NULL. */
+static intercom_call *call_slot(local_ctx *c, const char *id, int make) {
+    intercom_call *oldest = &c->calls[0];
+    for (int i = 0; i < LOCAL_CALLS; i++) {
+        if (strcmp(c->calls[i].id, id) == 0) return &c->calls[i];
+        if (c->calls[i].at < oldest->at) oldest = &c->calls[i];
+    }
+    if (!make) return NULL;
+    snprintf(oldest->id, sizeof oldest->id, "%s", id);
+    oldest->at = 0;
+    return oldest;
+}
 
 /* Queue an event of our own (not from the controller's log), numbered with the controller's. Takes ownership of source and data. */
 static void record_local(link_state *s, const char *topic, cJSON *source, cJSON *data) {
@@ -575,14 +622,6 @@ static void local_handle(void *arg, const local_request *req, local_response *re
         return;
     }
     time_t now = time(NULL);
-    if (now - c->fail_window >= 60) {
-        c->fail_window = now;
-        c->fails = 0;
-    }
-    if (c->fails >= LOCAL_MAX_FAILS) {
-        reply(res, 429, "too many refused requests; try again in a minute");
-        return;
-    }
     /* Akuvox's web relay sends the intercom's id and key as the request's login; action URLs carry them as parameters. */
     const char *id = req->user[0] ? req->user : local_param(req, "intercom");
     const char *key = req->user[0] ? req->pass : local_param(req, "key");
@@ -591,7 +630,12 @@ static void local_handle(void *arg, const local_request *req, local_response *re
     int ok = intercom_ok(s, id, key, door, sizeof door);
     pthread_mutex_unlock(&s->mu);
     if (!ok) {
-        c->fails++;
+        peer_fails *p = peer_slot(c, req->peer, now);
+        if (p->fails >= LOCAL_MAX_FAILS) {
+            reply(res, 429, "too many refused requests; try again in a minute");
+            return;
+        }
+        p->fails++;
         LOG_WARN("intercom request from %s refused (%s)", req->peer, id && id[0] ? "wrong key or unknown intercom" : "no login");
         if (now - c->refused_noted >= 60) {     /* one event a minute at most: a misconfigured intercom must not flood the queue */
             c->refused_noted = now;
@@ -608,6 +652,19 @@ static void local_handle(void *arg, const local_request *req, local_response *re
     cJSON_AddStringToObject(src, "DoorToken", door);
     cJSON_AddStringToObject(src, "IntercomId", id);
     if (remote && remote[0]) cJSON_AddStringToObject(data, "Caller", remote);
+    if (relay && s->cfg->call_window_s > 0) {
+        /* Only during a call the intercom placed, and from the address that reported it (ENT-B-2, ENT-B-3): a relay key read off the wire
+         * does not open the door at any hour, and a call made *to* the intercom does not let the caller open it. Bench item (GATE H). */
+        intercom_call *call = call_slot(c, id, 0);
+        if (!call || !call->at || now - call->at > s->cfg->call_window_s || strcmp(call->peer, req->peer) != 0) {
+            LOG_WARN("intercom %s: unlock from %s refused: no call it placed from there in the last %d s", id, req->peer, s->cfg->call_window_s);
+            cJSON_AddStringToObject(data, "Reason", "no_call");
+            cJSON_AddStringToObject(data, "Peer", req->peer);
+            record_local(s, "PhotonEntry/Intercom/Refused", src, data);
+            reply(res, 403, "no call from this intercom");
+            return;
+        }
+    }
     if (relay) {
         cJSON *msg = cJSON_CreateObject();
         cJSON_AddStringToObject(msg, "Token", door);
@@ -628,6 +685,11 @@ static void local_handle(void *arg, const local_request *req, local_response *re
     const char *kind = local_param(req, "kind");
     for (size_t i = 0; kind && i < sizeof KINDS / sizeof KINDS[0]; i++) {
         if (strcmp(kind, KINDS[i].kind) == 0) {
+            if (i == 1 || i == 2) {                  /* a call placed, or ended: what the unlock from a call is checked against */
+                intercom_call *call = call_slot(c, id, 1);
+                snprintf(call->peer, sizeof call->peer, "%s", req->peer);
+                call->at = i == 1 ? now : 0;
+            }
             record_local(s, KINDS[i].topic, src, data);
             reply(res, 200, "recorded");
             return;
@@ -684,7 +746,10 @@ int link_run(const link_config *cfg) {
         return 1;
     }
     if (queue_open(&s->queue, cfg->state_dir) != 0) return 1;
-    load_state(s);
+    if (load_state(s) != 0) {
+        LOG_ERR("no random bytes for a claim code; stopping");
+        return 1;
+    }
     save_state(s);
     s->results = cJSON_CreateArray();
     s->started = time(NULL);

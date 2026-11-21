@@ -9,7 +9,8 @@ import os
 import pytest
 
 from app.link.protocol import Event, Inventory, InventoryDoor
-from app.link.store import CLAIM_TTL_S, REDELIVER_S, MemoryStore, NotFound
+from app.link import store as store_module
+from app.link.store import CLAIM_TTL_S, REDELIVER_S, Ambiguous, Full, MemoryStore, NotFound
 
 T0 = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
 DEVICE = {"model": "A1610", "serial": "B8A44F000001", "firmware": "12.6.1", "app_version": "0.1.0"}
@@ -149,3 +150,24 @@ def test_marks_change_when_there_is_something_new(store):
     m = store.mark(c.id)
     store.disable(c.id)
     assert _changes(store, c.id, m)
+
+
+def test_a_code_two_controllers_show_is_refused(store):
+    """ENT-B-4: anyone can say hello with a code they saw; the claim never guesses which one is real."""
+    store.hello("k1", b"p" * 32, "ABCD-EFGH", DEVICE, T0)
+    store.hello("k2", b"q" * 32, "ABCD-EFGH", DEVICE, T0)
+    with pytest.raises(Ambiguous):
+        store.claim("ABCD-EFGH", TENANT_A, SITE_1, T0)
+    assert store.by_key("k1").state == "pending" and store.by_key("k2").state == "pending"
+
+
+def test_new_keys_are_refused_while_too_many_wait(store, monkeypatch):
+    """ENT-B-1: strangers cannot fill the table; controllers already known still say hello."""
+    monkeypatch.setattr(store_module, "MAX_PENDING", 2)
+    import app.link.pgstore as pg
+    monkeypatch.setattr(pg, "MAX_PENDING", 2)
+    store.hello("k1", b"p" * 32, "AAAA-AAAA", DEVICE, T0)
+    store.hello("k2", b"q" * 32, "BBBB-BBBB", DEVICE, T0)
+    with pytest.raises(Full):
+        store.hello("k3", b"r" * 32, "CCCC-CCCC", DEVICE, T0)
+    assert store.hello("k1", b"p" * 32, "AAAA-AAAA", DEVICE, T0).state == "pending"

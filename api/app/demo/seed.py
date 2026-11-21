@@ -116,7 +116,12 @@ def seed(db: Session, claims: Dict[str, str], now: datetime, timeout_s: float = 
     controllers: Dict[str, uuid.UUID] = {}
     for s in demo.SITES:
         for c in s.controllers:
-            got = controllers_route.claim(controllers_route.ClaimIn(code=claims[c.key], site_id=s.id, name=c.name), ctx, db, link)
+            # Only the simulator itself: a code that a real controller shows is refused (audit DEMO-4, DEMO-11).
+            waiting = db.execute(select(Controller).where(Controller.state == "pending",
+                                                          Controller.claim_code == controllers_route.code_of(claims[c.key]))).scalars().all()
+            if len(waiting) != 1 or waiting[0].device.get("model") != c.model:
+                raise SeedError(f"{c.key}: the controller showing that code is not the {c.model} simulator")
+            got = controllers_route.claim_as(controllers_route.ClaimIn(code=claims[c.key], site_id=s.id, name=c.name), ctx, db, link)
             controllers[c.key] = uuid.UUID(got["id"])
             db.get(Controller, controllers[c.key]).simulated = True
     db.commit()

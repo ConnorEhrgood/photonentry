@@ -93,3 +93,14 @@ def test_a_replayed_nonce_is_refused_and_old_nonces_are_forgotten():
     # After the window the nonce is forgotten; the request is refused by its time instead.
     assert nonces.use("other", "a" * 32, NOW + 1000, NOW + 1000)
     assert (KID, signing.parse(h)["n"]) not in nonces._seen
+
+
+def test_nonces_are_forgotten_in_arrival_order_and_hellos_record_none():
+    """ENT-B-1: no scan of every nonce on every request; a nonce is kept while a request with its time could still pass."""
+    nonces = signing.NonceCache()
+    assert nonces.use("k", "a" * 32, NOW, NOW)
+    assert not nonces.use("k", "a" * 32, NOW, NOW + signing.WINDOW_S)                 # still inside the window: a replay
+    assert nonces.use("k", "b" * 32, NOW + 3 * signing.WINDOW_S, NOW + 3 * signing.WINDOW_S)
+    assert ("k", "a" * 32) not in nonces._seen and len(nonces._order) == 1
+    free = signing.NoReplayCheck()
+    assert free.use("k", "a" * 32, NOW, NOW) and free.use("k", "a" * 32, NOW, NOW)

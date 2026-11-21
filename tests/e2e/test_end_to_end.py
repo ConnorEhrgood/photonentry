@@ -329,12 +329,18 @@ def test_unlock_from_an_intercom_call_and_its_events(world):
     assert local(w, "/v1/relay")[0] == 401
     assert w.device.runtime[DOOR1].mode == "Locked"
 
-    # Akuvox's web relay: the intercom's id and key as the login. The controller opens the door for its access time.
+    # The right key, but no call the intercom placed: refused (audit ENT-B-2, ENT-B-3).
+    assert local(w, "/v1/relay", ("ic-front", INTERCOM_SECRET)) == (403, "no call from this intercom")
+    assert w.device.runtime[DOOR1].mode == "Locked"
+    # Akuvox's web relay during a call the intercom placed: the intercom's id and key as the login. The controller opens the door for its
+    # access time.
+    assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=call_start&remote=101")[0] == 200
     assert local(w, "/v1/relay?remote=sip%3A101%40pbx", ("ic-front", INTERCOM_SECRET)) == (200, "opened")
     assert w.device.runtime[DOOR1].mode == "Accessed"
     # Action URLs: the key as a parameter.
     assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=tamper")[0] == 200
-    assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=call_start&remote=101")[0] == 200
+    assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=call_end&remote=101")[0] == 200
+    assert local(w, "/v1/relay", ("ic-front", INTERCOM_SECRET))[0] == 403                # the call is over
     assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=reboot")[0] == 400
     assert local(w, "/v1/nothing")[0] == 404
 
@@ -342,7 +348,9 @@ def test_unlock_from_an_intercom_call_and_its_events(world):
     until(lambda: all(t in topics(w, cid) for t in want), "the intercom's events in the cloud")
     events = w.cloud.store.events(cid)
     assert [e.seq for e in events] == list(range(1, len(events) + 1))            # numbered with the controller's own, once, in order
-    assert sum(e.topic == "PhotonEntry/Intercom/Refused" for e in events) == 1     # three refusals in a minute: one event
+    refused = [e for e in events if e.topic == "PhotonEntry/Intercom/Refused"]
+    assert sum("Reason" not in e.data for e in refused) == 1                         # three wrong keys in a minute: one event
+    assert [e.data["Reason"] for e in refused if "Reason" in e.data] == ["no_call", "no_call"]
     unlock = next(e for e in events if e.topic == "PhotonEntry/Intercom/Unlock")
     assert unlock.source == {"DoorToken": DOOR1, "IntercomId": "ic-front"} and unlock.data == {"Caller": "sip:101@pbx", "Result": "ok"}
     n = normalize(unlock.topic, unlock.data)
@@ -355,10 +363,13 @@ def test_unlock_from_an_intercom_call_and_its_events(world):
     assert raw(w, b"nonsense\r\n\r\n") == "HTTP/1.1 400 Bad Request"
     assert raw(w, b"GET /v1/relay?key=%zz HTTP/1.1\r\n\r\n") == "HTTP/1.1 400 Bad Request"
 
-    # Ten refusals in a minute: everything is refused for the rest of it, even the right key.
+    # Ten refusals in a minute from one address: that address is refused for the rest of it, but never a request with the right key
+    # (another device's noise must not lock the real intercom out: ENT-B-6).
     for _ in range(10):
         local(w, "/v1/relay", ("ic-front", "guess"))
-    assert local(w, "/v1/relay", ("ic-front", INTERCOM_SECRET))[0] == 429
+    assert local(w, "/v1/relay", ("ic-front", "guess"))[0] == 429
+    assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=call_start")[0] == 200
+    assert local(w, "/v1/relay", ("ic-front", INTERCOM_SECRET))[0] == 200
 
 
 def test_unlock_from_a_call_needs_no_cloud(world):
@@ -367,6 +378,7 @@ def test_unlock_from_a_call_needs_no_cloud(world):
     at(w, "2026-11-15 10:00")
     publish(w, cid)
     w.cloud.stop()
+    assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=call_start")[0] == 200
     assert local(w, "/v1/relay", ("ic-front", INTERCOM_SECRET)) == (200, "opened")
     assert w.device.runtime[DOOR1].mode == "Accessed"
     w.cloud.start()
@@ -382,6 +394,16 @@ def test_a_controller_fault_is_reported_to_the_intercom_and_the_cloud(world):
         w.device.access_door(DOOR1)                    # warm-up: the door works
     cmd = w.cloud.store.command(cid, "lockdown", DOOR1, "Jane", datetime.now(timezone.utc))
     until(lambda: w.cloud.store.command_state(cmd.id).done, "the lockdown")
+    assert local(w, f"/v1/event?intercom=ic-front&key={INTERCOM_SECRET}&kind=call_start")[0] == 200
     assert local(w, "/v1/relay", ("ic-front", INTERCOM_SECRET))[0] == 503         # locked down: the controller refuses, and so do we
     until(lambda: any(e.topic == "PhotonEntry/Intercom/Unlock" and e.data.get("Result") == "failed" for e in w.cloud.store.events(cid)),
           "the failed unlock in the cloud")
+
+
+def test_entry_link_refuses_a_plain_http_cloud(tmp_path, binary):
+    """ENT-B-12: the cloud hands out every credential and every unlock; plain HTTP only to this machine (the test cloud)."""
+    env = dict(os.environ, ENTRY_LINK_CLOUD="http://link.example.com", ENTRY_LINK_STATE_DIR=str(tmp_path / "s"))
+    run = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=10)
+    assert run.returncode == 2 and "must be an https://" in run.stderr + run.stdout
+    env["ENTRY_LINK_CLOUD"] = "http://127.0.0.1.example.com"
+    assert subprocess.run([binary], env=env, capture_output=True, text=True, timeout=10).returncode == 2

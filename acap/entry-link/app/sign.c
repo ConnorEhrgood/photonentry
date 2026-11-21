@@ -88,13 +88,14 @@ int sign_request(EVP_PKEY *key, long t, const char *nonce, const char *method, c
     return (len < 0 || (size_t)len >= out_size) ? -1 : 0;
 }
 
-void claim_code_new(char out[10]) {
+int claim_code_new(char out[10]) {
     static const char crockford[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     unsigned char raw[8];
-    if (RAND_bytes(raw, sizeof raw) != 1) memset(raw, 0, sizeof raw);
+    if (RAND_bytes(raw, sizeof raw) != 1) return -1;    /* never a guessable code */
     for (int i = 0, o = 0; i < 8; i++) {
         if (i == 4) out[o++] = '-';
         out[o++] = crockford[raw[i] & 31];
     }
     out[9] = '\0';
+    return 0;
 }

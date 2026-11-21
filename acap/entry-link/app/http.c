@@ -22,9 +22,12 @@ void http_client_free(http_client *c) {
     free(c);
 }
 
+#define HTTP_MAX_REPLY (16u * 1024 * 1024)   /* a settings document is well under this; anything bigger is refused, not kept in memory */
+
 static size_t collect(char *data, size_t size, size_t n, void *userp) {
     http_result *r = userp;
     size_t add = size * n;
+    if (add > HTTP_MAX_REPLY || r->len > HTTP_MAX_REPLY - add) return 0;      /* curl stops with a write error */
     char *bigger = realloc(r->body, r->len + add + 1);
     if (!bigger) return 0;
     r->body = bigger;

@@ -148,3 +148,56 @@ def test_provisioning_is_limited_per_address(client, world, link):
     codes = [client.get("/provision/v1/guess/0C1105AABBCC.cfg").status_code for _ in range(31)]
     assert codes[:30] == [404] * 30 and codes[30] == 429
     provision_throttle.hits.clear()
+
+
+def test_new_secrets_for_an_intercom(client, world, link, db):
+    """ENT-B-2: the relay key, admin password and provisioning address can be made new; the controller gets the new key's hash at once, the
+    intercom its new file from its old address (which then stops working), and the old key opens nothing."""
+    from app.routes.provision import provision_throttle
+    provision_throttle.hits.clear()
+    ids = setup_site(client, world, link)
+    ic = add(client, world, ids).json()
+    link.store.seen(ids["controller"], NOW, {"local_endpoint": "10.152.0.20:8742"})
+    base = f"/tenants/{world.a}/sites/{world.a1}/intercoms/{ic['id']}"
+    old_url = client.get(f"{base}/setup", headers=auth("a-admin")).json()["provision_url"]
+    old_path = "/" + old_url.split("/", 3)[3]
+    row = db.get(Intercom, uuid.UUID(ic["id"]))
+    old_secret, old_admin = crypto.unseal(row.relay_secret_sealed), crypto.unseal(row.admin_password_sealed)
+    assert client.post(f"{base}/rotate", headers=auth("a-admin")).json()["doors"] == "not_published"
+    assert client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=auth("a-admin")).status_code == 200
+    assert client.post(f"{base}/rotate", headers=auth("a-op")).status_code == 403
+    assert client.get(old_path + "0C1105AABBCC.cfg").status_code == 200          # a week to move: the address before is still served
+    old_url = client.get(f"{base}/setup", headers=auth("a-admin")).json()["provision_url"]
+    old_path = "/" + old_url.split("/", 3)[3]
+    r = client.post(f"{base}/rotate", headers=auth("a-admin")).json()
+    assert r["doors"] == "sent" and r["awaiting_new_settings"] is True and r["rotated_at"]
+    db.expire_all()
+    row = db.get(Intercom, uuid.UUID(ic["id"]))
+    secret = crypto.unseal(row.relay_secret_sealed)
+    assert secret != old_secret and crypto.unseal(row.admin_password_sealed) != old_admin
+    assert link.store.latest(ids["controller"])[1]["intercoms"][0]["secret_sha256"] == hashlib.sha256(secret.encode()).hexdigest()
+    # The intercom fetches from its old address and is told the new one; once it fetched from the new one, the old one is gone.
+    new_url = client.get(f"{base}/setup", headers=auth("a-admin")).json()["provision_url"]
+    assert new_url != old_url
+    got = client.get(old_path + "0C1105AABBCC.cfg")
+    assert got.status_code == 200 and f"Config.Autoprovision.GENERAL.Url = {new_url}" in got.text and secret in got.text
+    assert client.get("/" + new_url.split("/", 3)[3] + "0C1105AABBCC.cfg").status_code == 200
+    assert client.get(old_path + "0C1105AABBCC.cfg").status_code == 404
+    assert client.get(base.rsplit("/", 1)[0], headers=auth("a-admin")).json()[0]["awaiting_new_settings"] is False
+    trail = [a.action for a in db.execute(select(AuditLog).where(AuditLog.action == "intercom.rotate")).scalars()]
+    assert len(trail) == 2
+    # One added since the last publish: its controller has no key of it to replace yet.
+    later = add(client, world, ids, name="Side intercom", door_id=ids["side"], mac="0c:11:05:aa:bb:dd").json()
+    assert client.post(f"/tenants/{world.a}/sites/{world.a1}/intercoms/{later['id']}/rotate", headers=auth("a-admin")).json()["doors"] == "not_published"
+
+
+def test_a_controller_reports_only_a_lan_address_for_the_unlock_url(client, world, link):
+    """ENT-B-5: what a controller reports becomes the host of the intercom's unlock address only if it is a private address and a port."""
+    from app.routes.intercoms import lan_endpoint
+    assert lan_endpoint("10.152.0.20:8742") and lan_endpoint("192.168.1.9:8742") and lan_endpoint("127.0.0.1:18701")
+    for bad in ("evil.example:80", "8.8.8.8:8742", "10.0.0.1:0", "10.0.0.1:99999", "10.0.0.1/x?:80", "", "[::1]:80", "fe80::1:80"):
+        assert not lan_endpoint(bad), bad
+    ids = setup_site(client, world, link)
+    add(client, world, ids)
+    link.store.seen(ids["controller"], NOW, {"local_endpoint": "evil.example:80"})
+    assert client.get(f"/tenants/{world.a}/sites/{world.a1}/intercoms", headers=auth("a-admin")).json()[0]["relay_target"] == ""

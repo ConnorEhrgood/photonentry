@@ -142,6 +142,23 @@ def apply_site(db: Session, site_id: uuid.UUID, holder_ids: Optional[Set[uuid.UU
     return _republish(db, site, by, now)
 
 
+def new_intercom_key(db: Session, site_id: uuid.UUID, intercom_id: str, secret_sha256: str, by: Optional[uuid.UUID], now: datetime) -> Optional[str]:
+    """An intercom's relay key was made new (app/routes/intercoms.py `rotate`): the old one stops opening the door at once. The site's published
+    settings get only the new hash; "sent", "waiting", or None when the site has never been published with this intercom."""
+    publishing.lock_site(db, site_id)
+    snap, site = db.get(SitePublication, site_id), db.get(Site, site_id)
+    if snap is None or site is None:
+        return None
+    doc = crypto.open_json(snap.document)
+    entries = doc.get("intercoms", [])
+    if not any(e.get("id") == intercom_id for e in entries):
+        return None
+    doc = {**doc, "intercoms": [{**e, "secret_sha256": secret_sha256} if e.get("id") == intercom_id else e for e in entries]}
+    snap.document = crypto.seal_json(doc)
+    db.flush()
+    return _republish(db, site, by, now)
+
+
 def sites_carrying(db: Session, tenant_id: uuid.UUID, holder_ids: Iterable[uuid.UUID]) -> List[uuid.UUID]:
     """The sites whose published settings name one of these cardholders."""
     wanted = {str(h) for h in holder_ids}

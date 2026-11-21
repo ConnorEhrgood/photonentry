@@ -26,10 +26,12 @@ describe('Intercoms', () => {
   it('adds one, then shows what to type into it', async () => {
     const user = userEvent.setup()
     let list: Intercom[] = []
+    let setupNow = SETUP
     const { calls } = app({
       [`GET ${S}/intercoms`]: () => list,
       [`POST ${S}/intercoms`]: () => { list = [ic({ door_id: 'd2', door: 'Side door' })]; return list[0] },
-      [`GET ${S}/intercoms/i1/setup`]: SETUP,
+      [`GET ${S}/intercoms/i1/setup`]: () => setupNow,
+      [`POST ${S}/intercoms/i1/rotate`]: () => { setupNow = { ...SETUP, provision_url: 'https://prov.example/provision/v1/new/' }; return ic({ awaiting_new_settings: true }) },
     })
     expect(await screen.findByText('No intercoms at this site.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add an intercom' }))
@@ -48,6 +50,10 @@ describe('Intercoms', () => {
     expect(await within(setup).findByText(SETUP.provision_url)).toBeInTheDocument()
     expect(within(setup).getByText('#')).toBeInTheDocument()
     expect(within(setup).getByText('pw-admin')).toBeInTheDocument()
+    // New secrets (audit ENT-B-2): the dialog shows the new address.
+    await user.click(within(setup).getByRole('button', { name: 'Make new secrets' }))
+    await user.click(within(setup).getByRole('button', { name: 'Yes' }))
+    expect(await within(setup).findByText('https://prov.example/provision/v1/new/')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ name: 'Front intercom', door_id: 'd2', model: 'X915V2', mac: '0c:11:05:aa:bb:cc',
       sip_server: 'vox.example', sip_port: 5061, sip_transport: 'tls', sip_user: 'door-101', sip_password: 'sip-secret', relay_address: '' })
     await user.click(within(setup).getByRole('button', { name: 'Done' }))

@@ -26,6 +26,16 @@ static const char *env(const char *name, const char *dflt) {
     return v && v[0] ? v : dflt;
 }
 
+static int cloud_address_ok(const char *url) {
+    if (strncmp(url, "https://", 8) == 0) return 1;
+    static const char *const LOCAL[] = {"http://127.0.0.1", "http://localhost"};
+    for (size_t i = 0; i < sizeof LOCAL / sizeof LOCAL[0]; i++) {
+        size_t n = strlen(LOCAL[i]);
+        if (strncmp(url, LOCAL[i], n) == 0 && (url[n] == '\0' || url[n] == ':' || url[n] == '/')) return 1;
+    }
+    return 0;
+}
+
 static int sign_vector(const char *path) {
     char *text = read_file(path, NULL);
     cJSON *v = text ? cJSON_Parse(text) : NULL;
@@ -61,7 +71,13 @@ int main(int argc, char **argv) {
         .event_poll_ms = atoi(env("ENTRY_LINK_EVENT_POLL_MS", "1000")),
         .local_bind = env("ENTRY_LINK_LOCAL_BIND", "0.0.0.0"),
         .local_port = atoi(env("ENTRY_LINK_LOCAL_PORT", "8742")),
+        .call_window_s = atoi(env("ENTRY_LINK_CALL_WINDOW_S", "120")),
     };
+    /* The cloud hands out every credential and every unlock: never over plain HTTP, except to this machine (the test cloud). */
+    if (!cloud_address_ok(cfg.cloud) && strcmp(env("ENTRY_LINK_ALLOW_HTTP", "0"), "1") != 0) {     /* the opt-out is for a test rig only */
+        LOG_ERR("ENTRY_LINK_CLOUD must be an https:// address (http:// only to 127.0.0.1 or localhost): %s", cfg.cloud);
+        return 2;
+    }
     if (cfg.event_poll_ms < 50) cfg.event_poll_ms = 50;
     if (!cfg.vapix_user) LOG_WARN("no controller login configured (ENTRY_LINK_VAPIX_USER): requests will be refused");
     int rc = link_run(&cfg);

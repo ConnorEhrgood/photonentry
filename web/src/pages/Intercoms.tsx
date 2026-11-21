@@ -181,6 +181,14 @@ export function SetupDialog({ base, intercom, onClose }: { base: string; interco
             <dt>Opening the door from a call</dt><dd>The person answering presses <kbd>{setup.data.unlock_code}</kbd>.</dd>
           </dl>
           <p className="ph-hint">Its settings replace the admin password, so keep this one. Anyone with the provisioning address can read this intercom’s settings: don’t share it.</p>
+          {intercom.awaiting_new_settings && <p className="ph-hint" role="status"><StatusBadge tone="info">New secrets</StatusBadge> It has not fetched them yet:
+            until it does (within the hour), opening the door from a call does not work there.</p>}
+          <p className="ph-hint">If its address or password may have been seen, make new ones: the door’s controller stops accepting the old key at once,
+            and the intercom moves to the new address at its next hourly check.</p>
+          <ConfirmButton small label="Make new secrets" confirm="Make new secrets?" onConfirm={async () => {
+            await api.post(`${base}/intercoms/${intercom.id}/rotate`)
+            await setup.reload()
+          }} />
         </>
       )}
       <div className="ph-modal-footer"><button className="ph-btn" onClick={onClose}>Done</button></div>

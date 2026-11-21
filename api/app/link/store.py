@@ -8,7 +8,9 @@ The rules that matter, whatever the storage:
   `ack_seq` is a resend and is skipped; a gap stops the batch (the controller resends from `ack_seq + 1`). Nothing is lost when a reply is.
 - **Commands expire.** One past its `expires_at` is never handed out again; a command handed out but not answered is handed out again after
   `REDELIVER_S` (the controller ignores an id it has already carried out).
-- **Claim codes are single-use and short-lived**: a pending controller can be claimed for `CLAIM_TTL_S` after its last hello.
+- **Claim codes are single-use and short-lived**: a pending controller can be claimed for `CLAIM_TTL_S` after its last hello. A code that two
+  pending controllers show is refused (`Ambiguous`): anyone can say hello with a code they saw (audit 2026-11-17, ENT-B-4).
+- **Strangers cannot fill the table**: a hello from a new key is refused (`Full`) while `MAX_PENDING` controllers are waiting (ENT-B-1).
 """
 from __future__ import annotations
 
@@ -26,8 +28,19 @@ REDELIVER_S = 10
 COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300}
 
 
+MAX_PENDING = 10_000
+
+
 class NotFound(Exception):
     pass
+
+
+class Ambiguous(Exception):
+    """Two pending controllers show the same claim code."""
+
+
+class Full(Exception):
+    """Too many controllers are waiting to be claimed: a new one is refused until some are claimed or forgotten."""
 
 
 @dataclass
@@ -96,6 +109,8 @@ class MemoryStore:
         with self._lock:
             c = self.by_key(key_id)
             if c is None:
+                if sum(1 for x in self._controllers.values() if x.state == "pending") >= MAX_PENDING:
+                    raise Full()
                 c = Controller(id=f"ctl_{secrets.token_hex(8)}", key_id=key_id, public_key=public_key, claim_code=claim_code, device=device)
                 self._controllers[c.id] = c
             if c.state == "pending":
@@ -106,13 +121,16 @@ class MemoryStore:
 
     def claim(self, claim_code: str, tenant_id: str, site_id: str, now: datetime) -> Controller:
         with self._lock:
-            for c in self._controllers.values():
-                if (c.state == "pending" and c.claim_code == claim_code.upper() and c.last_seen is not None
-                        and c.last_seen >= now - timedelta(seconds=CLAIM_TTL_S)):
-                    c.state, c.tenant_id, c.site_id, c.claim_code = "claimed", tenant_id, site_id, ""
-                    self._bump(c.id)
-                    return copy.deepcopy(c)
-            raise NotFound("no controller is waiting with that code")
+            found = [c for c in self._controllers.values() if c.state == "pending" and c.claim_code == claim_code.upper()
+                     and c.last_seen is not None and c.last_seen >= now - timedelta(seconds=CLAIM_TTL_S)]
+            if not found:
+                raise NotFound("no controller is waiting with that code")
+            if len(found) > 1:
+                raise Ambiguous()
+            c = found[0]
+            c.state, c.tenant_id, c.site_id, c.claim_code = "claimed", tenant_id, site_id, ""
+            self._bump(c.id)
+            return copy.deepcopy(c)
 
     def disable(self, controller_id: str) -> None:
         with self._lock:

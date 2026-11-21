@@ -18,6 +18,6 @@ int sign_request(EVP_PKEY *key, long t, const char *nonce, const char *method, c
                  char *out, size_t out_size);
 
 /* A random claim code, Crockford base32 "XXXX-XXXX". */
-void claim_code_new(char out[10]);
+int claim_code_new(char out[10]);   /* 0, or -1 when no random bytes could be had (never a guessable code) */
 
 #endif

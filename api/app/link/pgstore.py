@@ -22,13 +22,13 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import psycopg
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app import crypto
 from app.link.protocol import Command, Event, Inventory
-from app.link.store import CLAIM_TTL_S, COMMAND_TTL_S, REDELIVER_S, Controller, NotFound, StoredCommand
+from app.link.store import CLAIM_TTL_S, COMMAND_TTL_S, MAX_PENDING, REDELIVER_S, Ambiguous, Controller, Full, NotFound, StoredCommand
 from app.models import Controller as ControllerRow
 from app.models import DoorEvent, LinkCommand, SettingsVersion
 
@@ -112,6 +112,9 @@ class PgStore:
 
     def hello(self, key_id: str, public_key: bytes, claim_code: str, device: Dict[str, str], now: datetime) -> Controller:
         with self.sessions() as db:
+            known = db.execute(select(ControllerRow.id).where(ControllerRow.key_id == key_id)).first() is not None
+            if not known and db.execute(select(func.count()).select_from(ControllerRow).where(ControllerRow.state == "pending")).scalar() >= MAX_PENDING:
+                raise Full()
             db.execute(insert(ControllerRow).values(id=uuid.uuid4(), key_id=key_id, public_key=public_key, claim_code=claim_code, device=device,
                                                     last_seen=now).on_conflict_do_nothing(index_elements=["key_id"]))
             row = db.execute(select(ControllerRow).where(ControllerRow.key_id == key_id).with_for_update()).scalar_one()
@@ -123,11 +126,14 @@ class PgStore:
 
     def claim(self, claim_code: str, tenant_id: str, site_id: str, now: datetime) -> Controller:
         with self.sessions() as db:
-            row = db.execute(select(ControllerRow).where(
+            rows = db.execute(select(ControllerRow).where(
                 ControllerRow.state == "pending", ControllerRow.claim_code == claim_code.upper(),
-                ControllerRow.last_seen >= now - timedelta(seconds=CLAIM_TTL_S)).with_for_update()).scalars().first()
-            if row is None:
+                ControllerRow.last_seen >= now - timedelta(seconds=CLAIM_TTL_S)).with_for_update()).scalars().all()
+            if not rows:
                 raise NotFound("no controller is waiting with that code")
+            if len(rows) > 1:
+                raise Ambiguous()
+            row = rows[0]
             row.state, row.tenant_id, row.site_id, row.claim_code, row.claimed_at = "claimed", tenant_id, site_id, "", now
             notify(db, row.id)
             db.commit()
@@ -250,6 +256,14 @@ class PgStore:
         if self.listener is None:
             return 0                     # no listener: a held sync simply runs to its end (development without LISTEN)
         return self.listener.mark(str(controller_id))
+
+
+def forget_pending(db: Session, now: datetime) -> int:
+    """The worker: controllers that said hello and were never claimed, not heard from for a day (their code no longer works), are forgotten.
+    A real one says hello again and is back at once."""
+    n = db.execute(delete(ControllerRow).where(ControllerRow.state == "pending", ControllerRow.last_seen < now - timedelta(seconds=CLAIM_TTL_S))).rowcount
+    db.commit()
+    return n
 
 
 def new_command(kind: str, door: str, actor: str, now: datetime) -> Command:
