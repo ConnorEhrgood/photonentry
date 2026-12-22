@@ -39,6 +39,12 @@ first encrypts), `FINGERPRINT_KEY` · `WEB_URL`, `PROVISION_URL`, `GUARD_API_URL
 app's `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_AUDIENCE_PROJECT` (and optional `VITE_*` overrides). The API and worker refuse to start on an unsafe
 production configuration (`app/config.py production_safe`).
 
+**Choices** (each has a safe default and can be left out):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `CUTS_AT_ONCE` | `true` | A change to a site's setup that takes access away (a group or door removed, shorter hours) reaches the doors at once; `false`: with the next publish (ARCHITECTURE §5) |
+
 **A test or staging stack points at the development PhotonID** (`OIDC_ISSUER`, `DIRECTORY_URL`) and at no other product's production address:
 the template's values are production's. (On 2026-11-14 a check stack on LXC 800 kept the template's `DIRECTORY_URL` and its worker asked the
 production directory a few times with made-up credentials; the directory refused them. Nothing was changed; it is why this line is here.)

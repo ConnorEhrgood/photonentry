@@ -138,6 +138,7 @@ WALK = {
     ("GET", T): (None, OK),
     ("GET", T + "/sites"): (None, OK),
     ("GET", T + "/members"): (None, OK),                    # filtered: the people of a1 (checked below)
+    ("GET", T + "/changes"): (None, OK),                    # filtered: only the sites they may publish (test_revocation.py)
     ("GET", T + "/controllers"): (None, OK),
     ("POST", T + "/controllers/claim"): ({"code": "CCCC-3333", "site_id": "{site_id}"}, NO),
     ("GET", T + "/controllers/{controller_id}"): (None, OK),

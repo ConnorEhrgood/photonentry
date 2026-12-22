@@ -7,6 +7,7 @@ import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
 import { useLoad } from '../lib/useLoad'
 import { GroupDialog, HolidaysEditor, ScheduleDialog } from './AccessEdit'
 import { ConfirmButton } from '../components/ui'
+import { useCutsAtOnce } from '../components/Unpublished'
 import { windows } from '../lib/words'
 
 /** Who may open which door when: the site's access groups, the schedules they use, the holidays, and publishing to the controllers. */
@@ -17,6 +18,7 @@ export function AccessPage() {
   const sites = useSites()
   const [site, pick] = useSite(sites.data)
   const base = site ? `/tenants/${t}/sites/${site.id}` : ''
+  const cutsAtOnce = useCutsAtOnce()
   const data = useLoad(async () => {
     if (!site) return null
     const [groups, schedules, doors, holidays, controllers] = await Promise.all([
@@ -57,7 +59,8 @@ export function AccessPage() {
         <SitePicker sites={sites.data} site={site} onPick={pick} />
         {can('entry.config.manage') && <button className="ph-btn" onClick={() => void publish()}>Publish to the doors</button>}
       </PageHeader>
-      {changed && <p className="ph-banner ph-banner-warning" role="status">Saved. The doors keep their current settings until you publish.</p>}
+      {changed && <p className="ph-banner ph-banner-warning" role="status">{cutsAtOnce
+        ? 'Saved. Access you took away stops at the doors now; everything else waits until you publish.' : 'Saved. The doors keep their current settings until you publish.'}</p>}
       {behind > 0 && !published && !changed && <p className="ph-banner ph-banner-info" role="status">{behind === 1 ? 'A controller is' : `${behind} controllers are`} not up to date with the last publish.</p>}
       {published && <p className="ph-banner ph-banner-ok" role="status">
         Published: {published.controllers.filter((c) => c.changed).length} controller(s) get new settings{published.controllers.some((c) => !c.changed) ? '; the rest had nothing new' : ''}.</p>}
@@ -75,7 +78,7 @@ export function AccessPage() {
                 <ul>{g.rules.map((r, i) => <li key={i}>{r.doors.map(door).join(', ')}: <strong>{sched(r.schedule_id)}</strong></li>)}</ul>
                 {edit && <div className="ph-actions">
                   <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => setEditing({ what: 'group', item: g })}>Change</button>
-                  <ConfirmButton small danger label="Remove" confirm={`Remove ${g.name}? Its people lose these doors.`} onConfirm={() => remove(`${base}/groups/${g.id}`)} />
+                  <ConfirmButton small danger label="Remove" confirm={cutsAtOnce ? `Remove ${g.name}? Its people lose these doors now, without a publish.` : `Remove ${g.name}? Its people lose these doors when you publish.`} onConfirm={() => remove(`${base}/groups/${g.id}`)} />
                 </div>}
               </div>
             ))}

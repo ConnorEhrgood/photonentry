@@ -338,6 +338,10 @@ FusionPBX staging exists already (Vox's CT 610).
   removing a card or PIN is sent at once to every site whose published settings carry them, without the admin's other drafts
   (`app/revocation.py`). The People page says "Reaching the doors" until each controller has applied it, and "Not at the doors yet" while a
   site cannot take new settings (the worker retries, and sweeps every site every five minutes so a removal is never lost).
+- **So does taking access away in a site's setup** (`app/cuts.py`, audit 2026-12-22 ENT-6): a removed group, door, rule or intercom, shorter
+  hours, a new holiday. Only the cut goes out; whatever a change adds waits for a publish, and until then every page of the app says
+  "Unpublished changes at …" to those who may publish. `CUTS_AT_ONCE=false` makes these cuts wait too (**Connor's decision, open**: on is the
+  default because an admin who removes a group expects its cards to stop, as when suspending a person).
 - **Revocation offline:** a credential revoked while a site is cut off stays valid there until it reconnects. The app shows unapplied changes
   per door ("Back door: not applied, offline since 14:02").
 - **A replaced controller** is claimed, and the cloud sends it the whole configuration; nothing on site is needed.

@@ -55,14 +55,14 @@ describe('editing access in the app', () => {
     await user.click(within(dialog).getAllByRole('button', { name: 'Remove this window' })[2])
     await user.click(within(dialog).getByLabelText('Off on the site’s holidays'))
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText(/Saved. The doors keep their current settings until you publish./)).toBeInTheDocument()
+    expect(await screen.findByText(/Saved. Access you took away stops at the doors now; everything else waits/)).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/schedules'))?.body).toEqual({
       name: 'Cleaning', on_holidays: 'normal',
       windows: [{ days: ['sa'], start: '08:00', end: '24:00' }, { days: ['sa'], start: '09:00', end: '13:00' }],
     })
     expect(state.schedules).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Publish to the doors' }))
-    await waitFor(() => expect(screen.queryByText(/Saved. The doors keep/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/Saved. Access you took away/)).not.toBeInTheDocument())
   })
 
   it('changes a schedule, and is told when one in use cannot be removed', async () => {
@@ -177,5 +177,53 @@ describe('when the API refuses an edit', () => {
     await user.type(screen.getByLabelText('Day'), '2027-03-15')
     await user.click(screen.getByRole('button', { name: 'Add the day' }))
     expect(await screen.findByText('days: too many')).toBeInTheDocument()
+  })
+})
+
+describe('changes nobody has published (audit ENT-6)', () => {
+  const site = (unpublished: string[], published_at: string | null = '2026-12-01T10:00:00Z', id = 's1', name = 'Main office') =>
+    ({ site_id: id, site: name, slug: 'a', unpublished, doors: 'current', published_at })
+
+  it('says so on every page until someone publishes, and asks again after each save', async () => {
+    const user = userEvent.setup()
+    const { routes } = world()
+    let waiting: string[] = []
+    const { calls } = open({ ...routes, [`GET ${T}/changes`]: () => ({ cuts_at_once: true, sites: [site(waiting), site([], '2026-12-01T10:00:00Z', 's2', 'Annex')] }),
+      [`DELETE ${B}/groups/g1`]: () => { waiting = ['access', 'time_zone']; return null },
+      [`POST ${B}/publish`]: () => { waiting = []; return { controllers: [] } } })
+    const card = (await screen.findByRole('heading', { name: 'Staff' })).closest('.ph-card') as HTMLElement
+    expect(screen.queryByText(/Unpublished changes/)).not.toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: 'Remove' }))
+    expect(within(card).getByText('Remove Staff? Its people lose these doors now, without a publish.')).toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: 'Yes' }))
+    const banner = (await screen.findByText('Unpublished changes at Main office')).closest('p')!
+    expect(banner).toHaveTextContent('access groups and hours, the time zone. The doors don’t have them until someone publishes.')
+    expect(within(banner).getByRole('link', { name: 'Publish from Access' })).toHaveAttribute('href', expect.stringContaining('access?site=s1'))
+    expect(screen.queryByText(/Annex/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Doors' }))                       // another page: it stays
+    expect(await screen.findByText('Unpublished changes at Main office')).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Access' }))
+    await user.click(await screen.findByRole('button', { name: 'Publish to the doors' }))
+    await waitFor(() => expect(screen.queryByText(/Unpublished changes/)).not.toBeInTheDocument())
+    expect(calls.filter((c) => c.path === `${T}/changes`).length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('names a site that was never published, and words removals for a server that makes them wait', async () => {
+    const user = userEvent.setup()
+    const { routes } = world()
+    open({ ...routes, [`GET ${T}/changes`]: { cuts_at_once: false, sites: [site(['doors'], null)] } })
+    expect(await screen.findByText('Main office has not been published yet')).toBeInTheDocument()
+    const card = (await screen.findByRole('heading', { name: 'Staff' })).closest('.ph-card') as HTMLElement
+    await user.click(within(card).getByRole('button', { name: 'Remove' }))
+    expect(within(card).getByText('Remove Staff? Its people lose these doors when you publish.')).toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: 'Yes' }))
+    expect(await screen.findByText('Saved. The doors keep their current settings until you publish.')).toBeInTheDocument()
+  })
+
+  it('is not asked for someone who cannot publish', async () => {
+    const { routes } = world()
+    const { calls } = open(routes, meWith(VIEWER))
+    expect(await screen.findByRole('heading', { name: 'Staff' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path.endsWith('/changes'))).toBe(false)
   })
 })

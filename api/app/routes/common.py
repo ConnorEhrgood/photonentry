@@ -8,9 +8,10 @@ from typing import Any, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, revocation
+from app.db import SystemSession
 from app.deps import Ctx
-from app.models import Site
+from app.models import Site, utcnow
 
 
 def site_of(db: Session, ctx: Ctx, site_id: uuid.UUID, capability: str) -> Site:
@@ -36,3 +37,9 @@ def log(db: Session, ctx: Ctx, action: str, *, site_id: Optional[uuid.UUID] = No
     staff to the customer as "Partner support" (suite §5); the record itself keeps who it was."""
     audit.record(db, actor_id=ctx.who.id, actor_label=ctx.who.label, actor_source=ctx.source, action=action, tenant_id=ctx.tenant_id, site_id=site_id,
                  target_type=target_type, target_id=target_id, **detail)
+
+
+def take_away_setup(ctx: Ctx, site_id: uuid.UUID) -> None:
+    """After a change to a site's setup is committed: whatever it took away reaches the doors now; the rest waits for a publish (app/cuts.py)."""
+    with SystemSession() as s:
+        revocation.take_away_setup(s, site_id, ctx.who.id, utcnow())

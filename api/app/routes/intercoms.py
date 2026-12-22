@@ -31,7 +31,7 @@ from app.config import settings
 from app.db import SystemSession, get_db
 from app.deps import Ctx, tenant_ctx
 from app.models import Controller, Door, Intercom, Site, VoxLink, utcnow
-from app.routes.common import log, not_found, problem, site_of
+from app.routes.common import log, not_found, problem, site_of, take_away_setup
 from app.routes.integrations import get_vox_fetch
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}")
@@ -233,6 +233,8 @@ def patch_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, body: IntercomPat
         shown["sip_password"] = "changed"
     log(db, ctx, "intercom.change", site_id=site.id, target_type="intercom", target_id=i.id, **shown)
     db.commit()
+    if "door_id" in changes:                     # its old door stops taking its openings at once; the new one starts at the next publish
+        take_away_setup(ctx, site.id)
     return view(db, i, doors, ctx.who.is_platform_admin)
 
 
@@ -243,6 +245,7 @@ def remove_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, ctx: Ctx = Depen
     db.delete(i)
     log(db, ctx, "intercom.remove", site_id=site.id, target_type="intercom", target_id=i.id, name=i.name, mac=i.mac)
     db.commit()
+    take_away_setup(ctx, site.id)
 
 
 @router.post("/intercoms/{intercom_id}/rotate")

@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     postmark_token: str = ""
     mail_from: str = "PhotonEntry <entry@photonind.com>"
 
+    # Whether a change that only takes access away (a group or door removed, a schedule shortened) reaches the doors at once, as removing a person
+    # does. Off: it waits for a publish like any other change (app/cuts.py; the app's words follow this setting).
+    cuts_at_once: bool = True
+
     # The link service (controllers): how long a sync with nothing to say is held open.
     link_wait_s: float = 25.0
 

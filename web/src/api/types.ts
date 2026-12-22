@@ -129,6 +129,13 @@ export interface Applied {
   holidays_added: number
 }
 
+/** The sites the person may publish, and what a publish would change at their doors (api/app/routes/tenants.py `changes`). */
+export interface Changes {
+  /** Taking access away does not wait for a publish; what is added does. */
+  cuts_at_once: boolean
+  sites: { site_id: string; site: string; slug: string; unpublished: string[]; doors: 'current' | 'updating' | 'waiting'; published_at: string | null }[]
+}
+
 export interface Published { controllers: { controller_id: string; version: number; changed: boolean }[] }
 
 export interface Member {

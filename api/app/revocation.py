@@ -7,6 +7,8 @@ admin's other drafts never go out with them, and nothing that was taken away com
 - a cardholder that no longer exists, or is in none of the site's published groups any more, is dropped;
 - groups shrink to those the cardholder is still in; `suspended` only turns on; the validity window only narrows;
 - a card or PIN that no longer exists is dropped; `enabled` only turns off; its window only narrows.
+What the site's setup takes away (a group, a door, a schedule's hours, an intercom) goes out the same way (audit 2026-12-22, ENT-6;
+app/cuts.py says what counts), unless `CUTS_AT_ONCE` is off: then it waits for a publish, and the app says so.
 
 The snapshot itself is updated (the removal counts as published), then the site's controllers get it with today's passes and commissioned doors
 (`passes.republish`). This runs in the system's session: the person was checked by the route. When a site cannot take new settings now (a
@@ -26,7 +28,8 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import crypto, passes, publishing
+from app import crypto, cuts, passes, publishing, sitedoc
+from app.config import settings
 from app.models import (Cardholder, CardholderGroup, Controller, Credential, PendingRepublish, SettingsVersion, Site, SitePublication,
                         VisitorPass)
 
@@ -78,8 +81,10 @@ def _reduced(entry: Dict[str, Any], holder: Optional[Cardholder], groups: Set[st
 
 
 def reduce_document(db: Session, site_id: uuid.UUID, document: Dict[str, Any], holder_ids: Optional[Set[uuid.UUID]] = None) -> Dict[str, Any]:
-    """`document` (a published site document) with the removals of `holder_ids` (every cardholder in it when None) applied. Visitors' passes
-    are left to app/passes.py."""
+    """`document` (a published site document) with the removals of `holder_ids` applied; when None, those of every cardholder in it and of the
+    site's setup. Visitors' passes are left to app/passes.py."""
+    if holder_ids is None and settings.cuts_at_once:
+        document = cuts.cut(document, sitedoc.structure(db, site_id))
     entries = document.get("cardholders", [])
     ids = {uuid.UUID(e["id"]) for e in entries}
     ids -= set(db.execute(select(VisitorPass.cardholder_id).where(VisitorPass.site_id == site_id)).scalars())
@@ -157,6 +162,13 @@ def new_intercom_key(db: Session, site_id: uuid.UUID, intercom_id: str, secret_s
     snap.document = crypto.seal_json(doc)
     db.flush()
     return _republish(db, site, by, now)
+
+
+def take_away_setup(db: Session, site_id: uuid.UUID, by: Optional[uuid.UUID], now: datetime) -> Optional[str]:
+    """After a change to a site's setup is committed: whatever it took away reaches the doors now (ENT-6). Commits. None: nothing to take away."""
+    state = apply_site(db, site_id, None, by, now)
+    db.commit()
+    return state
 
 
 def sites_carrying(db: Session, tenant_id: uuid.UUID, holder_ids: Iterable[uuid.UUID]) -> List[uuid.UUID]:

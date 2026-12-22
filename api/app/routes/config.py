@@ -2,7 +2,8 @@
 
 Everything here is per site: read with `entry.view` at the site, changed with `entry.config.manage` there (row-level security says the same).
 Changes are drafts until **publish**, which assembles the site's document (app/sitedoc.py), compiles it for each controller at the site and
-stores a new settings version for every controller whose settings changed; the link delivers it within about a second.
+stores a new settings version for every controller whose settings changed; the link delivers it within about a second. What a change only takes
+away goes to the doors at once (app/cuts.py); `GET /tenants/{id}/changes` (app/routes/tenants.py) says what still waits for a publish.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from app.db import get_db
 from app.deps import Ctx, tenant_ctx
 from app.document import Holiday, Rule, Window
 from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, Lockdown, PendingRepublish, Schedule, Site, SitePublication, utcnow
-from app.routes.common import log, not_found, problem, site_of
+from app.routes.common import log, not_found, problem, site_of, take_away_setup
 from app import crypto, publishing, sitedoc, templates
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}")
@@ -108,6 +109,7 @@ def patch_door(site_id: uuid.UUID, door_id: uuid.UUID, body: DoorPatch, ctx: Ctx
         d.unlock_schedule_id = None
     log(db, ctx, "door.change", site_id=site.id, target_type="door", target_id=d.id, **{k: str(v) for k, v in changes.items()})
     db.commit()
+    take_away_setup(ctx, site.id)
     return door_view(d)
 
 
@@ -126,6 +128,7 @@ def remove_door(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tenan
     db.delete(d)
     log(db, ctx, "door.remove", site_id=site.id, target_type="door", target_id=d.id, name=d.name)
     db.commit()
+    take_away_setup(ctx, site.id)
 
 
 # ---- schedules ----
@@ -167,6 +170,7 @@ def put_schedule(site_id: uuid.UUID, schedule_id: uuid.UUID, body: ScheduleIn, c
     s.name, s.windows, s.on_holidays = body.name, [w.model_dump() for w in body.windows], body.on_holidays
     log(db, ctx, "schedule.change", site_id=site.id, target_type="schedule", target_id=s.id, name=s.name)
     db.commit()
+    take_away_setup(ctx, site.id)
     return schedule_view(s)
 
 
@@ -212,6 +216,7 @@ def put_holidays(site_id: uuid.UUID, body: HolidaysIn, ctx: Ctx = Depends(tenant
         cal.days = days
     log(db, ctx, "holidays.change", site_id=site.id, target_type="site", target_id=site.id, days=len(days))
     db.commit()
+    take_away_setup(ctx, site.id)
     return {"days": days}
 
 
@@ -267,6 +272,7 @@ def put_group(site_id: uuid.UUID, group_id: uuid.UUID, body: GroupIn, ctx: Ctx =
     g.name, g.rules, g.for_visitors, g.installer_test = body.name, _check_rules(db, site, body.rules), body.for_visitors, body.installer_test
     log(db, ctx, "group.change", site_id=site.id, target_type="group", target_id=g.id, name=g.name)
     db.commit()
+    take_away_setup(ctx, site.id)
     return group_view(g)
 
 
@@ -281,6 +287,7 @@ def remove_group(site_id: uuid.UUID, group_id: uuid.UUID, ctx: Ctx = Depends(ten
     db.delete(g)
     log(db, ctx, "group.remove", site_id=site.id, target_type="group", target_id=g.id, name=g.name)
     db.commit()
+    take_away_setup(ctx, site.id)
 
 
 # ---- publish ----
