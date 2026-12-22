@@ -44,7 +44,7 @@ services:
     image: photonentry-api:${BUILD_SHA:?deploy.sh sets BUILD_SHA}
     build: { context: ., dockerfile: api/Dockerfile, args: { BUILD_SHA: "${BUILD_SHA}" } }
     restart: "no"
-    command: ["alembic", "upgrade", "head"]
+    command: ["python", "-m", "app.migrate"]      # alembic upgrade head; nothing when the database is already newer (going back a release)
     env_file: .env
     environment:
       MIGRATE_DATABASE_URL: *owner-db-url

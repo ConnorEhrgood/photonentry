@@ -7,6 +7,7 @@ import uuid
 import pytest
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.exc import DataError
 
 import app.main as main
@@ -36,6 +37,35 @@ def test_healthz_readyz_and_security_headers(client, db):
         assert client.get("/readyz").json()["problems"] == ["migrations are not at this release's head"]
     finally:
         main.MIGRATIONS_HEAD = real
+
+
+def test_a_release_put_back_after_a_later_one_starts_and_is_ready(client, db, monkeypatch, capsys):
+    """Audit 2026-12-22, with ENT-11: the database is at a migration this release has never heard of. Alembic refuses that, and the API waits for a
+    migration that succeeded: going back would have been impossible after any release with a migration."""
+    from alembic import command
+    from alembic.util.exc import CommandError
+    from app import migrate, worker
+    from app.db import owner_engine
+    worker.heartbeat()
+
+    def at(revision):
+        with owner_engine.begin() as c:
+            c.execute(text("UPDATE alembic_version SET version_num = :v"), {"v": revision})
+    head = migrate.head()
+    at("later_release")
+    try:
+        with pytest.raises(CommandError):
+            command.upgrade(migrate._config(), "head")                       # what the migrate service used to run
+        migrate.main()
+        assert "newer than this release" in capsys.readouterr().out
+        assert client.get("/readyz").status_code == 200
+    finally:
+        at(head)
+    migrate.main()                                                          # and the ordinary way: at head, nothing to do
+    assert f"the database is at {head}" in capsys.readouterr().out
+    with owner_engine.connect() as c:
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == head
+    assert migrate.serves(None, head) is False and migrate.serves("0001", head) is False
 
 
 def test_every_answer_carries_a_request_id(client):

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The demo organization's PhotonEntry part (docs/DEMO.md). Run on the runner; hosts are SSH aliases:
 #   <sim>    the demo simulator host (the operator's decision: never a production host)
-#   <entry>  the host running the PhotonEntry stack (prod, staging, or a test host)
+#   <entry>  the host running the PhotonEntry stack (prod-entry, staging-entry, or a test host; never prod, the shared server)
 #
 #   scripts/demo.sh build  <sim> [<ref>]          ship the commit (default origin/main) to <sim> and build the simulators' image there
 #   scripts/demo.sh seed   <sim> <entry>
@@ -20,11 +20,11 @@ cd "$(dirname "$0")/.."
 CMD=${1:?usage: scripts/demo.sh build|seed|reset|remove|status <sim> [<entry>]}
 SIM=${2:?the demo simulator host (an SSH alias)}
 SIM_BASE=${DEMO_SIM_BASE:-/opt/photon/photonentry-demo}       # overridable for a test host
-# Never on a production host (audit DEMO-8): not the alias prod, not the host the stack runs on, not an alias that resolves to a known production
+# Never on a production host (audit DEMO-8): not the aliases prod and prod-entry, not the host the stack runs on, not an alias that resolves to a known production
 # address (PROD_ADDRESSES, space-separated).
 PROD_ADDRESSES=${PROD_ADDRESSES:-144.202.2.169}
 sim_address=$(ssh -G "$SIM" 2>/dev/null | awk '$1 == "hostname" {print $2; exit}')
-if [ "$SIM" = prod ] || [ "$SIM" = "${3:-}" ] || { [ -n "$sim_address" ] && [[ " $PROD_ADDRESSES " == *" $sim_address "* ]]; }; then
+if [ "$SIM" = prod ] || [ "$SIM" = prod-entry ] || [ "$SIM" = "${3:-}" ] || { [ -n "$sim_address" ] && [[ " $PROD_ADDRESSES " == *" $sim_address "* ]]; }; then
   echo "refusing: $SIM is a production host or the PhotonEntry host itself; the simulators run on a host of their own" >&2; exit 2
 fi
 ENTRY_BASE=${DEMO_ENTRY_BASE:-/opt/photon/photonentry}
