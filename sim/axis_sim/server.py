@@ -199,8 +199,27 @@ class Api:
         if kind == "Schedule" and "standard_always" in tokens:
             raise Fault("env:Receiver", "ter:ActionNotSupported", "ter:NotSupported", "standard_always cannot be removed")
         for t in tokens:
+            if self._in_use(kind, t):
+                raise _invalid("ter:ReferenceInUse", f"{kind} '{t}' is in use")
+        for t in tokens:
             del store[t]
         return {}
+
+    def _in_use(self, kind: str, token: str) -> bool:
+        """INFERRED: Axis documents no fault for it (the name is ONVIF's). Strict, as on Set: the client must remove things in the right order."""
+        st = self.dev.store
+        if kind == "Schedule":
+            return any(token in p.get("Schedule", []) or any(token in pol.get("Schedule", []) for pol in p.get("AccessPolicy", []))
+                       for p in [*st["AccessProfile"].values(), *st["AuthenticationProfile"].values()]) or any(
+                token in state.get("ScheduleToken", []) for c in st["DoorScheduleConfiguration"].values()
+                for ds in c.get("DoorSchedule", []) for state in ds.get("ScheduledState", []))
+        if kind == "AccessProfile":
+            return any(cap.get("AccessProfile") == token for c in st["Credential"].values() for cap in c.get("CredentialAccessProfile", []))
+        if kind == "User":
+            return any(c.get("UserToken") == token for c in st["Credential"].values())
+        if kind == "DoorScheduleConfiguration":
+            return any(c.get("DoorScheduleConfiguration") == token for c in st["DoorConfiguration"].values())
+        return False
 
     # -- dispatch ---------------------------------------------------------------------------------------------------------------------------------
 

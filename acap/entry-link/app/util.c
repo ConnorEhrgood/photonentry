@@ -96,6 +96,16 @@ void now_iso(char *buf, size_t size) {
     strftime(buf, size, "%Y-%m-%dT%H:%M:%SZ", &tm);
 }
 
+void copy_text(char *dst, size_t size, const char *src) {
+    size_t n = strlen(src);
+    if (n >= size) {
+        n = size - 1;
+        while (n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) n--;        /* src[n] is the first byte left out: go back to a character's start */
+    }
+    memmove(dst, src, n);
+    dst[n] = '\0';
+}
+
 void sha256_hex(const unsigned char *data, size_t len, char out[65]) {
     unsigned char md[32];
     unsigned int n = 0;

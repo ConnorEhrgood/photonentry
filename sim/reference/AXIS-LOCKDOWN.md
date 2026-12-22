@@ -80,3 +80,7 @@ between a priority-level design and no responders on the VAPIX track.
 3. With a priority configuration: does a higher-level Access or Unlock open a LockedDown door? Can an access point act at that level?
 4. `aa:GetActionTemplates`, `aa:GetRecipientTemplates`, `aev:GetEventInstances` (the input topics, the supervised port's fields).
 5. Design A end to end on an aux input; then the same with entry-link stopped.
+6. Release a door that has an unlock schedule, once while the schedule is active and once after it ended during the lockdown: which mode follows
+   by itself? (`entry-link` sets it by `axsch:ScheduleActive`: check that it ends unlocked in the first case and locked in the second.)
+7. While a door is `Unlocked` by its door schedule: `tdc:LockDoor`, then clear `DoorConfiguration.DoorScheduleConfiguration`. Does it stay
+   locked? Does setting the door configuration click the relay or change another door?

@@ -17,6 +17,7 @@
 
 #include "../../vendor/cjson/cJSON.h"
 #include "apply.h"
+#include "door.h"
 #include "http.h"
 #include "local.h"
 #include "queue.h"
@@ -190,22 +191,19 @@ static void run_command(link_state *s, vapix *v, const cJSON *cmd) {
         add_result(s, id->valuestring, 0, "expired before it arrived");
         return;
     }
-    static const struct { const char *kind, *method; } MAP[] = {
-        {"access", "tdc:AccessDoor"}, {"lock", "tdc:LockDoor"}, {"unlock", "tdc:UnlockDoor"},
-        {"lockdown", "tdc:LockDownDoor"}, {"lockdown_release", "tdc:LockDownReleaseDoor"},
-    };
-    const char *method = NULL;
-    for (size_t i = 0; i < sizeof MAP / sizeof MAP[0]; i++) if (strcmp(MAP[i].kind, kind->valuestring) == 0) method = MAP[i].method;
-    if (!method) {
+    const char *k = kind->valuestring, *d = door->valuestring;
+    int rc;
+    if (strcmp(k, "access") == 0) rc = door_access(v, d);
+    else if (strcmp(k, "lock") == 0) rc = door_lock(v, d);
+    else if (strcmp(k, "unlock") == 0) rc = door_unlock(v, d);
+    else if (strcmp(k, "lockdown") == 0) rc = door_lockdown(v, d);
+    else if (strcmp(k, "lockdown_release") == 0) rc = door_release(v, d);
+    else {
         add_result(s, id->valuestring, 0, "unknown command");
         return;
     }
-    cJSON *msg = cJSON_CreateObject();
-    cJSON_AddStringToObject(msg, "Token", door->valuestring);
-    cJSON *out = vapix_call(v, "doorcontrol", method, msg);
-    LOG_INFO("command %s: %s on %s: %s", id->valuestring, kind->valuestring, door->valuestring, out ? "done" : v->fault);
-    add_result(s, id->valuestring, out != NULL, out ? "" : v->fault);
-    cJSON_Delete(out);
+    LOG_INFO("command %s: %s on %s: %s", id->valuestring, k, d, rc == 0 ? "done" : v->fault);
+    add_result(s, id->valuestring, rc == 0, rc == 0 ? "" : v->fault);
 }
 
 /* Apply s->settings. Called with the lock held. */

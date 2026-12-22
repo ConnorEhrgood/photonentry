@@ -5,12 +5,15 @@
 #include "../../vendor/cjson/cJSON.h"
 #include "http.h"
 
+#define FAULT_MAX 500      /* one fault: a command result's error in the protocol is at most 500 characters (a longer one refuses the whole sync) */
+
 typedef struct {
     const char *base;      /* http://127.0.0.12 on the controller; the simulator's address in tests */
     const char *user;
     const char *pass;
     http_client *http;
-    char fault[512];       /* the last fault or transport error, for logs and apply_error */
+    char fault[960];       /* the last fault or transport error (up to FAULT_MAX), or all of apply_settings' together; for logs and apply_error */
+    int answered;          /* the last call got an answer (a fault is one); 0: the controller could not be reached */
 } vapix;
 
 /* Call one method. Takes ownership of `msg` (NULL: {}). Returns the response object (caller deletes) or NULL with `fault` set. */

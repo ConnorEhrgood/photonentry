@@ -23,6 +23,9 @@ time_t parse_iso_utc(const char *s);
 /* Now as ISO 8601 UTC with Z. */
 void now_iso(char *buf, size_t size);
 
+/* Copy text into dst, cut to `size` bytes at a character: half a UTF-8 character would make the whole sync unreadable to the cloud. */
+void copy_text(char *dst, size_t size, const char *src);
+
 void sha256_hex(const unsigned char *data, size_t len, char out[65]);
 /* base64url without padding; returns the length written (out needs 4/3 len + 4). */
 size_t b64url_encode(const unsigned char *in, size_t len, char *out);

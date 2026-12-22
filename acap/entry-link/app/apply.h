@@ -11,8 +11,8 @@ typedef struct {
     int doors;     /* doors whose timings or schedule link changed */
 } apply_stats;
 
-/* 0 on success. On failure `v->fault` says why; whatever was applied before the failure stays (each step is valid on its own, and the next
- * attempt continues from the controller's real state, because every run starts by reading it). */
+/* 0 on success. On failure `v->fault` says everything the controller refused; whatever it took stays (each step is valid on its own, and the
+ * next attempt continues from the controller's real state, because every run starts by reading it). */
 int apply_settings(vapix *v, const cJSON *settings, apply_stats *stats);
 
 /* The controller's doors and the access points that open each: {"doors": [{"token", "name", "access_points": [...]}]}. NULL on failure. */

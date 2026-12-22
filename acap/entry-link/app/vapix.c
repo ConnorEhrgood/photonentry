@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "util.h"
+
 cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg) {
     cJSON *req = cJSON_CreateObject();
     cJSON_AddItemToObject(req, method, msg ? msg : cJSON_CreateObject());
@@ -14,6 +16,7 @@ cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg
     http_result r = http_post_json(v->http, url, body, strlen(body), v->user, v->pass, NULL, 30);
     free(body);
     cJSON *out = NULL;
+    v->answered = r.status != 0;
     if (r.status == 0) {
         snprintf(v->fault, sizeof v->fault, "%s: %s", method, r.error);
     } else {
@@ -22,9 +25,11 @@ cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg
             const cJSON *sub = cJSON_GetObjectItemCaseSensitive(out, "FaultSubCode");
             const cJSON *code = cJSON_GetObjectItemCaseSensitive(out, "FaultCode");
             const cJSON *msgf = cJSON_GetObjectItemCaseSensitive(out, "FaultMsg");
-            snprintf(v->fault, sizeof v->fault, "%s: HTTP %ld %s %s %s", method, r.status,
+            char text[2048];
+            snprintf(text, sizeof text, "%s: HTTP %ld %s %s %s", method, r.status,
                      cJSON_IsString(code) ? code->valuestring : "", cJSON_IsString(sub) ? sub->valuestring : "",
                      cJSON_IsString(msgf) ? msgf->valuestring : "");
+            copy_text(v->fault, FAULT_MAX, text);
             cJSON_Delete(out);
             out = NULL;
         }

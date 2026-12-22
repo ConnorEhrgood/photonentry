@@ -238,6 +238,116 @@ def test_settings_that_fail_are_reported_and_not_resent(world):
     assert good == version + 1 and w.cloud.store.get(cid).apply_error == ""
 
 
+def front_and_side(w, cid, *, front=True, office=True, **over):
+    """Settings for this controller: the front door (unlocked in office hours, or not) and the side door, or the side door alone."""
+    doors = [{"id": "side", "name": "Side door", "controller_id": cid, "controller_door": DOOR2},
+             {"id": "front", "name": "Front door", "controller_id": cid if front else "another-controller", "controller_door": DOOR1 if front else "door-b2",
+              "unlock_schedule_id": "office" if office else None},
+             {"id": "server", "name": "Server room", "controller_id": "another-controller", "controller_door": "door-b1"}]
+    return compile_controller(site(doors=doors, **over), cid, w.cloud.store.get(cid).inventory)
+
+
+def send(w, cid, settings):
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).applied_version == version, f"settings version {version} applied")
+
+
+def carry_out(w, cid, kind, door):
+    cmd = w.cloud.store.command(cid, kind, door, "Jane", datetime.now(timezone.utc))
+    until(lambda: w.cloud.store.command_state(cmd.id).done, f"the {kind} command")
+    return w.cloud.store.command_state(cmd.id)
+
+
+def mode(w, door):
+    with w.device.lock:
+        w.device.tick()
+        return w.device.runtime[door].mode
+
+
+@pytest.mark.parametrize("change", [{"office": False}, {"front": False}], ids=["the schedule is removed", "the door is removed"])
+def test_a_door_that_loses_its_unlock_schedule_in_open_hours_locks(world, change):
+    """ENT-3: Axis door schedules have no exit action, so without the schedule nothing would ever lock the door again."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")                          # Monday, office hours
+    send(w, cid, front_and_side(w, cid))
+    assert mode(w, DOOR1) == "Unlocked"
+    send(w, cid, front_and_side(w, cid, **change))
+    assert mode(w, DOOR1) == "Locked"
+    assert w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == ""
+    assert not any(t.startswith("pe-") for t in w.device.store["DoorScheduleConfiguration"])
+
+
+def test_a_schedule_removed_during_a_lockdown_leaves_the_door_locked_down_and_then_locked(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    send(w, cid, front_and_side(w, cid, office=False))
+    assert mode(w, DOOR1) == "LockedDown"
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    assert mode(w, DOOR1) == "Locked"
+
+
+@pytest.mark.parametrize("released, then", [("2026-11-16 11:00", "Unlocked"), ("2026-11-16 20:00", "Locked")])
+def test_after_a_lockdown_the_door_follows_its_schedule_again(world, released, then):
+    """The controller ignores the schedule during a lockdown: a door locked down in open hours and released at night must not stand open."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert mode(w, DOOR1) == "Unlocked"
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    at(w, released)
+    assert mode(w, DOOR1) == "LockedDown"
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    assert mode(w, DOOR1) == then
+
+
+def test_a_removed_card_goes_even_when_other_settings_are_refused(world):
+    """ENT-3: taking a card away must not wait for an unlock schedule the controller refuses. Every refusal is reported."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert present(w, BOB)[0] is True
+    settings = front_and_side(w, cid, cardholders=[h.model_dump() for h in site().cardholders if h.id != "bob"])
+    settings["door_schedules"][0]["DoorSchedule"][0]["ScheduledState"][0]["ScheduleToken"] = ["no-such-schedule"]
+    settings["users"].append({"token": "pe-u-" + "x" * 70, "Name": "Too long", "Description": "", "Attribute": []})
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    error = w.cloud.store.get(cid).apply_error
+    assert "InvalidDoorScheduleFault" in error and "token longer than 64" in error
+    assert present(w, BOB) == (False, "InvalidCredential")
+    assert "pe-c-bob-card" not in w.device.store["Credential"] and "pe-u-bob" not in w.device.store["User"]
+    assert mode(w, DOOR1) == "Unlocked"                                          # what was not refused still applies
+
+
+def test_a_suspended_card_stops_even_when_another_card_is_refused(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    holders = [{**h.model_dump(), "suspended": h.id == "bob" or h.suspended} for h in site().cardholders]
+    settings = front_and_side(w, cid, cardholders=holders)
+    settings["credentials"].append({"token": "pe-c-new", "UserToken": "", "IdData": [{"Name": "Card", "Value": "77"}],
+                                    "CredentialAccessProfile": [{"AccessProfile": "no-such-profile"}]})
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    assert "InvalidCredentialFault" in w.cloud.store.get(cid).apply_error
+    assert present(w, BOB) == (False, "CredentialNotEnabled")
+
+
+def test_a_very_long_fault_does_not_stop_the_sync(world):
+    """A command's error is at most 500 characters in the protocol: a longer one, or one cut inside a character, refuses the whole sync."""
+    w = world
+    cid = claim(w)
+    for door in ("x" + "\u00fc" * 600, "xx" + "\u00fc" * 600):             # one of the two is cut inside a character
+        assert "ter:NotFound" in carry_out(w, cid, "access", door).error
+    assert carry_out(w, cid, "access", DOOR2).ok
+
+
 def test_the_cloud_away_loses_nothing(world):
     w = world
     cid = claim(w)

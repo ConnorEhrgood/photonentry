@@ -101,11 +101,12 @@ def test_the_history_runs_on_the_controllers_in_the_past_and_returns_to_now():
     devs, clocks = devices()
     now = datetime(2026, 11, 14, 20, 0, tzinfo=timezone.utc)
     reads: List[int] = []
+    factory = len(devs["apt-lobby"].log)                                      # the rows of the controller's start, at today's date
     done = run.history(roster(), devs, clocks, 3, now, wait_read=lambda: reads.append(1))
     assert len(reads) == 3                                                    # a day at a time
     assert done["badge"] > 300 and done["call"] > 20 and done["denied"] > 0    # no settings on these controllers: every card is unknown
     assert done["opened_from_intercom"] > 0                                   # the intercom's relay opens the door whatever the cards
-    times = [r["UtcTime"] for r in devs["apt-lobby"].log]
+    times = [r["UtcTime"] for r in devs["apt-lobby"].log[factory:]]
     assert min(times) < (now - timedelta(days=2)).isoformat() and max(times) < now.isoformat()
     topics = Counter("/".join(kv["Value"] for kv in sorted((k for k in r["KeyValues"] if k["Key"].startswith("topic")), key=lambda k: k["Key"]))
                      for r in devs["apt-lobby"].log)

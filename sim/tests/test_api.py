@@ -68,6 +68,33 @@ def test_set_checks_references(sim):
     assert sim.call("schedule", "axsch:RemoveSchedule", {"Token": ["standard_always"]}, status=500)["FaultSubCode"] == "ter:NotSupported"
 
 
+def test_an_object_in_use_is_not_removed(sim):
+    """INFERRED (docs/SIMULATOR.md, 11): being strict here makes the client prove that it removes things in the right order."""
+    schedule = {"token": "pe-s-1", "Name": "S", "ScheduleDefinition": "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"}
+    sim.call("schedule", "axsch:SetSchedule", {"Schedule": [schedule]})
+    sim.call("pacs", "pacsaxis:SetAccessProfile", {"AccessProfile": [{"token": "pe-g-1", "Name": "G", "Schedule": ["pe-s-1"], "AccessPolicy": []}]})
+    sim.call("pacs", "axudb:SetUser", {"User": [{"token": "pe-u-1", "Name": "U"}]})
+    sim.call("pacs", "pacsaxis:SetCredential", {"Credential": [{"token": "pe-c-1", "UserToken": "pe-u-1", "IdData": [{"Name": "Card", "Value": "01"}],
+                                                                "CredentialAccessProfile": [{"AccessProfile": "pe-g-1"}]}]})
+    sim.call("doorcontrol", "axtdc:SetDoorScheduleConfiguration", {"DoorScheduleConfiguration": [
+        {"token": "pe-d-1", "DoorSchedule": [{"ScheduledState": [{"ScheduleToken": ["pe-s-1"], "EnterAction": "Unlock"}]}]}]})
+    cfg = sim.call("doorcontrol", "axtdc:GetDoorConfiguration", {"Token": [DOOR1]})["DoorConfiguration"][0]
+    sim.call("doorcontrol", "axtdc:SetDoorConfiguration", {"DoorConfiguration": [{**cfg, "DoorScheduleConfiguration": "pe-d-1"}]})
+
+    def remove(endpoint, method, token, status=200):
+        return sim.call(endpoint, method, {"Token": [token]}, status=status)
+    for endpoint, method, token in (("schedule", "axsch:RemoveSchedule", "pe-s-1"), ("pacs", "pacsaxis:RemoveAccessProfile", "pe-g-1"),
+                                    ("pacs", "axudb:RemoveUser", "pe-u-1"), ("doorcontrol", "axtdc:RemoveDoorScheduleConfiguration", "pe-d-1")):
+        assert remove(endpoint, method, token, 400)["FaultSubCode"] == "ter:ReferenceInUse"
+    sim.call("doorcontrol", "axtdc:SetDoorConfiguration", {"DoorConfiguration": [cfg]})
+    remove("doorcontrol", "axtdc:RemoveDoorScheduleConfiguration", "pe-d-1")
+    remove("pacs", "pacsaxis:RemoveCredential", "pe-c-1")
+    remove("pacs", "axudb:RemoveUser", "pe-u-1")
+    remove("pacs", "pacsaxis:RemoveAccessProfile", "pe-g-1")
+    remove("schedule", "axsch:RemoveSchedule", "pe-s-1")
+    assert not any(t.startswith("pe-") for store in sim.device.store.values() for t in store)
+
+
 def test_lists_are_paged():
     sim = Sim(max_limit=2)
     sim.call("pacs", "axudb:SetUser", {"User": [{"token": f"u{n}", "Name": f"U{n}"} for n in range(5)]})

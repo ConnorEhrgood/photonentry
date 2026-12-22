@@ -43,6 +43,11 @@ Each is a guess to check on the bench (ARCHITECTURE §3.6).
 9. **Pulse schedules** (no DTEND) are accepted and never "active"; `COUNT` is not evaluated.
 10. **Card data:** a credential's `Card` is compared with the reader's raw hex. 34-bit cards are padded to 10 hex digits by the 26-bit
     example's rule (`api/app/compiler/wiegand.py`; bench H5).
+11. **Removing an object that others use** is refused: `ter:InvalidArgVal` / `ter:ReferenceInUse` (Axis documents no fault for it; the name is
+    ONVIF's). `entry-link` works with or without the refusal.
+12. **After a lockdown is released** the door goes back to the mode it had before it, and a schedule that changed state meanwhile is not applied
+    (Axis: next state "typically Locked"; the schedule is not mentioned). `entry-link` therefore locks or unlocks the door itself, by the
+    door's schedule at that moment.
 
 ## Not simulated
 

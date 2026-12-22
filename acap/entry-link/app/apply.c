@@ -1,15 +1,20 @@
 /* Only objects whose token starts with "pe-" belong to PhotonEntry (api/app/compiler/axis.py): they are created, replaced and removed here.
  * Everything else on the controller (Axis's defaults, the doors, access points and readers set up at commissioning) is left alone, except the
- * listed fields of the doors the settings name.
+ * listed fields of the doors the settings name, and the unlock schedule we gave a door the settings no longer name.
  *
- * Order matters, because the controller checks references when an object is stored: schedules, then access profiles, users, credentials and
- * door schedules are set; then doors; then stale objects are removed in the reverse order (credentials before the profiles they used, door
- * schedules after the doors stopped pointing at them, schedules last). */
+ * Order matters. Credentials that are gone are removed first, before anything that can be refused: a person who lost access must not keep it
+ * because of something else in the settings (audit ENT-3). Then, because the controller checks references when an object is stored: schedules,
+ * access profiles, users, credentials and door schedules are set; then doors; then the other stale objects are removed in the reverse order
+ * (door schedules after the doors stopped pointing at them, schedules last).
+ *
+ * A step the controller refuses does not stop the ones after it; every refusal is reported, and the whole is tried again later. Only a
+ * controller that does not answer at all ends the run. */
 #include "apply.h"
 
 #include <stdio.h>
 #include <string.h>
 
+#include "door.h"
 #include "util.h"
 
 #define BATCH 100
@@ -29,6 +34,26 @@ static const managed KINDS[] = {
     {"door_schedules", "doorcontrol", "DoorScheduleConfiguration", "axtdc"},
 };
 #define NKINDS (sizeof KINDS / sizeof KINDS[0])
+#define CREDENTIALS 3            /* in KINDS */
+
+/* What the controller refused so far, for apply_error. */
+typedef struct {
+    char text[sizeof ((vapix *)0)->fault];
+    int count;
+    int unreachable;
+} refusals;
+
+/* Note the refusal in `v->fault`. Returns -1 when there is no point in going on: the controller did not answer. */
+static int refused(refusals *r, const vapix *v) {
+    size_t used = strlen(r->text);
+    r->count++;
+    if (used + 3 < sizeof r->text && !strstr(r->text, v->fault)) {
+        if (used) { memcpy(r->text + used, "; ", 3); used += 2; }
+        copy_text(r->text + used, sizeof r->text - used, v->fault);
+    }
+    if (!v->answered) r->unreachable = 1;
+    return v->answered ? 0 : -1;
+}
 
 static int ours(const cJSON *obj) {
     const cJSON *t = cJSON_GetObjectItemCaseSensitive(obj, "token");
@@ -69,18 +94,31 @@ static cJSON *list_all(vapix *v, const managed *k) {
     return vapix_list(v, k->endpoint, method, key);
 }
 
-static int set_batch(vapix *v, const managed *k, cJSON *items) {
+/* <prefix>:<verb><kind> with `items` under `key`. When the controller refuses several at once (one bad item refuses the whole call), each goes
+ * alone, so the good ones still take effect. Takes ownership of `items`. Returns -1 when the controller does not answer. */
+static int send_items(vapix *v, const managed *k, const char *verb, const char *key, cJSON *items, refusals *r) {
     char method[96];
-    snprintf(method, sizeof method, "%s:Set%s", k->prefix, k->kind);
+    snprintf(method, sizeof method, "%s:%s%s", k->prefix, verb, k->kind);
     cJSON *msg = cJSON_CreateObject();
-    cJSON_AddItemToObject(msg, k->kind, items);
+    cJSON_AddItemToObject(msg, key, cJSON_Duplicate(items, 1));
     cJSON *out = vapix_call(v, k->endpoint, method, msg);
-    if (!out) return -1;
+    int rc = 0;
+    if (!out && (cJSON_GetArraySize(items) == 1 || !v->answered)) {
+        rc = refused(r, v);
+    } else if (!out) {
+        cJSON *one;
+        while (rc == 0 && (one = cJSON_DetachItemFromArray(items, 0)) != NULL) {
+            cJSON *alone = cJSON_CreateArray();
+            cJSON_AddItemToArray(alone, one);
+            rc = send_items(v, k, verb, key, alone, r);
+        }
+    }
     cJSON_Delete(out);
-    return 0;
+    cJSON_Delete(items);
+    return rc;
 }
 
-static int set_changed(vapix *v, const managed *k, const cJSON *desired, const cJSON *current, apply_stats *st) {
+static int set_changed(vapix *v, const managed *k, const cJSON *desired, const cJSON *current, apply_stats *st, refusals *r) {
     cJSON *batch = cJSON_CreateArray();
     int n = 0;
     const cJSON *want;
@@ -89,34 +127,31 @@ static int set_changed(vapix *v, const managed *k, const cJSON *desired, const c
         cJSON_AddItemToArray(batch, cJSON_Duplicate(want, 1));
         st->set++;
         if (++n == BATCH) {
-            if (set_batch(v, k, batch) != 0) return -1;
+            if (send_items(v, k, "Set", k->kind, batch, r) != 0) return -1;
             batch = cJSON_CreateArray();
             n = 0;
         }
     }
     if (n == 0) { cJSON_Delete(batch); return 0; }
-    return set_batch(v, k, batch);
+    return send_items(v, k, "Set", k->kind, batch, r);
 }
 
-static int remove_stale(vapix *v, const managed *k, const cJSON *desired, const cJSON *current, apply_stats *st) {
-    char method[96];
-    snprintf(method, sizeof method, "%s:Remove%s", k->prefix, k->kind);
-    cJSON *tokens = cJSON_CreateArray();
+static int remove_stale(vapix *v, const managed *k, const cJSON *desired, const cJSON *current, apply_stats *st, refusals *r) {
+    cJSON *batch = cJSON_CreateArray();
     int n = 0;
     const cJSON *have;
     cJSON_ArrayForEach(have, current) {
         if (!ours(have) || find(desired, token_of(have))) continue;
-        cJSON_AddItemToArray(tokens, cJSON_CreateString(token_of(have)));
+        cJSON_AddItemToArray(batch, cJSON_CreateString(token_of(have)));
         st->removed++;
-        n++;
+        if (++n == BATCH) {
+            if (send_items(v, k, "Remove", "Token", batch, r) != 0) return -1;
+            batch = cJSON_CreateArray();
+            n = 0;
+        }
     }
-    if (n == 0) { cJSON_Delete(tokens); return 0; }
-    cJSON *msg = cJSON_CreateObject();
-    cJSON_AddItemToObject(msg, "Token", tokens);
-    cJSON *out = vapix_call(v, k->endpoint, method, msg);
-    if (!out) return -1;
-    cJSON_Delete(out);
-    return 0;
+    if (n == 0) { cJSON_Delete(batch); return 0; }
+    return send_items(v, k, "Remove", "Token", batch, r);
 }
 
 static cJSON *get_one(vapix *v, const char *method, const char *key, const char *token) {
@@ -142,47 +177,76 @@ static int put_one(vapix *v, const char *method, const char *key, cJSON *obj) {
     return 0;
 }
 
-static int apply_doors(vapix *v, const cJSON *doors, apply_stats *st) {
+/* Point the door at another door schedule ("": none). Takes ownership of `cfg`. Axis door schedules have no exit action, so a door that is
+ * unlocked by the one it loses would stay unlocked for good: it is locked, both before (if this is interrupted, the link is still there and the
+ * next run does it again) and after (the schedule might act in between). A door that is locked down stays so: door_release locks it later. */
+static int link_schedule(vapix *v, const char *token, cJSON *cfg, const char *wanted) {
+    if (!wanted[0] && door_lock(v, token) != 0) { cJSON_Delete(cfg); return -1; }
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "DoorScheduleConfiguration");
+    cJSON_AddStringToObject(cfg, "DoorScheduleConfiguration", wanted);
+    if (put_one(v, "axtdc:SetDoorConfiguration", "DoorConfiguration", cfg) != 0) return -1;
+    return wanted[0] ? 0 : door_lock(v, token);
+}
+
+static const char *schedule_of(const cJSON *cfg) {
+    const cJSON *h = cJSON_GetObjectItemCaseSensitive(cfg, "DoorScheduleConfiguration");
+    return cJSON_IsString(h) ? h->valuestring : "";
+}
+
+static int apply_door(vapix *v, const cJSON *want, apply_stats *st) {
     static const char *FIELDS[] = {"Name", "AccessTime", "OpenTooLongTime", "PreAlarmTime"};
-    const cJSON *want;
-    cJSON_ArrayForEach(want, doors) {
-        const char *token = token_of(want);
-        cJSON *door = get_one(v, "axtdc:GetDoor", "Door", token);
-        if (!door) return -1;
-        int changed = 0;
-        for (size_t i = 0; i < sizeof FIELDS / sizeof FIELDS[0]; i++) {
-            const cJSON *w = cJSON_GetObjectItemCaseSensitive(want, FIELDS[i]);
-            const cJSON *h = cJSON_GetObjectItemCaseSensitive(door, FIELDS[i]);
-            if (w && !(h && cJSON_Compare(w, h, 1))) {
-                cJSON_DeleteItemFromObjectCaseSensitive(door, FIELDS[i]);
-                cJSON_AddItemToObject(door, FIELDS[i], cJSON_Duplicate(w, 1));
-                changed = 1;
-            }
-        }
-        if (changed) {
-            if (put_one(v, "axtdc:SetDoor", "Door", door) != 0) return -1;   /* takes ownership */
-        } else {
-            cJSON_Delete(door);
-        }
-        cJSON *cfg = get_one(v, "axtdc:GetDoorConfiguration", "DoorConfiguration", token);
-        if (!cfg) return -1;
-        const cJSON *w = cJSON_GetObjectItemCaseSensitive(want, "DoorScheduleConfiguration");
-        const cJSON *h = cJSON_GetObjectItemCaseSensitive(cfg, "DoorScheduleConfiguration");
-        const char *wanted = cJSON_IsString(w) ? w->valuestring : "";
-        const char *has = cJSON_IsString(h) ? h->valuestring : "";
-        /* Only a link PhotonEntry made, or no link, is replaced: a door schedule someone set up by hand is reported, not overwritten. */
-        if (strcmp(wanted, has) != 0 && (has[0] == '\0' || strncmp(has, "pe-", 3) == 0)) {
-            cJSON_DeleteItemFromObjectCaseSensitive(cfg, "DoorScheduleConfiguration");
-            cJSON_AddStringToObject(cfg, "DoorScheduleConfiguration", wanted);
-            if (put_one(v, "axtdc:SetDoorConfiguration", "DoorConfiguration", cfg) != 0) return -1;
+    const char *token = token_of(want);
+    cJSON *door = get_one(v, "axtdc:GetDoor", "Door", token);
+    if (!door) return -1;
+    int changed = 0;
+    for (size_t i = 0; i < sizeof FIELDS / sizeof FIELDS[0]; i++) {
+        const cJSON *w = cJSON_GetObjectItemCaseSensitive(want, FIELDS[i]);
+        const cJSON *h = cJSON_GetObjectItemCaseSensitive(door, FIELDS[i]);
+        if (w && !(h && cJSON_Compare(w, h, 1))) {
+            cJSON_DeleteItemFromObjectCaseSensitive(door, FIELDS[i]);
+            cJSON_AddItemToObject(door, FIELDS[i], cJSON_Duplicate(w, 1));
             changed = 1;
-        } else {
-            if (strcmp(wanted, has) != 0) LOG_WARN("door %s has a door schedule PhotonEntry did not make (%s); left alone", token, has);
-            cJSON_Delete(cfg);
         }
-        st->doors += changed;
     }
+    if (changed) {
+        if (put_one(v, "axtdc:SetDoor", "Door", door) != 0) return -1;   /* takes ownership */
+    } else {
+        cJSON_Delete(door);
+    }
+    cJSON *cfg = get_one(v, "axtdc:GetDoorConfiguration", "DoorConfiguration", token);
+    if (!cfg) return -1;
+    const char *wanted = schedule_of(want), *has = schedule_of(cfg);
+    /* Only a link PhotonEntry made, or no link, is replaced: a door schedule someone set up by hand is reported, not overwritten. */
+    if (strcmp(wanted, has) != 0 && (has[0] == '\0' || strncmp(has, "pe-", 3) == 0)) {
+        if (link_schedule(v, token, cfg, wanted) != 0) return -1;
+        changed = 1;
+    } else {
+        if (strcmp(wanted, has) != 0) LOG_WARN("door %s has a door schedule PhotonEntry did not make (%s); left alone", token, has);
+        cJSON_Delete(cfg);
+    }
+    st->doors += changed;
     return 0;
+}
+
+/* A door the settings no longer name loses the unlock schedule we gave it. */
+static int drop_doors(vapix *v, const cJSON *doors, apply_stats *st, refusals *r) {
+    cJSON *all = vapix_list(v, "doorcontrol", "axtdc:GetDoorConfigurationList", "DoorConfiguration");
+    if (!all) return refused(r, v);
+    int rc = 0;
+    cJSON *cfg;
+    while (rc == 0 && (cfg = cJSON_DetachItemFromArray(all, 0)) != NULL) {
+        char token[80];
+        snprintf(token, sizeof token, "%s", token_of(cfg));
+        if (strncmp(schedule_of(cfg), "pe-", 3) != 0 || find(doors, token)) {
+            cJSON_Delete(cfg);
+        } else if (link_schedule(v, token, cfg, "") != 0) {
+            rc = refused(r, v);
+        } else {
+            st->doors++;
+        }
+    }
+    cJSON_Delete(all);
+    return rc;
 }
 
 int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
@@ -192,28 +256,38 @@ int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
         snprintf(v->fault, sizeof v->fault, "settings format is not axis-pacs-1");
         return -1;
     }
-    cJSON *current[NKINDS] = {0};
-    int rc = -1;
+    const cJSON *desired[NKINDS], *doors = cJSON_GetObjectItemCaseSensitive(settings, "doors"), *want;
     for (size_t i = 0; i < NKINDS; i++) {
-        current[i] = list_all(v, &KINDS[i]);
-        if (!current[i]) goto out;
-    }
-    for (size_t i = 0; i < NKINDS; i++) {
-        const cJSON *desired = cJSON_GetObjectItemCaseSensitive(settings, KINDS[i].key);
-        if (!cJSON_IsArray(desired)) {
+        desired[i] = cJSON_GetObjectItemCaseSensitive(settings, KINDS[i].key);
+        if (!cJSON_IsArray(desired[i])) {
             snprintf(v->fault, sizeof v->fault, "settings have no %s list", KINDS[i].key);
-            goto out;
+            return -1;
         }
-        if (set_changed(v, &KINDS[i], desired, current[i], st) != 0) goto out;
     }
-    if (apply_doors(v, cJSON_GetObjectItemCaseSensitive(settings, "doors"), st) != 0) goto out;
+    refusals r = {"", 0, 0};
+    cJSON *current[NKINDS] = {0};
+    /* A kind that cannot be listed is left alone in this run (`current` NULL), and the others still change. */
+    for (size_t n = 0; n < NKINDS; n++) {
+        size_t i = n == 0 ? CREDENTIALS : n <= CREDENTIALS ? n - 1 : n;
+        current[i] = list_all(v, &KINDS[i]);
+        if (!current[i] && refused(&r, v) != 0) goto out;
+        if (i == CREDENTIALS && current[i] && remove_stale(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
+    }
+    for (size_t i = 0; i < NKINDS; i++) {
+        if (current[i] && set_changed(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
+    }
+    cJSON_ArrayForEach(want, doors) {
+        if (apply_door(v, want, st) != 0 && refused(&r, v) != 0) goto out;
+    }
+    if (drop_doors(v, doors, st, &r) != 0) goto out;
     for (size_t i = NKINDS; i-- > 0;) {
-        if (remove_stale(v, &KINDS[i], cJSON_GetObjectItemCaseSensitive(settings, KINDS[i].key), current[i], st) != 0) goto out;
+        if (i != CREDENTIALS && current[i] && remove_stale(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
     }
-    rc = 0;
 out:
     for (size_t i = 0; i < NKINDS; i++) cJSON_Delete(current[i]);
-    return rc;
+    if (r.count == 0) return 0;
+    memcpy(v->fault, r.text, sizeof v->fault);
+    return -1;
 }
 
 cJSON *read_inventory(vapix *v) {
