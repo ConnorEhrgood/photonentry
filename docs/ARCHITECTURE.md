@@ -430,6 +430,18 @@ installer's current SP-LV license is required; any license named must be for the
 unlock schedule and nobody else's card or PIN; signing or voiding its record republishes the site as last published (never an admin's drafts),
 so the real settings arrive or leave by themselves. Intercoms, remote unlock and lockdown still work on it.
 
+**Refused at signing since the audit of 2026-12-22 (ENT-8; `app/commissioning.py`).** *Draft: a licensed installer or the local authority has
+not reviewed these rules yet (Connor arranges it), and the attorney's answer on door work is open (WAITING-ON-CONNOR 48).*
+- A magnetic lock, or delayed or controlled egress, without a **tested fire release**.
+- A lock type and a wired failure state that contradict each other ("strike, fail-safe" recorded as fail-secure).
+- A fire release test **more than 90 days old** on the day of signing.
+- A state other than the one in the site's address, or an address that names no state, without a **written reason** (kept with the record and
+  in the audit trail): a West Virginia site signed as "Elsewhere" used to skip the SP-LV license.
+- In Ohio, a fire release without the installer's **State Fire Marshal fire protection certification**.
+- A door people cannot leave **with the power off, with the controller off, or during a lockdown**: the installer tries each and says so.
+
+A record does not expire; records signed before the three exit questions show "Not recorded".
+
 ### 7.3 Who may act remotely
 
 `entry.door.unlock`, `entry.lockdown`, `entry.credential.issue`, `entry.visitors.manage` and `entry.emergency.open` are sensitive capabilities, gated by the partner

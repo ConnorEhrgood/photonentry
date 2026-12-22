@@ -129,7 +129,8 @@ def test_feed_tokens_show_who_made_them(client, world, two_sites):
 OK, NO = "allowed", "refused"
 LICENSE = {"owner": "organization", "state": "WV", "kind": "wv_sp_lv", "holder": "Ann Lee", "number": "SPLV-1"}
 RECORD = {"jurisdiction": "WV", "lock_type": "strike_fail_secure", "failure_state": "fail_secure", "egress": "Lever", "special_locking": "none",
-          "fire_release": "none_present", "rex_checked": True, "contact_checked": True, "ahj_reference": "P-1", "installer": "Ann Lee"}
+          "fire_release": "none_present", "rex_checked": True, "contact_checked": True, "ahj_reference": "P-1", "installer": "Ann Lee",
+          "exit_power_off": True, "exit_controller_off": True, "exit_lockdown": True, "state_reason": "On site"}
 WINDOW = {"name": "X", "windows": [{"days": ["mo"], "start": "08:00", "end": "09:00"}]}
 T = "/tenants/{tenant_id}"
 S = T + "/sites/{site_id}"
@@ -137,8 +138,8 @@ S = T + "/sites/{site_id}"
 WALK = {
     ("GET", T): (None, OK),
     ("GET", T + "/sites"): (None, OK),
-    ("GET", T + "/members"): (None, OK),                    # filtered: the people of a1 (checked below)
     ("GET", T + "/changes"): (None, OK),                    # filtered: only the sites they may publish (test_revocation.py)
+    ("GET", T + "/members"): (None, OK),                    # filtered: the people of a1 (checked below)
     ("GET", T + "/controllers"): (None, OK),
     ("POST", T + "/controllers/claim"): ({"code": "CCCC-3333", "site_id": "{site_id}"}, NO),
     ("GET", T + "/controllers/{controller_id}"): (None, OK),

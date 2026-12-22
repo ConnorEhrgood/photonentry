@@ -15,7 +15,8 @@ from tests.db.test_routes import setup_site
 SP_LV = {"owner": "partner", "state": "WV", "kind": "wv_sp_lv", "holder": "Ann Lee", "number": "SPLV-12345", "expires_on": "2027-06-30"}
 RECORD = {"jurisdiction": "WV", "lock_type": "strike_fail_secure", "failure_state": "fail_secure", "egress": "Lever, free egress",
           "special_locking": "none", "fire_release": "tested", "fire_tested_on": "2026-11-10", "fire_tested_by": "Bo Fire", "rex_checked": True,
-          "contact_checked": True, "ahj_reference": "Permit 2026-0412", "installer": "Ann Lee"}
+          "contact_checked": True, "ahj_reference": "Permit 2026-0412", "installer": "Ann Lee", "exit_power_off": True, "exit_controller_off": True,
+          "exit_lockdown": True, "state_reason": "On site in Wheeling"}            # the test sites' addresses name no state
 
 
 @pytest.fixture(autouse=True)
@@ -175,3 +176,35 @@ def test_signing_off_a_site_never_published_and_one_whose_settings_no_longer_com
     r = client.post(f"{base}/doors/{ids['side']}/commissioning", headers=auth("a-admin"), json={**RECORD, "license_id": sp["id"]})
     assert r.status_code == 201 and r.json()["settings"] == "not_updated" and "door2" in r.json()["settings_problem"]
     assert r.json()["in_service"] is True                                                               # the record stands; the next publish carries it
+
+
+def test_doors_that_should_not_pass_are_refused_and_what_was_tried_is_kept(client, world, link, db):
+    """Audit 2026-12-22, ENT-8."""
+    ids = setup_site(client, world, link, commissioned=False)
+    base = f"/tenants/{world.a}/sites/{world.a1}"
+    db.execute(text("UPDATE site SET address = '9 River Rd, Wheeling, WV 26003' WHERE id = :s"), {"s": world.a1})
+    db.commit()
+    st = client.get(f"{base}/commissioning", headers=auth("a-admin")).json()
+    assert st["jurisdiction"] == st["state_from_address"] == "WV" and st["fire_license"] == {"OH": "oh_fire_protection"} and st["fire_test_days"] == 90
+
+    def sign(**over):
+        return client.post(f"{base}/doors/{ids['front']}/commissioning", headers=auth("a-admin"), json={**RECORD, "state_reason": "", **over})
+    # A WV site signed as "Elsewhere" skipped the license: now it needs a written reason.
+    r = sign(jurisdiction="ZZ")
+    assert r.status_code == 422 and r.json()["detail"]["problems"] == ["The site's address is in West Virginia: say why this door is recorded in another state"]
+    sp = lic(client, world).json()["id"]
+    r = sign(license_id=sp, lock_type="maglock", failure_state="fail_safe", special_locking="sensor_release", reader_ul_verified=True,
+             fire_release="none_present")
+    assert r.json()["detail"]["problems"] == ["A magnetic lock or special locking needs a fire release at this door, tested"]
+    # A form from before the exit questions (they are missing) is refused too: nothing is assumed.
+    old = {k: v for k, v in RECORD.items() if not k.startswith("exit_")}
+    r = client.post(f"{base}/doors/{ids['front']}/commissioning", headers=auth("a-admin"), json={**old, "license_id": sp})
+    assert r.status_code == 422 and len([p for p in r.json()["detail"]["problems"] if p.startswith("Try leaving")]) == 3
+    r = sign(license_id=sp)
+    assert r.status_code == 201, r.text
+    rec = r.json()["record"]
+    assert rec["exit_power_off"] and rec["exit_controller_off"] and rec["exit_lockdown"] and rec["state_reason"] == ""
+    r = sign(jurisdiction="ZZ", state_reason=" The gate stands in Maryland ")
+    assert r.status_code == 201 and r.json()["record"]["state_reason"] == "The gate stands in Maryland"
+    entry = db.execute(select(AuditLog).where(AuditLog.action == "door.commission").order_by(AuditLog.id.desc())).scalars().first()
+    assert entry.detail["state"] == "ZZ" and entry.detail["state_reason"] == "The gate stands in Maryland"

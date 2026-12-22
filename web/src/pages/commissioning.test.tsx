@@ -15,7 +15,8 @@ const RECORD: CommissioningRecord = { id: 'r1', door_id: 'd1', jurisdiction: 'WV
   rex_checked: true, contact_checked: true, reader_ul_verified: false, ahj_reference: 'Permit 2026-0412', installer: 'Ann Lee',
   license: 'WV Specialty Low-Voltage Electrician (SP-LV), State Fire Marshal SPLV-12345, Ann Lee, to 2027-06-30', notes: '', signed_by: 'Partner support',
   signed_at: '2026-11-14T15:00:00Z', voided_at: null, voided_by: null, void_reason: null }
-const site = (d: DoorCommissioning): SiteCommissioning => ({ jurisdiction: 'WV', required_license: { WV: 'wv_sp_lv' },
+const site = (d: DoorCommissioning): SiteCommissioning => ({ jurisdiction: 'WV', state_from_address: 'WV', fire_license: { OH: 'oh_fire_protection' },
+  fire_test_days: 90, required_license: { WV: 'wv_sp_lv' },
   lock_types: { strike_fail_secure: 'Electric strike, fail-secure', maglock: 'Magnetic lock' },
   special_locking: { none: 'None', sensor_release: 'Sensor release (maglock)' }, doors: [d] })
 const LICENSES = { kinds: { WV: { wv_sp_lv: 'Specialty Low-Voltage Electrician (SP-LV), State Fire Marshal', other: 'Other' }, PA: { pa_hicpa: 'HICPA' }, OH: {} },
@@ -62,12 +63,41 @@ describe('commissioning', () => {
     expect(await within(dialog).findByText('Check the door contact')).toBeInTheDocument()       // every problem, at once
     await user.click(within(dialog).getByLabelText('Request-to-exit checked'))
     await user.click(within(dialog).getByLabelText('Door contact checked'))
+    for (const when of ['with the power off', 'with the controller off', 'during a lockdown']) await user.click(within(dialog).getByLabelText(`People can leave ${when}`))
     await user.click(within(dialog).getByRole('button', { name: 'Sign and put in service' }))
     expect(await screen.findByText('In service')).toBeInTheDocument()
     expect(screen.getByText('Main entrance is in service: its real settings are on their way to the controller.')).toBeInTheDocument()
     expect(screen.queryByText(/not commissioned yet/)).not.toBeInTheDocument()
     const body = calls.filter((c) => c.method === 'POST').pop()?.body as Record<string, unknown>
-    expect(body).toMatchObject({ jurisdiction: 'WV', lock_type: 'strike_fail_secure', license_id: 'l1', fire_tested_on: '2026-11-10', rex_checked: true, contact_checked: true })
+    expect(body).toMatchObject({ jurisdiction: 'WV', lock_type: 'strike_fail_secure', license_id: 'l1', fire_tested_on: '2026-11-10', rex_checked: true, contact_checked: true,
+      exit_power_off: true, exit_controller_off: true, exit_lockdown: true, state_reason: '' })
+  })
+
+  it('asks why when the state is not the address’s, and says what a magnetic lock and an Ohio fire release need (audit ENT-8)', async () => {
+    const user = userEvent.setup()
+    const d: DoorCommissioning = { door_id: 'd1', door: 'Main entrance', in_service: false, why: 'never', record: null }
+    let choices = site(d)
+    const routes = { [`GET ${S}/commissioning`]: () => choices, [`GET ${T}/licenses`]: LICENSES }
+    const first = app('/doors', routes)
+    await user.click(await screen.findByRole('button', { name: 'Main entrance: commission' }))
+    let dialog = screen.getByRole('dialog', { name: 'Commission Main entrance' })
+    expect(within(dialog).queryByLabelText(/Why not/)).not.toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('State'), 'OH')
+    await user.type(within(dialog).getByLabelText('Why not West Virginia'), 'The gate is across the river')
+    expect(within(dialog).getByLabelText('License')).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Fire release'), 'tested')
+    expect(within(dialog).getByLabelText('License (required here)')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/needs one, tested/)).not.toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'maglock')
+    expect(within(dialog).getByText('A magnetic lock or special locking needs one, tested in the last 90 days.')).toBeInTheDocument()
+    first.unmount()
+    choices = { ...site(d), state_from_address: null }                         // an address that names no state: nothing is chosen for them
+    app('/doors', routes)
+    await user.click(await screen.findByRole('button', { name: 'Main entrance: commission' }))
+    dialog = screen.getByRole('dialog', { name: 'Commission Main entrance' })
+    expect(within(dialog).getByLabelText('State')).toHaveValue('')
+    await user.selectOptions(within(dialog).getByLabelText('State'), 'ZZ')
+    expect(within(dialog).getByLabelText('How you know the state')).toBeInTheDocument()
   })
 
   it('anyone sees the record; an admin can say it needs commissioning again', async () => {
@@ -85,6 +115,7 @@ describe('commissioning', () => {
     const dialog = screen.getByRole('dialog', { name: 'Main entrance: commissioning' })
     expect(within(dialog).getByText(/SPLV-12345/)).toBeInTheDocument()
     expect(within(dialog).getByText(/Tested .* by Bo Fire/)).toBeInTheDocument()
+    expect(within(dialog).getByText('Not recorded (signed before this was asked)')).toBeInTheDocument()
     expect(await within(dialog).findByText('Earlier records (1)')).toBeInTheDocument()
     await user.type(within(dialog).getByLabelText('Needs commissioning again because'), 'New lock fitted')
     await user.click(within(dialog).getByRole('button', { name: 'Needs commissioning again' }))

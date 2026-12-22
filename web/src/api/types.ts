@@ -247,6 +247,12 @@ export interface CommissioningRecord {
   fire_tested_by: string
   rex_checked: boolean
   contact_checked: boolean
+  /** The installer tried it: people can leave with the power off, with the controller off, during a lockdown. Null: signed before this was asked. */
+  exit_power_off?: boolean | null
+  exit_controller_off?: boolean | null
+  exit_lockdown?: boolean | null
+  /** Why the record names another state than the site's address. */
+  state_reason?: string
   reader_ul_verified: boolean
   ahj_reference: string
   installer: string
@@ -263,7 +269,12 @@ export interface DoorCommissioning { door_id: string; door: string; in_service: 
 
 export interface SiteCommissioning {
   jurisdiction: 'PA' | 'OH' | 'WV' | 'ZZ'
+  /** What the site's address says ('ZZ': another state; null: nothing). Recording another state needs a written reason. */
+  state_from_address?: 'PA' | 'OH' | 'WV' | 'ZZ' | null
   required_license: Record<string, string>
+  /** The license a record with a fire release must name, by state. */
+  fire_license?: Record<string, string>
+  fire_test_days?: number
   lock_types: Record<string, string>
   special_locking: Record<string, string>
   doors: DoorCommissioning[]

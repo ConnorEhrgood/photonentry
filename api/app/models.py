@@ -474,6 +474,11 @@ class Commissioning(Base):
     fire_tested_by: Mapped[str] = mapped_column(String(128), default="")
     rex_checked: Mapped[bool] = mapped_column(Boolean)
     contact_checked: Mapped[bool] = mapped_column(Boolean)
+    # The installer tried it: people can leave with the power off, with the controller off, during a lockdown. NULL: signed before this was asked.
+    exit_power_off: Mapped[Optional[bool]] = mapped_column(Boolean)
+    exit_controller_off: Mapped[Optional[bool]] = mapped_column(Boolean)
+    exit_lockdown: Mapped[Optional[bool]] = mapped_column(Boolean)
+    state_reason: Mapped[str] = mapped_column(String(300), default="")   # why the state is not the one in the site's address
     reader_ul_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     ahj_reference: Mapped[str] = mapped_column(String(128))
     installer: Mapped[str] = mapped_column(String(128))
