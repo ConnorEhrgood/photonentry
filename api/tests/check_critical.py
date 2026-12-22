@@ -31,6 +31,7 @@ CRITICAL = [
     "api/app/commissioning.py",         # when a door counts as in service, and with which license
     "api/app/routes/commissioning.py",
     "api/app/publishing.py",            # what a publish sends each controller
+    "api/app/pins.py",                  # which PINs may be given out
     "api/app/passes.py",                # giving a stranger a way in
     "api/app/routes/passes.py",
     "api/app/notify.py",                # who is told of a lockdown, once

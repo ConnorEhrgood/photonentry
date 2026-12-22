@@ -464,6 +464,8 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 - Cardholder data is the customer's, and minimal.
 - Card numbers are encrypted (Fernet `SECRETS_KEY`).
 - PINs are encrypted in the cloud (Fernet), because the controllers need them in clear; they are never shown again after entry.
+- New PINs have 6 to 8 digits and are not obvious ones (`app/pins.py`, audit 2026-12-22 ENT-10), and 5 wrong PINs within 5 minutes at one
+  reader raise an alert. **Open (Connor):** the minimum, and card plus PIN on outside doors.
 - No biometrics in R1.
 
 ### 7.6 Device security

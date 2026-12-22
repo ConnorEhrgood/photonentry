@@ -171,12 +171,18 @@ function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
   )
 }
 
+/** A PIN nobody chose, from the browser's own random source. The API refuses the few obvious ones it could still draw. */
+export function randomPin(length: number): string {
+  return Array.from(crypto.getRandomValues(new Uint32Array(length)), (n) => String(n % 10)).join('')
+}
+
 const FORMATS = [{ key: 'h10301', label: '26-bit (facility + number)' }, { key: 'w34', label: '34-bit (intercom readers)' }, { key: 'raw', label: 'Raw number' }]
 
 /** A person's cards and PINs. A card number and a PIN are never shown again after they are entered: a card shows its last digits. */
 function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () => Promise<void> }) {
-  const { api } = useAuth()
+  const { api, me } = useAuth()
   const { current } = useTenant()
+  const digits = me?.pin_digits ?? { min: 6, max: 8 }
   const base = `/tenants/${current!.id}/cardholders/${holder.id}/credentials`
   const list = useLoad(() => api.get<Credential[]>(base), [api, base])
   const [kind, setKind] = useState<'card' | 'pin'>('card')
@@ -195,7 +201,7 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
       setError(e instanceof Error ? e.message : String(e))
     }
   }
-  const valid = kind === 'pin' ? /^\d{4,8}$/.test(pin) : /^\d+$/.test(number) && (format !== 'h10301' || /^\d+$/.test(facility))
+  const valid = kind === 'pin' ? /^\d+$/.test(pin) && pin.length >= digits.min && pin.length <= digits.max : /^\d+$/.test(number) && (format !== 'h10301' || /^\d+$/.test(facility))
   return (
     <section aria-labelledby="cred-h" className="pe-section">
       <h3 id="cred-h">Cards and PINs</h3>
@@ -221,7 +227,12 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
             <div className="ph-field"><label htmlFor="c-num">Card number</label><input id="c-num" className="ph-input" inputMode="numeric" value={number} onChange={(e) => setNumber(e.target.value)} /></div>
           </>
         ) : (
-          <div className="ph-field"><label htmlFor="c-pin">PIN (4 to 8 digits)</label><input id="c-pin" className="ph-input" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} /></div>
+          <>
+            <div className="ph-field"><label htmlFor="c-pin">PIN ({digits.min === digits.max ? digits.min : `${digits.min} to ${digits.max}`} digits)</label>
+              <input id="c-pin" className="ph-input" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} />
+              <span className="ph-hint">A PIN alone opens the door, so it should not be one people can guess. It is not shown again.</span></div>
+            <div className="ph-field pe-end"><button className="ph-btn ph-btn-ghost" onClick={() => setPin(randomPin(Math.max(digits.min, Math.min(6, digits.max))))}>Suggest one</button></div>
+          </>
         )}
       </div>
       <ErrorText>{error}</ErrorText>

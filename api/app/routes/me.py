@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app import access
 from app.access import Grant
+from app.config import settings
 from app.db import get_db
 from app.deps import Who, current_person
 from app.models import Access, Tenant, utcnow
@@ -35,4 +36,5 @@ def me(who: Who = Depends(current_person), db: Session = Depends(get_db)) -> Dic
             "scope": scope_json(grant), "source": grant.source, "expires_at": grant.expires_at.isoformat() if grant.expires_at else None,
             "capabilities": sorted(access.capabilities(grant, now)),
         })
-    return {"id": str(who.id), "name": who.name, "email": who.email, "is_platform_admin": who.is_platform_admin, "tenants": tenants}
+    return {"id": str(who.id), "name": who.name, "email": who.email, "is_platform_admin": who.is_platform_admin, "tenants": tenants,
+            "pin_digits": {"min": settings.pin_min_digits, "max": settings.pin_max_digits}}          # what a new PIN may be (app/pins.py)

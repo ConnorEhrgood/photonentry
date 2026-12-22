@@ -24,13 +24,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, crypto, publishing
+from app import audit, crypto, pins, publishing
 from app.document import SiteDocument
 from app.models import AccessGroup, Cardholder, CardholderGroup, Credential, PendingRepublish, Site, SitePublication, VisitorPass
 
 MAX_DAYS = 31
 KEEP = timedelta(days=1)                 # a pass that ended is still sent for a day (the controller refuses it by its own clock)
-PIN_DIGITS = 6
 Random = Callable[[int], int]            # secrets.randbelow, or a test's
 
 
@@ -91,7 +90,10 @@ def _credential(db: Session, tenant_id: uuid.UUID, holder: Cardholder, kind: str
     """A PIN or a card number no one else in the organization holds (fingerprints are unique per organization: try again on a clash)."""
     for _ in range(20):
         if kind == "pin":
-            value = str(rnd(10 ** PIN_DIGITS)).zfill(PIN_DIGITS)
+            digits = pins.visitor_digits()
+            value = str(rnd(10 ** digits)).zfill(digits)
+            if pins.problem(value):
+                continue                                         # 123456 and the like: draw again
             fp, extra, hint = crypto.fingerprint("pin", value), {}, ""
         else:
             value = str(rnd(2 ** 32))

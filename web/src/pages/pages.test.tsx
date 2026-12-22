@@ -65,7 +65,7 @@ describe('setting up an office, start to finish', () => {
       options: { unlock_main: true } })
     // 4. People: check, then import.
     await user.click(screen.getByLabelText('Cardholders as CSV'))
-    await user.paste('name,pin,groups\nAnn,4821,Staff\nBen,1357,Staff\n')
+    await user.paste('name,pin,groups\nAnn,482190,Staff\nBen,135792,Staff\n')
     await user.click(screen.getByRole('button', { name: 'Check' }))
     expect(await screen.findByText(/Ready to import: 2 new/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Import' }))
@@ -205,11 +205,16 @@ describe('the daily pages', () => {
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByRole('heading', { name: 'Cards and PINs' })).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Add'), 'pin')
-    await user.type(screen.getByLabelText('PIN (4 to 8 digits)'), '4821')
+    await user.type(screen.getByLabelText('PIN (6 to 8 digits)'), '4821')
+    expect(screen.getByRole('button', { name: 'Add the PIN' })).toBeDisabled()                 // too short (audit ENT-10)
+    await user.click(screen.getByRole('button', { name: 'Suggest one' }))
+    expect((screen.getByLabelText('PIN (6 to 8 digits)') as HTMLInputElement).value).toMatch(/^\d{6}$/)
+    await user.clear(screen.getByLabelText('PIN (6 to 8 digits)'))
+    await user.type(screen.getByLabelText('PIN (6 to 8 digits)'), '482190')
     await user.click(screen.getByRole('button', { name: 'Add the PIN' }))
     await waitFor(() => expect(calls.some((c) => c.path === `${T}/cardholders/h1/credentials` && c.method === 'POST')).toBe(true))
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ group_ids: ['g1'] })
-    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/credentials'))?.body).toEqual({ kind: 'pin', pin: '4821' })
+    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/credentials'))?.body).toEqual({ kind: 'pin', pin: '482190' })
   })
 
   it('people: link a cardholder to their PhotonID account, so the app opens their doors', async () => {

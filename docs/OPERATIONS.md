@@ -44,6 +44,7 @@ production configuration (`app/config.py production_safe`).
 | Setting | Default | What it does |
 |---|---|---|
 | `CUTS_AT_ONCE` | `true` | A change to a site's setup that takes access away (a group or door removed, shorter hours) reaches the doors at once; `false`: with the next publish (ARCHITECTURE §5) |
+| `PIN_MIN_DIGITS`, `PIN_MAX_DIGITS` | `6`, `8` | How long a new PIN may be (`app/pins.py`); PINs given out before keep working. The maximum is also **what the readers take**: the controller's readers must be set to at least this (Axis's own setup writes 4), and it is lowered here if the bench shows less. Publishing then names whoever has a longer one |
 
 **A test or staging stack points at the development PhotonID** (`OIDC_ISSUER`, `DIRECTORY_URL`) and at no other product's production address:
 the template's values are production's. (On 2026-11-14 a check stack on LXC 800 kept the template's `DIRECTORY_URL` and its worker asked the

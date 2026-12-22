@@ -21,6 +21,8 @@ export interface Me {
   email: string
   is_platform_admin: boolean
   tenants: TenantAccess[]
+  /** How long a new PIN may be (api/app/pins.py). */
+  pin_digits?: { min: number; max: number }
 }
 
 export interface Site {

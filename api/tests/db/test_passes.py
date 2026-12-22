@@ -250,3 +250,21 @@ def test_pass_times_need_a_time_zone_and_the_mail_uses_the_sites(client, world, 
     assert issue(client, world, group, visitor_email="vera@example.com").status_code == 201
     body = mailer.sent[-1][2]
     assert "(EST)" in body or "(EDT)" in body
+
+
+def test_a_visitor_never_gets_an_obvious_pin(client, world, link, mailer):
+    """Audit 2026-12-22, ENT-10: 123456 is drawn again."""
+    from app import crypto
+    from app.models import Credential, Site
+    from sqlalchemy import select
+    ids = setup_site(client, world, link)
+    group = visitors_group(client, world, ids)
+    publish(client, world)
+    now, draws = datetime.now(timezone.utc), iter([123456, 777777, 482190, 99])
+    with SystemSession() as s:
+        p, _ = passes.issue(s, site=s.get(Site, uuid.UUID(world.a1)), group_id=uuid.UUID(group), visitor_name="A", visitor_email="", valid_from=now,
+                            valid_to=now + timedelta(hours=1), host_id=world.pid("a-op"), host_label="A Op", actor_source="direct", now=now,
+                            rnd=lambda n: next(draws))
+        pin = s.execute(select(Credential).where(Credential.cardholder_id == p.cardholder_id, Credential.kind == "pin")).scalar_one()
+        assert crypto.unseal(pin.value_sealed) == "482190"
+        s.rollback()

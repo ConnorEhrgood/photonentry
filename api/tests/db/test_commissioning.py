@@ -147,10 +147,10 @@ def test_a_door_not_signed_off_gets_only_the_installer_test_setup_until_it_is(cl
     add_holder(client, world, ids, name="Alice Smith", number=10213)                                    # a real person, in Staff
     tech = client.post(f"/tenants/{world.a}/cardholders", headers=auth("a-admin"), json={"name": "Ina Installer"}).json()
     client.put(f"/tenants/{world.a}/cardholders/{tech['id']}/groups", headers=auth("a-admin"), json={"group_ids": [test_group["id"]]})
-    client.post(f"/tenants/{world.a}/cardholders/{tech['id']}/credentials", headers=auth("a-admin"), json={"kind": "pin", "pin": "9090"})
+    client.post(f"/tenants/{world.a}/cardholders/{tech['id']}/credentials", headers=auth("a-admin"), json={"kind": "pin", "pin": "909017"})
     assert client.post(f"{base}/publish", headers=auth("a-admin")).status_code == 200
     settings = link.store.latest(ids["controller"])[1]
-    assert _creds(link, ids) == {"9090"} and settings["door_schedules"] == []                          # only the installer's PIN; no unlock schedule
+    assert _creds(link, ids) == {"909017"} and settings["door_schedules"] == []                          # only the installer's PIN; no unlock schedule
     # An admin's draft meanwhile (not published): it must not go out with the sign-off.
     client.post(f"{base}/schedules", headers=auth("a-admin"), json={"name": "Draft hours", "windows": [{"days": ["sa"], "start": "09:00", "end": "12:00"}]})
     sp = lic(client, world).json()
@@ -161,7 +161,7 @@ def test_a_door_not_signed_off_gets_only_the_installer_test_setup_until_it_is(cl
     assert "Draft hours" not in str(after)
     # Needing it again takes the real settings away again, at once.
     v = client.post(f"{base}/doors/{ids['front']}/commissioning/void", headers=auth("a-admin"), json={"reason": "Lock replaced"})
-    assert v.json()["settings"] == "updated" and _creds(link, ids) == {"9090"}
+    assert v.json()["settings"] == "updated" and _creds(link, ids) == {"909017"}
 
 
 def test_signing_off_a_site_never_published_and_one_whose_settings_no_longer_compile(client, world, link):

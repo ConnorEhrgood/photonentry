@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import crypto, revocation
+from app import crypto, pins, revocation
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere
 from app.document import Card
@@ -78,7 +78,7 @@ class GroupsIn(BaseModel):
 class CredentialIn(BaseModel):
     kind: Literal["card", "pin"]
     card: Optional[Card] = None
-    pin: Optional[str] = Field(default=None, pattern=r"^\d{4,8}$")
+    pin: Optional[str] = Field(default=None, max_length=8)        # which are allowed: app/pins.py
     enabled: bool = True
     valid_from: Optional[datetime] = None
     valid_to: Optional[datetime] = None
@@ -87,6 +87,9 @@ class CredentialIn(BaseModel):
     def _shape(self) -> "CredentialIn":
         if (self.kind == "card") != (self.card is not None) or (self.kind == "pin") != (self.pin is not None):
             raise ValueError("a card credential has a card, a PIN credential a PIN, and nothing else")
+        found = pins.problem(self.pin) if self.pin is not None else None
+        if found:
+            raise ValueError(found)
         return self
 
 

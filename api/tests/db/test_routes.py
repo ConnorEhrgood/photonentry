@@ -75,13 +75,13 @@ def test_me_lists_roles_and_capabilities(client, world):
 def test_the_whole_setup_and_publish(client, world, link, db):
     ids = setup_site(client, world, link)
     holder, cred = add_holder(client, world, ids)
-    pin = client.post(f"/tenants/{world.a}/cardholders/{holder}/credentials", headers=auth("a-admin"), json={"kind": "pin", "pin": "4821"}).json()
+    pin = client.post(f"/tenants/{world.a}/cardholders/{holder}/credentials", headers=auth("a-admin"), json={"kind": "pin", "pin": "482135"}).json()
     r = client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=auth("a-admin"))
     assert r.status_code == 200, r.text
     assert r.json()["controllers"] == [{"controller_id": ids["controller"], "version": 1, "changed": True}]
     settings = link.store.latest(ids["controller"])[1]
     assert sorted(c["token"] for c in settings["credentials"]) == sorted([f"pe-c-{cred}", f"pe-c-{pin['id']}"])
-    assert {"Name": "PIN", "Value": "4821"} in [c["IdData"][0] for c in settings["credentials"]]
+    assert {"Name": "PIN", "Value": "482135"} in [c["IdData"][0] for c in settings["credentials"]]
     assert {"Name": "Card", "Value": card_data(Card(format="h10301", facility=7, number=10213))} in [c["IdData"][0] for c in settings["credentials"]]
     assert settings["doors"][0]["DoorScheduleConfiguration"] == f"pe-d-{ids['front']}"
     assert "20261225" in settings["schedules"][0]["ExceptionScheduleDefinition"]
@@ -177,8 +177,13 @@ def test_cardholders_and_credentials(client, world, link):
     dup = client.post(f"{base}/{other['id']}/credentials", headers=h, json={"kind": "card", "card": {"format": "h10301", "facility": 7, "number": 10213}})
     assert dup.status_code == 409                                         # Alice holds that card
     assert client.post(f"{base}/{other['id']}/credentials", headers=h, json={"kind": "pin", "pin": "12"}).status_code == 422
-    pin = client.post(f"{base}/{other['id']}/credentials", headers=h, json={"kind": "pin", "pin": "4821"}).json()
-    assert pin["hint"] == "" and "4821" not in str(pin)
+    # A short or an obvious PIN is refused, in words the page can show (audit 2026-12-22, ENT-10).
+    r = client.post(f"{base}/{other['id']}/credentials", headers=h, json={"kind": "pin", "pin": "4821"})
+    assert r.status_code == 422 and "a PIN is 6 to 8 digits" in r.json()["detail"][0]["msg"]
+    assert "anyone would try" in client.post(f"{base}/{other['id']}/credentials", headers=h, json={"kind": "pin", "pin": "123456"}).text
+    assert client.get("/me", headers=h).json()["pin_digits"] == {"min": 6, "max": 8}
+    pin = client.post(f"{base}/{other['id']}/credentials", headers=h, json={"kind": "pin", "pin": "482135"}).json()
+    assert pin["hint"] == "" and "482135" not in str(pin)
     assert [c["id"] for c in client.get(f"{base}/{holder}/credentials", headers=h).json()] == [cred]
     assert client.get(f"{base}/{holder}/credentials", headers=auth("a-op")).status_code == 403   # operators never see credentials
     assert [c["name"] for c in client.get(base, headers=auth("a-op")).json()] == ["Alice Smith", "Eve"]
@@ -196,7 +201,7 @@ def test_cardholders_and_credentials(client, world, link):
 def test_import(client, world, link):
     ids = setup_site(client, world, link)
     h = auth("a-admin")
-    csv = "name,ref,card_format,card_facility,card_number,pin,groups\nAlice,E-1,h10301,7,100,,Staff\nBob,E-2,,,,4444,staff\nCarol,,w34,,123456789,,\n"
+    csv = "name,ref,card_format,card_facility,card_number,pin,groups\nAlice,E-1,h10301,7,100,,Staff\nBob,E-2,,,,448271,staff\nCarol,,w34,,123456789,,\n"
     dry = client.post(f"/tenants/{world.a}/cardholders/import", headers=h, json={"site_id": world.a1, "csv": csv})
     assert dry.json() == {"dry_run": True, "rows": 3, "new": 3, "updated": 0, "credentials": 3}
     assert client.get(f"/tenants/{world.a}/cardholders", headers=h).json() == []
@@ -276,7 +281,7 @@ BODIES = {
     "/tenants/{t}/sites/{s}/schedules/{sch}": {"name": "X", "windows": [{"days": ["mo"], "start": "08:00", "end": "09:00"}]},
     "/tenants/{t}/sites/{s}/holidays": {"days": []}, "/tenants/{t}/sites/{s}/groups": {"name": "X", "rules": [{"doors": ["{d}"]}]},
     "/tenants/{t}/sites/{s}/groups/{g}": {"name": "X", "rules": [{"doors": ["{d}"]}]}, "/tenants/{t}/cardholders": {"name": "X"},
-    "/tenants/{t}/cardholders/{h}/groups": {"group_ids": []}, "/tenants/{t}/cardholders/{h}/credentials": {"kind": "pin", "pin": "9999"},
+    "/tenants/{t}/cardholders/{h}/groups": {"group_ids": []}, "/tenants/{t}/cardholders/{h}/credentials": {"kind": "pin", "pin": "991827"},
     "/tenants/{t}/cardholders/import": {"site_id": "{s}", "csv": "name\nX\n"}, "/tenants/{t}/sites/{s}/lockdown": {"on": True, "reason": "Drill"},
     "/tenants/{t}/doors/{d}/action": {}, "/tenants/{t}/sites/{s}/templates/office/apply": {"doors": {"main_entrance": {"controller_id": "{c}", "controller_door": "door1"}}}, "/tenants/{t}/controllers/{c}": {}, "/tenants/{t}/sites/{s}/doors/{d}": {},
     "/tenants/{t}/cardholders/{h}": {}, "/tenants/{t}/cardholders/{h}/credentials/{k}": {},
@@ -347,7 +352,7 @@ def test_an_office_from_its_template_to_published_settings(client, world, link):
     # Someone in the staff group, published to the controller.
     holder = client.post(f"/tenants/{world.a}/cardholders", headers=h, json={"name": "Ann"}).json()
     client.put(f"/tenants/{world.a}/cardholders/{holder['id']}/groups", headers=h, json={"group_ids": [made["groups"]["staff"], made["groups"]["it"]]})
-    client.post(f"/tenants/{world.a}/cardholders/{holder['id']}/credentials", headers=h, json={"kind": "pin", "pin": "2468"})
+    client.post(f"/tenants/{world.a}/cardholders/{holder['id']}/credentials", headers=h, json={"kind": "pin", "pin": "246813"})
     commission_site(world.a1)
     pub = client.post(f"{base}/publish", headers=h)
     assert pub.status_code == 200, pub.text
@@ -390,7 +395,7 @@ def test_every_template_applies_and_publishes(client, world, link, key, slots):
     made = r.json()
     holder = client.post(f"/tenants/{world.a}/cardholders", headers=h, json={"name": "Someone"}).json()
     client.put(f"/tenants/{world.a}/cardholders/{holder['id']}/groups", headers=h, json={"group_ids": list(made["groups"].values())})
-    client.post(f"/tenants/{world.a}/cardholders/{holder['id']}/credentials", headers=h, json={"kind": "pin", "pin": "1357"})
+    client.post(f"/tenants/{world.a}/cardholders/{holder['id']}/credentials", headers=h, json={"kind": "pin", "pin": "135792"})
     commission_site(world.a1)
     pub = client.post(f"{base}/publish", headers=h)
     assert pub.status_code == 200, pub.text
@@ -405,3 +410,19 @@ def test_holiday_lists(client, world):
     assert len(client.get("/holidays/us-federal/2027", headers=auth("a-viewer")).json()) == 11
     assert client.get("/holidays/us-other/2027", headers=auth("a-viewer")).status_code == 404
     assert client.get("/holidays/us-business/1999", headers=auth("a-viewer")).status_code == 404
+
+
+def test_publishing_names_whoever_has_a_pin_the_readers_do_not_take_and_removals_still_go(client, world, link, monkeypatch):
+    from app.config import settings
+    ids = setup_site(client, world, link)
+    holder, _ = add_holder(client, world, ids)
+    h, base = auth("a-admin"), f"/tenants/{world.a}/cardholders/{holder}"
+    pin = client.post(f"{base}/credentials", headers=h, json={"kind": "pin", "pin": "48219077"}).json()["id"]
+    assert client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h).status_code == 200
+    monkeypatch.setattr(settings, "pin_max_digits", 6)                       # the bench found that the readers take six
+    r = client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h)
+    assert r.status_code == 422 and r.json()["detail"]["problems"] == ["Alice Smith: a PIN of 8 digits, and the readers take at most 6. Give them a shorter one"]
+    assert client.patch(base, headers=h, json={"suspended": True}).status_code == 200
+    assert not any(c["Enabled"] for c in link.store.latest(ids["controller"])[1]["credentials"])        # a removal is never held back by it
+    assert client.delete(f"{base}/credentials/{pin}", headers=h).status_code == 204
+    assert client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h).status_code == 200

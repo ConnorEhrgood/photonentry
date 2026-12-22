@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     # does. Off: it waits for a publish like any other change (app/cuts.py; the app's words follow this setting).
     cuts_at_once: bool = True
 
+    # The shortest PIN anyone may be given, and the longest the readers take (4 to 8; app/pins.py).
+    pin_min_digits: int = 6
+    pin_max_digits: int = 8
+
     # The link service (controllers): how long a sync with nothing to say is held open.
     link_wait_s: float = 25.0
 
@@ -79,6 +83,8 @@ class Settings(BaseSettings):
 
     def production_safe(self) -> Optional[str]:
         """A reason this configuration is unsafe in production, or None."""
+        if not 4 <= self.pin_min_digits <= self.pin_max_digits <= 8:
+            return "PIN_MIN_DIGITS and PIN_MAX_DIGITS must be 4 to 8, the first no more than the second"
         if self.environment != "production":
             return None
         if not self.oidc_issuer or not self.oidc_audience:
