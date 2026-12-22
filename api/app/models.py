@@ -189,6 +189,28 @@ class DoorEvent(Base):
     __table_args__ = (Index("ix_door_event_site_time", "site_id", "occurred_at"),)
 
 
+class DoorState(Base):
+    """The newest state of each kind (mode, position, alarm, tamper) a controller reported for each of its doors: kept as events arrive
+    (app/link/pgstore.py), so nothing has to search the event log for it."""
+    __tablename__ = "door_state"
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True)
+    door: Mapped[str] = mapped_column(String(64), primary_key=True)          # the controller's own token
+    topic: Mapped[str] = mapped_column(String(200), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    data: Mapped[Dict[str, str]] = mapped_column(JSONB, default=dict)
+    seq: Mapped[int] = mapped_column(BigInteger)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LinkHeartbeat(Base):
+    """One row the link service touches while it runs (`since`: when it last started). See app/alerts.py."""
+    __tablename__ = "link_heartbeat"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 # ---- 3. the access configuration ----
 
 
@@ -315,6 +337,33 @@ class DoorAlarm(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
     dedup_key: Mapped[str] = mapped_column(String(120))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SiteAlert(Base):
+    """Something at a site that needs a person (app/alerts.py), from when it was noticed until it is over, and who has been mailed about each."""
+    __tablename__ = "site_alert"
+    id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    kind: Mapped[str] = mapped_column(String(20))                    # app/alerts.py KINDS
+    subject: Mapped[str] = mapped_column(String(120))                # what it is about: a controller, a door, a reader, a lockdown
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    closed_notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    closed_notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)
+
+
+class AlertCursor(Base):
+    """How far each controller's events have been read for alerts (the worker's own bookkeeping)."""
+    __tablename__ = "alert_cursor"
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    seq: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class ConsoleFeedToken(Base):

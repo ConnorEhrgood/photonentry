@@ -76,6 +76,8 @@ export interface Cardholder {
   groups: string[]
   /** Whether the doors of the cardholder's sites have the newest settings: a suspension or a removed card works there only once `current`. */
   doors?: 'current' | 'updating' | 'waiting'
+  /** Which doors do not have them yet, and since when their controller is offline (null: it is not). Only on a person of their own. */
+  behind?: { door: string; site_id: string; offline_since: string | null }[]
 }
 
 export interface Credential {
@@ -128,6 +130,9 @@ export interface Applied {
   groups: Record<string, string>
   holidays_added: number
 }
+
+/** Something at a site that needs a person (api/app/alerts.py); the site's admins are mailed about it too. */
+export interface Alert { id: string; site_id: string; kind: string; severity: 'warning' | 'critical'; title: string; detail: string; since: string }
 
 /** The sites the person may publish, and what a publish would change at their doors (api/app/routes/tenants.py `changes`). */
 export interface Changes {

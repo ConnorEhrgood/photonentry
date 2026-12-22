@@ -1,7 +1,7 @@
 """Background jobs. `python -m app.worker` runs them; keep it a single process.
 
 Now: keep the directory copy current (a periodic pull, so a lost notice delays a change and never loses it) and publish our role catalog to the
-directory; send the doors' events to PhotonGuard (app/guard.py); name who answered a door's call and keep the intercoms' SIP accounts as
+directory; tell the people at a site what needs them (app/notify.py lockdowns, app/alerts.py the rest); send the doors' events to PhotonGuard (app/guard.py); name who answered a door's call and keep the intercoms' SIP accounts as
 PhotonVox has them (app/vox.py, hourly); keep the demo organization's events to 45 days (app/demo/keep.py, daily).
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 
-from app import guard, mail, notify, obs, publishing, revocation, sync, vox
+from app import alerts, guard, mail, notify, obs, publishing, revocation, sync, vox
 from app.demo import keep
 from app.link.pgstore import forget_commands, forget_pending
 from app.routes import lockdown as lockdown_route
@@ -65,6 +65,12 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
     notified = run_job("lockdown mail", lambda db: notify.notify_lockdowns(db, mail.send, utcnow()))
     if notified:
         log.info("lockdown mail: %d notice(s)", notified)
+    opened = run_job("alerts", lambda db: alerts.check(db, utcnow()))
+    if opened:
+        log.warning("alerts: %d opened", opened)
+    mailed = run_job("alert mail", lambda db: alerts.send_mail(db, mail.send, utcnow()))
+    if mailed:
+        log.info("alert mail: %d sent", mailed)
     if now - state.get("prune", float("-inf")) >= PRUNE_S:
         state["prune"] = now
         pruned = run_job("settings prune", publishing.prune)
@@ -73,6 +79,7 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
         old = run_job("old commands", lambda db: forget_commands(db, utcnow()))
         if old:
             log.info("link: removed %d old command(s)", old)
+        run_job("old alerts", lambda db: alerts.prune(db, utcnow()))
         forgotten = run_job("pending controllers", lambda db: forget_pending(db, utcnow()))
         if forgotten:
             log.info("link: forgot %d controller(s) never claimed", forgotten)

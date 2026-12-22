@@ -6,7 +6,8 @@ its start and its end were mailed. Recipients: every active person with an email
 (`entry.lockdown`: operators, admins, owners; partner staff included, they are the customer's admins too). A notice the worker could not send
 within an hour is marked and dropped (a late "locked down" email misleads more than none: the banner on every page still shows it). With no mail
 configured, nothing is sent and the notices are marked, so configuring mail later does not send old ones. Each recipient is recorded as their mail
-goes (audit 2026-11-17, ENT-A-10): if the mail service fails partway, the next pass sends the notice only to those who have not had it.
+goes (audit 2026-11-17, ENT-A-10): if the mail service fails partway, the next pass sends the notice only to those who have not had it. An address
+the mail service refuses is skipped, so it cannot keep the notice from everyone after it.
 """
 from __future__ import annotations
 
@@ -14,7 +15,6 @@ import logging
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -39,16 +39,19 @@ def recipients(db: Session, lk: Lockdown, now: datetime) -> List[Tuple[str, str]
 def message(db: Session, lk: Lockdown, ending: bool) -> Tuple[str, str]:
     site = db.get(Site, lk.site_id)
     name = site.name if site else "A site"
+
+    def at(t: Optional[datetime]) -> str:
+        return mail.site_time(site.timezone if site else None, t or lk.started_at)
     doors = {str(d.id): d.name for d in db.execute(select(Door).where(Door.site_id == lk.site_id)).scalars()}
     scope = "every door" if lk.whole_site else ", ".join(doors.get(d, "a removed door") for d in lk.door_ids)
     link = f"{settings.web_url.rstrip('/')}/doors?site={lk.site_id}"
     if ending:
         subject = f"Lockdown ended: {name}"
-        body = (f"The lockdown at {name} has ended.\n\nEnded by {lk.ended_by_label or 'someone'} at {lk.ended_at:%H:%M} UTC: {lk.end_reason}\n"
-                f"It began at {lk.started_at:%H:%M} UTC: {lk.reason}\n\n{link}\n")
+        body = (f"The lockdown at {name} has ended.\n\nEnded by {lk.ended_by_label or 'someone'}, {at(lk.ended_at)}: {lk.end_reason}\n"
+                f"It began {at(lk.started_at)}: {lk.reason}\n\n{link}\n")
     else:
         subject = f"Locked down: {name}"
-        body = (f"{name} is locked down ({scope}).\n\nStarted by {lk.started_by_label or 'someone'} at {lk.started_at:%H:%M} UTC: {lk.reason}\n\n"
+        body = (f"{name} is locked down ({scope}).\n\nStarted by {lk.started_by_label or 'someone'}, {at(lk.started_at)}: {lk.reason}\n\n"
                 f"Cards, PINs, schedules and remote unlocks are ignored until it ends; exits and fire release work as always.\n\n{link}\n")
     return subject, body
 
@@ -60,11 +63,10 @@ def _send_all(db: Session, lk: Lockdown, ending: bool, send: mail.Sender, now: d
     for email, _name in recipients(db, lk, now):
         if email in done:
             continue
-        try:
-            if send(email, subject, body) is None:
-                return None
-        except httpx.HTTPError as e:
-            log.warning("lockdown notice failed: %s", type(e).__name__)
+        outcome = mail.attempt(send, email, subject, body)
+        if outcome == "off":
+            return None
+        if outcome == "failed":
             return False
         done.append(email)
         if ending:

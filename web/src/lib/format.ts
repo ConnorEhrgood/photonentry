@@ -8,3 +8,9 @@ export function ago(iso: string, now: number = Date.now()): string {
   if (h < 36) return `${h} hours ago`
   return `${Math.round(h / 24)} days ago`
 }
+
+/** A time where the doors are, not where the reader is: "Dec 22, 2:05 PM EST". An unknown time zone falls back to the browser's. */
+export function siteTime(iso: string, zone: string | undefined, seconds = false): string {
+  const how: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', ...(seconds ? { second: '2-digit' } : {}) }
+  try { return new Date(iso).toLocaleString('en-US', { ...how, timeZone: zone || undefined }) } catch { return new Date(iso).toLocaleString('en-US', how) }
+}

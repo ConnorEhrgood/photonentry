@@ -3,8 +3,9 @@ it is what a customer's monitoring sees, and a token must never see another orga
 
 A token (`pent_...`) is made by an admin of the organization, shown once, stored as a hash, revocable, and names the PhotonConsole tenant it was
 issued for (Console refuses a document that names another, as with PhotonBoard's and PhotonEdge's feeds). In the database the feed is the
-`feed` mode of row-level security (migration 0002): one organization's tenant, sites, doors, controllers and events, nothing else. Alerts are
-worked out here from what PhotonEntry knows, never taken from a controller's word that all is well. Values a controller never gave are null.
+`feed` mode of row-level security (migrations 0002, 0021): one organization's tenant, sites, doors, controllers, events and alerts, nothing else.
+Alerts are worked out here and by the worker (app/alerts.py) from what PhotonEntry knows, never taken from a controller's word that all is well.
+Values a controller never gave are null.
 """
 from __future__ import annotations
 
@@ -17,13 +18,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import rls
+from app import alerts, rls
 from app.doorindex import DoorIndex
 from app.events import normalize
-from app.models import ConsoleFeedToken, Controller, Door, DoorEvent, Site, Tenant
+from app.models import ConsoleFeedToken, Controller, Door, DoorEvent, DoorState, Site, Tenant
 
 PREFIX = "pent_"
 TOKEN_RE = re.compile(r"^pent_[A-Za-z0-9_-]{43}$")
@@ -89,11 +90,33 @@ def controller_alerts(c: Controller, now: datetime) -> List[Dict[str, str]]:
 
 def _door_states(db: Session, tenant_id: uuid.UUID) -> Dict[Tuple[uuid.UUID, str, str], Dict[str, str]]:
     """The newest door mode, door position and door alarm each controller reported for each of its doors."""
-    rows = db.execute(text(
-        "SELECT DISTINCT ON (controller_id, source->>'DoorToken', topic) controller_id, source->>'DoorToken' AS door, topic, data "
-        "FROM door_event WHERE tenant_id = :t AND topic IN ('Door/State/DoorMode', 'Door/State/DoorPhysicalState', 'Door/State/DoorAlarm', "
-        "'Door/State/DoorTamper') ORDER BY controller_id, source->>'DoorToken', topic, seq DESC"), {"t": tenant_id}).all()
-    return {(r.controller_id, r.door, r.topic): r.data for r in rows}
+    return {(s.controller_id, s.door, s.topic): s.data for s in db.execute(select(DoorState).where(DoorState.tenant_id == tenant_id)).scalars()}
+
+
+# What the worker found (app/alerts.py) that is not already worked out here, and the feed's code for it.
+FROM_WORKER = {"not_applied": "removal_not_applied", "not_sent": "removal_not_applied", "clock": "clock_wrong"}
+
+
+def _found(db: Session, tenant_id: uuid.UUID, controllers: List[Controller], index: DoorIndex
+           ) -> Tuple[Dict[uuid.UUID, List[Dict[str, str]]], Dict[uuid.UUID, List[Dict[str, str]]]]:
+    """The worker's open alerts by controller and by door."""
+    by_controller: Dict[uuid.UUID, List[Dict[str, str]]] = {}
+    by_door: Dict[uuid.UUID, List[Dict[str, str]]] = {}
+    ids = {str(c.id): c for c in controllers}
+    for a in alerts.open_alerts(db, tenant_id):
+        entry = {"severity": alerts.KINDS[a.kind].severity, "text": a.title}
+        if a.kind in FROM_WORKER:                    # "not_sent" is about a whole site: each of its controllers
+            for c in controllers:
+                if str(c.id) == a.subject or str(c.site_id) == a.subject:
+                    by_controller.setdefault(c.id, []).append({"code": FROM_WORKER[a.kind], **entry})
+        elif a.kind == "forced":
+            by_door.setdefault(uuid.UUID(a.subject), []).append({"code": "forced", **entry})
+        elif a.kind == "wrong_pins":
+            cid, _, reader = a.subject.partition(":")
+            door = index.door_of(ids[cid].id, {"AccessPointToken": reader}) if cid in ids else None
+            if door is not None:
+                by_door.setdefault(door.id, []).append({"code": "wrong_pins", **entry})
+    return by_controller, by_door
 
 
 def build(db: Session, caller: FeedCaller, now: datetime) -> Dict[str, Any]:
@@ -105,6 +128,7 @@ def build(db: Session, caller: FeedCaller, now: datetime) -> Dict[str, Any]:
     doors = db.execute(select(Door).where(Door.tenant_id == t).order_by(Door.name, Door.id)).scalars().all()
     index = DoorIndex(doors, controllers)
     states = _door_states(db, t)
+    on_controllers, on_doors = _found(db, t, controllers, index)
     counts: Dict[uuid.UUID, Dict[str, int]] = {d.id: {"granted": 0, "denied": 0, "forced": 0, "heldOpen": 0} for d in doors}
     for e in db.execute(select(DoorEvent).where(DoorEvent.tenant_id == t, DoorEvent.occurred_at >= now - timedelta(hours=24),
                                                 DoorEvent.topic.in_(("AccessControl/AccessGranted/Credential", "Door/State/DoorAlarm")) |
@@ -121,32 +145,33 @@ def build(db: Session, caller: FeedCaller, now: datetime) -> Dict[str, Any]:
         position = states.get((d.controller_id, d.controller_door, "Door/State/DoorPhysicalState"), {}).get("State")
         alarm = states.get((d.controller_id, d.controller_door, "Door/State/DoorAlarm"), {}).get("State")
         tamper = states.get((d.controller_id, d.controller_door, "Door/State/DoorTamper"), {}).get("State")
-        alerts = []
+        found = []
         if alarm == "DoorForcedOpen":
-            alerts.append({"code": "forced", "severity": "critical", "text": "Forced open"})
+            found.append({"code": "forced", "severity": "critical", "text": "Forced open"})
         if alarm == "DoorOpenTooLong":
-            alerts.append({"code": "held_open", "severity": "critical", "text": "Held open"})
+            found.append({"code": "held_open", "severity": "critical", "text": "Held open"})
         if tamper == "TamperDetected":
-            alerts.append({"code": "tamper", "severity": "critical", "text": "Tampered with"})
+            found.append({"code": "tamper", "severity": "critical", "text": "Tampered with"})
         if mode == "LockedDown":
-            alerts.append({"code": "locked_down", "severity": "warning", "text": "Locked down"})
+            found.append({"code": "locked_down", "severity": "warning", "text": "Locked down"})
+        found += [x for x in on_doors.get(d.id, []) if x["code"] != "forced" or alarm != "DoorForcedOpen"]
         c = by_id.get(d.controller_id)
         door_docs.append({
             "id": str(d.id), "name": d.name, "siteId": str(d.site_id), "siteName": sites.get(d.site_id, ""), "controllerId": str(d.controller_id),
             "controllerName": c.name if c else "", "mode": mode, "open": None if position is None else position == "Open",
             "alarm": {"DoorForcedOpen": "forced", "DoorOpenTooLong": "held_open"}.get(alarm or ""), "lockedDown": mode == "LockedDown",
-            "counts24h": counts[d.id], "alertCount": len(alerts), "alertWorst": _worst(alerts), "alerts": alerts,
+            "counts24h": counts[d.id], "alertCount": len(found), "alertWorst": _worst(found), "alerts": found,
         })
     controller_docs = []
     for c in controllers:
-        alerts = controller_alerts(c, now)
+        found = controller_alerts(c, now) + on_controllers.get(c.id, [])
         online = c.state == "claimed" and c.last_seen is not None and now - c.last_seen <= OFFLINE_AFTER
         controller_docs.append({
             "id": str(c.id), "name": c.name, "siteId": str(c.site_id), "siteName": sites.get(c.site_id, ""), "state": c.state, "online": online,
             "model": (c.device or {}).get("model"), "firmware": (c.device or {}).get("firmware"), "appVersion": (c.device or {}).get("app_version"),
             "lastSeenAt": c.last_seen.isoformat() if c.last_seen else None, "settingsApplied": c.applied_version, "applyError": c.apply_error or None,
             "queuedEvents": (c.health or {}).get("queued_events"), "uptimeS": (c.health or {}).get("uptime_s"),
-            "alertCount": len(alerts), "alertWorst": _worst(alerts), "alerts": alerts,
+            "alertCount": len(found), "alertWorst": _worst(found), "alerts": found,
         })
     return {
         "organization": {"id": str(tenant.id), "name": tenant.name, "consoleTenantId": str(caller.console_tenant_id) if caller.console_tenant_id else None},

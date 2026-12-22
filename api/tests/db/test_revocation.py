@@ -52,11 +52,18 @@ def test_a_suspension_reaches_the_doors_at_once_and_the_app_says_when(client, wo
     r = client.patch(f"{base}/{site['alice']}", headers=h, json={"suspended": True})
     assert r.status_code == 200 and r.json()["doors"] == "updating"                     # stored, not applied yet
     assert version(link, site) == v + 1
+    assert [(d["door"], d["offline_since"]) for d in r.json()["behind"]] == [("Front door", None), ("Side door", None)]       # which doors (ENT-9)
+    with SystemSession() as s:
+        s.execute(text("UPDATE controller SET last_seen = :t"), {"t": NOW - timedelta(minutes=5)})
+        s.commit()
+    behind = client.get(f"{base}/{site['alice']}", headers=h).json()["behind"]
+    assert datetime.fromisoformat(behind[0]["offline_since"]) == NOW - timedelta(minutes=5) and behind[0]["site_id"] == world.a1
     assert not creds(link, site)[site["card"]]["Enabled"] and not creds(link, site)[site["pin"]]["Enabled"]
     assert creds(link, site)[site["bob_card"]]["Enabled"]
     assert {c["name"]: c["doors"] for c in client.get(base, headers=h).json()}["Alice Smith"] == "updating"
     applied(site, v + 1)
-    assert client.get(f"{base}/{site['alice']}", headers=h).json()["doors"] == "current"
+    got = client.get(f"{base}/{site['alice']}", headers=h).json()
+    assert got["doors"] == "current" and got["behind"] == []
     # Lifting the suspension is a change like any other: it waits for a publish.
     client.patch(f"{base}/{site['alice']}", headers=h, json={"suspended": False})
     assert version(link, site) == v + 1 and not creds(link, site)[site["card"]]["Enabled"]

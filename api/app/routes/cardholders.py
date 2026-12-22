@@ -108,8 +108,11 @@ def holder_view(h: Cardholder, groups: List[uuid.UUID], doors: str = "current") 
 def _view(db: Session, h: Cardholder, left: Set[uuid.UUID] = frozenset()) -> Dict[str, Any]:
     """`left`: sites the cardholder has just left, whose doors are still to hear of it."""
     members = _memberships(db, [h.id])[h.id]
-    states = revocation.site_state(db, {m.site_id for m in members} | set(left))
-    return holder_view(h, [m.group_id for m in members], revocation.worst(states.values()))
+    sites = {m.site_id for m in members} | set(left)
+    states = revocation.site_state(db, sites)
+    # `behind`: which doors, when some have not applied the newest settings (audit 2026-12-22, ENT-9).
+    return {**holder_view(h, [m.group_id for m in members], revocation.worst(states.values())), "behind": revocation.doors_behind(db, sites, utcnow())}
+
 
 
 def _take_away(ctx: Ctx, holder_ids: List[uuid.UUID]) -> None:

@@ -344,6 +344,11 @@ FusionPBX staging exists already (Vox's CT 610).
   default because an admin who removes a group expects its cards to stop, as when suspending a person).
 - **Revocation offline:** a credential revoked while a site is cut off stays valid there until it reconnects. The app shows unapplied changes
   per door ("Back door: not applied, offline since 14:02").
+- **Somebody is told** (`app/alerts.py`, audit 2026-12-22 ENT-9): the worker mails the site's admins, partner staff included, when a controller
+  has been offline for 10 minutes, a change has not reached its doors within 5 (naming the doors), a controller refuses its settings or has a
+  clock off by 30 seconds, a door is forced or held open for 5 minutes, or a reader sees 5 wrong PINs within 5 minutes; and whoever may lock
+  down when a lockdown or its release is not confirmed within a minute. They are told again when it is over. The same alerts are on the
+  Overview page and in the PhotonConsole feed. Our own outage is not reported as the customer's controllers being offline.
 - **A replaced controller** is claimed, and the cloud sends it the whole configuration; nothing on site is needed.
 - `entry-link` updates are signed releases, rolled out by channel (lab → early → stable), with the previous version kept (PhotonEdge's release
   model, on the controller). The doors never depend on it.

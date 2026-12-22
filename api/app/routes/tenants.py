@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import access, crypto, cuts, revocation, sitedoc
+from app import access, alerts, crypto, cuts, revocation, sitedoc
 from app.access import Grant
 from app.config import settings
 from app.db import get_db
@@ -63,6 +63,12 @@ def changes(ctx: Ctx = Depends(require_somewhere("entry.config.manage")), db: Se
     return {"cuts_at_once": settings.cuts_at_once, "sites": [
         {"site_id": str(s.id), "site": s.name, "slug": s.slug, "unpublished": _unpublished(db, s, published.get(s.id)), "doors": states[s.id],
          "published_at": published[s.id].published_at.isoformat() if s.id in published else None} for s in sites]}
+
+
+@router.get("/alerts")
+def list_alerts(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    """What needs someone now, at the sites this person sees, oldest first (app/alerts.py: the worker finds it and mails the site's admins)."""
+    return [alerts.view(a) for a in alerts.open_alerts(db, ctx.tenant_id) if ctx.can("entry.view", a.site_id)]
 
 
 @router.get("/members")

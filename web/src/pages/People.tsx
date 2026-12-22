@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Cardholder, Credential, Group, Site, Member } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { DIRECTORY_URL } from '../components/Layout'
 import { useTenant } from '../auth/TenantContext'
 import { useSites } from '../components/sites'
 import { ConfirmButton, ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { siteTime } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 
 /** Every site's access groups, for naming a cardholder's groups and choosing them. */
@@ -71,14 +72,14 @@ export function PeoplePage() {
           </table>
         </div>
       )}
-      {open && <PersonDialog person={open === 'new' ? null : open} groups={groups.data ?? []} multi={multi}
+      {open && <PersonDialog person={open === 'new' ? null : open} groups={groups.data ?? []} sites={sites.data ?? []} multi={multi}
         onClose={() => setOpen(null)} onSaved={async () => { await people.reload() }} />}
     </>
   )
 }
 
-function PersonDialog({ person, groups, multi, onClose, onSaved }: {
-  person: Cardholder | null; groups: (Group & { site: Site })[]; multi: boolean; onClose: () => void; onSaved: () => Promise<void>
+function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
+  person: Cardholder | null; groups: (Group & { site: Site })[]; sites: Site[]; multi: boolean; onClose: () => void; onSaved: () => Promise<void>
 }) {
   const { api } = useAuth()
   const { current, can } = useTenant()
@@ -93,6 +94,13 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
   const [chosen, setChosen] = useState<string[]>(person?.groups ?? [])
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<Cardholder | null>(person)
+  // The list does not say which doors are behind: ask for this person.
+  useEffect(() => {
+    if (!person?.doors || person.doors === 'current') return
+    let gone = false
+    api.get<Cardholder>(`/tenants/${t}/cardholders/${person.id}`).then((p) => { if (!gone) setSaved(p) }).catch(() => {})
+    return () => { gone = true }
+  }, [api, t, person])
   const save = async () => {
     setError(null)
     try {
@@ -139,6 +147,17 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
         <p className="ph-hint" role="status"><DoorsBadge doors={saved.doors} />{' '}
           {saved.doors === 'waiting' ? 'A site could not take the change yet; it is retried every few seconds. Until then the old settings still work there.'
             : 'The change is on its way: the doors keep the old settings until their controller applies it.'}</p>
+      )}
+      {saved && (saved.behind?.length ?? 0) > 0 && (
+        <ul className="pe-plain" aria-label="Doors without the change">
+          {saved.behind!.map((b) => {
+            const at = sites.find((s) => s.id === b.site_id)
+            return (
+              <li key={`${b.site_id}-${b.door}`} className="pe-item"><span>{b.door}{multi && at ? ` (${at.name})` : ''}: not applied{b.offline_since ? `, offline since ${siteTime(b.offline_since, at?.timezone)}` : ' yet'}</span>
+                {b.offline_since && <StatusBadge tone="error">Old settings</StatusBadge>}</li>
+            )
+          })}
+        </ul>
       )}
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">

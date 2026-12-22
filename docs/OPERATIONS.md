@@ -35,7 +35,7 @@ scripts/deploy.sh prod deploy/prod/20261120-1   # roll back: deploy the previous
 
 `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `SYSTEM_DB_PASSWORD` · `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_WEB_CLIENT_ID`, `CORS_ORIGINS`, `ACCOUNT_ORIGIN`
 · `DIRECTORY_URL`, `DIRECTORY_CLIENT_ID`, `DIRECTORY_CLIENT_SECRET`, `DIRECTORY_NOTICE_SECRET` · `SECRETS_KEY` (Fernet, comma separated: the
-first encrypts), `FINGERPRINT_KEY` · `WEB_URL`, `PROVISION_URL`, `GUARD_API_URL`, `VOX_API_URL` · `POSTMARK_TOKEN`, `MAIL_FROM` (visitors' passes, and lockdown notices to the site's admins and operators; empty: nothing is sent) · the web
+first encrypts), `FINGERPRINT_KEY` · `WEB_URL`, `PROVISION_URL`, `GUARD_API_URL`, `VOX_API_URL` · `POSTMARK_TOKEN`, `MAIL_FROM` (visitors' passes, and lockdown notices and alerts to the site's admins and operators; empty: nothing is sent) · the web
 app's `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_AUDIENCE_PROJECT` (and optional `VITE_*` overrides). The API and worker refuse to start on an unsafe
 production configuration (`app/config.py production_safe`).
 
@@ -67,7 +67,8 @@ production directory a few times with made-up credentials; the directory refused
 | `https://api.entry.photonind.com/readyz` | 200 with `ok: true` (database, migrations at head, worker heard from within 2 minutes) and the running `version` |
 | Containers | `api`, `worker`, `web` health checks; `db` `pg_isready` |
 | Certificates | the four names (the host Caddy's) |
-| Controllers | in PhotonEntry itself: offline, settings refused, backlog (the Overview page, the PhotonConsole feed, the home dashboard's summary) |
+| Controllers and doors | in PhotonEntry itself: the worker mails the site's admins (`app/alerts.py`, ARCHITECTURE §5: offline, a change that has not arrived, settings refused, wrong clock, lockdown not confirmed, forced or held-open doors, guessed PINs), and shows the same on the Overview page and in the PhotonConsole feed. **Needs `POSTMARK_TOKEN`:** without it nobody is mailed, and what was found meanwhile is not mailed later |
+| The link service | touches `link_heartbeat` every 15 s; the worker logs an error when it stops, and reports no controller as offline until 10 minutes after it is back |
 | To add at the first deploy | the host's watch manifest entries; the dead-man's switch; platform health to Photon's own PhotonConsole organization |
 
 ## 6. Troubleshooting

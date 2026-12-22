@@ -138,6 +138,7 @@ S = T + "/sites/{site_id}"
 WALK = {
     ("GET", T): (None, OK),
     ("GET", T + "/sites"): (None, OK),
+    ("GET", T + "/alerts"): (None, OK),                     # filtered: the sites they see
     ("GET", T + "/changes"): (None, OK),                    # filtered: only the sites they may publish (test_revocation.py)
     ("GET", T + "/members"): (None, OK),                    # filtered: the people of a1 (checked below)
     ("GET", T + "/controllers"): (None, OK),

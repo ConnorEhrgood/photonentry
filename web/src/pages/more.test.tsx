@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
-import { ago } from '../lib/format'
+import { ago, siteTime } from '../lib/format'
 import { meWith, OWNER, renderApp, TECH_A, TECH_B } from '../test/helpers'
 
 const T = '/tenants/t1'
@@ -53,7 +53,8 @@ describe('people, changed', () => {
       [`GET ${T}/sites/s1/groups`]: [{ id: 'g1', name: 'Staff', rules: [] }], [`GET ${T}/sites/s2/groups`]: [],
       [`PATCH ${T}/cardholders/h1`]: (b: unknown) => ({ ...ann, ...(b as object) }), [`PUT ${T}/cardholders/h1/groups`]: { ...ann, suspended: true },
       [`GET ${T}/cardholders/h1/credentials`]: () => creds,
-      [`GET ${T}/cardholders/h1`]: () => ({ ...ann, doors: creds.length ? 'updating' : 'waiting' }),
+      [`GET ${T}/cardholders/h1`]: () => ({ ...ann, doors: creds.length ? 'updating' : 'waiting',
+        behind: [{ door: 'Back door', site_id: 's1', offline_since: '2026-12-22T19:02:00Z' }, { door: 'Side door', site_id: 's1', offline_since: null }] }),
       [`PATCH ${T}/cardholders/h1/credentials/k1`]: () => { creds = [{ ...creds[0], enabled: false }]; return creds[0] },
       [`DELETE ${T}/cardholders/h1/credentials/k1`]: () => { creds = []; return null },
     })
@@ -67,6 +68,9 @@ describe('people, changed', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Turn off' }))
     expect(await within(dialog).findByText('Turned off')).toBeInTheDocument()
     expect(await within(dialog).findByText('Reaching the doors')).toBeInTheDocument()          // turned off, not yet applied at the doors
+    const behind = within(dialog).getByRole('list', { name: 'Doors without the change' })              // which doors, and why (audit ENT-9)
+    expect(within(behind).getByText(/Back door \(Main office\): not applied, offline since Dec 22, .*:02/)).toBeInTheDocument()
+    expect(within(behind).getByText('Side door (Main office): not applied yet')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
     await user.click(within(dialog).getByRole('button', { name: 'Yes' }))
     expect(await within(dialog).findByText('None yet.')).toBeInTheDocument()
@@ -141,5 +145,23 @@ describe('every template in the wizard', () => {
     await user.click(screen.getByRole('button', { name: 'Next: which door is which' }))
     expect(await screen.findByLabelText('Vehicle gate')).toHaveValue('c1|door1')
     expect(screen.getByLabelText('Pedestrian gate (if there is one)')).toHaveValue('')
+  })
+})
+
+describe('what needs someone (audit ENT-9)', () => {
+  it('lists the site’s open alerts on the overview, in the site’s time', async () => {
+    const alert = { id: 'a1', site_id: 's1', kind: 'offline', severity: 'critical', title: 'Front desk is offline', detail: 'Not heard from since then.', since: '2026-12-22T19:02:00Z' }
+    app('/overview', { [`GET ${T}/controllers`]: [], [`GET ${T}/sites/s1/doors`]: [],
+      [`GET ${T}/alerts`]: [alert, { ...alert, id: 'a2', kind: 'held_open', severity: 'warning', title: 'Gate is held open' }, { ...alert, id: 'a3', site_id: 's2', title: 'Elsewhere' }] })
+    expect(await screen.findByText('Front desk is offline')).toBeInTheDocument()
+    const list = screen.getByText('Front desk is offline').closest('ul')!
+    expect(within(list).getByText('Critical')).toBeInTheDocument()
+    expect(within(list).getByText('Warning')).toBeInTheDocument()
+    expect(within(list).getAllByText(/since Dec 22/)).toHaveLength(2)
+    expect(screen.queryByText('Elsewhere')).not.toBeInTheDocument()
+  })
+  it('gives times where the doors are', () => {
+    expect(siteTime('2026-12-22T19:05:09Z', 'America/New_York', true)).toBe('Dec 22, 2:05:09 PM EST')
+    expect(siteTime('2026-12-22T19:05:09Z', 'Mars/Olympus')).toMatch(/^Dec 2/)
   })
 })

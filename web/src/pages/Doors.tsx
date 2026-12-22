@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { Controller, Door, DoorCommissioning, Lockdown, Schedule, SiteCommissioning } from '../api/types'
+import type { Alert, Controller, Door, DoorCommissioning, Lockdown, Schedule, SiteCommissioning } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { SitePicker, useSite, useSites } from '../components/sites'
 import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
-import { ago } from '../lib/format'
+import { ago, siteTime } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 import { IntercomsSection } from './Intercoms'
 import { LockdownDialog, LockdownPanel } from '../components/Lockdown'
@@ -28,8 +28,10 @@ export function OverviewPage() {
   const [site, pick] = useSite(sites.data)
   const controllers = useLoad(() => api.get<Controller[]>(`/tenants/${current!.id}/controllers`), [api, current?.id])
   const doors = useLoad(() => (site ? api.get<Door[]>(`/tenants/${current!.id}/sites/${site.id}/doors`) : Promise.resolve([])), [api, current?.id, site?.id])
+  const alerts = useLoad(() => api.get<Alert[]>(`/tenants/${current!.id}/alerts`), [api, current?.id])
   if (sites.error || controllers.error) return <ErrorText>{sites.error || controllers.error}</ErrorText>
   if (!sites.data || !controllers.data) return <Loading what="the overview" />
+  const needs = (alerts.data ?? []).filter((a) => a.site_id === site?.id)
   const here = controllers.data.filter((c) => c.site_id === site?.id)
   const trouble = here.filter((c) => controllerState(c).tone === 'error').length
   return (
@@ -43,6 +45,19 @@ export function OverviewPage() {
         <div className="ph-stat ph-edge"><b>{doors.data?.length ?? '…'}</b><span>Doors</span></div>
         <div className={`ph-stat ph-edge ph-edge-${trouble ? 'error' : 'ok'}`}><b>{trouble}</b><span>Need attention</span></div>
       </div>
+      <ErrorText>{alerts.error}</ErrorText>
+      {needs.length > 0 && (
+        <section aria-labelledby="needs-h" className="pe-section">
+          <h2 id="needs-h">Needs someone</h2>
+          <ul className="pe-plain">
+            {needs.map((a) => (
+              <li key={a.id} className="pe-item"><StatusBadge tone={a.severity === 'critical' ? 'error' : 'warning'}>{a.severity === 'critical' ? 'Critical' : 'Warning'}</StatusBadge>
+                <span><strong>{a.title}</strong> <span className="ph-hint">since {siteTime(a.since, site?.timezone)}</span><br />{a.detail}</span></li>
+            ))}
+          </ul>
+          <p className="ph-hint">The admins of this site are told by email.</p>
+        </section>
+      )}
       {here.length === 0 ? (
         <div className="ph-empty"><p>No controllers at {site?.name} yet.</p>
           {can('entry.config.manage') && site && <Link className="ph-btn" to={path(`/setup?site=${site.id}`)}>Set up {site.name}</Link>}</div>

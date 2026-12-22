@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import copy
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from sqlalchemy import func, select
@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from app import crypto, cuts, passes, publishing, sitedoc
 from app.config import settings
-from app.models import (Cardholder, CardholderGroup, Controller, Credential, PendingRepublish, SettingsVersion, Site, SitePublication,
+from app.models import (Cardholder, CardholderGroup, Controller, Credential, Door, PendingRepublish, SettingsVersion, Site, SitePublication,
                         VisitorPass)
 
 
@@ -228,6 +228,25 @@ def site_state(db: Session, site_ids: Iterable[uuid.UUID]) -> Dict[uuid.UUID, st
             out[c.site_id] = "updating"
     for s in db.execute(select(PendingRepublish.site_id).where(PendingRepublish.site_id.in_(ids))).scalars():
         out[s] = "waiting"
+    return out
+
+
+OFFLINE_AFTER = timedelta(minutes=2)          # as the app shows it (web controllerState, app/consolefeed.py)
+
+
+def doors_behind(db: Session, site_ids: Iterable[uuid.UUID], now: datetime) -> List[Dict[str, Any]]:
+    """The doors whose controller has not applied the newest settings, by name, with since when it is offline (null: it is not): "Back door: not
+    applied, offline since 14:02" (ARCHITECTURE §5)."""
+    ids = set(site_ids)
+    newest = dict(db.execute(select(SettingsVersion.controller_id, func.max(SettingsVersion.version))
+                             .where(SettingsVersion.site_id.in_(ids)).group_by(SettingsVersion.controller_id)).all())
+    late = {c.id: c for c in db.execute(select(Controller).where(Controller.site_id.in_(ids), Controller.state.notin_(("pending", "disabled")))).scalars()
+            if c.applied_version < newest.get(c.id, 0)}
+    out = []
+    for d in db.execute(select(Door).where(Door.controller_id.in_(late)).order_by(Door.name)).scalars():
+        seen = late[d.controller_id].last_seen
+        offline = seen is not None and now - seen > OFFLINE_AFTER
+        out.append({"door": d.name, "site_id": str(d.site_id), "offline_since": seen.isoformat() if offline else None})
     return out
 
 
