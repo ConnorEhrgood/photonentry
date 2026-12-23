@@ -1,12 +1,12 @@
 # The PhotonEntry API (also the one-shot migration and the worker: the same image, other commands). Built from the REPOSITORY ROOT:
 #   docker build -f api/Dockerfile --build-arg BUILD_SHA=$(git rev-parse HEAD) .
-# The base is the one PhotonGuard pins on the same host (by digest). Packages are pinned by version (api/requirements.txt); a hash-locked file is
-# OPERATIONS.md §2.9's next step (pip-compile --generate-hashes), as PhotonGuard has.
+# The base is the one PhotonGuard pins on the same host (by digest). Every package is checked by checksum: api/requirements.txt is the list people edit,
+# scripts/relock.sh makes api/requirements.lock from it.
 FROM python:3.12.15-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
-COPY api/requirements.txt .
-RUN pip install --no-compile -r requirements.txt
+COPY api/requirements.lock .
+RUN pip install --no-compile --require-hashes --no-deps -r requirements.lock
 COPY api/alembic.ini ./
 COPY api/alembic ./alembic
 COPY api/app ./app
