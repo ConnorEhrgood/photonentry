@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from sqlalchemy import select, text
@@ -69,6 +69,21 @@ def pull(db: Session, make_client: DirectoryFactory, now: datetime) -> PullResul
         state.last_pull_at, state.last_error = now, message
         db.commit()
         return PullResult(ok=False, error=message)
+
+
+def behind(db: Session, now: datetime, after: timedelta) -> Optional[str]:
+    """What is wrong with our copy, in words, or None: no pull has succeeded for `after`, or none ever has though one was tried. The directory gives a
+    page of changes again and again until we can store all of it, so a pull that succeeds has taken everything (December 2026 audit, PID-15)."""
+    if not settings.directory_url:
+        return None                                       # nothing to copy from (a developer's machine)
+    state = db.get(SyncState, 1)
+    if state is None or state.last_pull_at is None:
+        return None                                       # just installed: the worker's own check covers one that never starts
+    if state.last_ok_at is None:
+        return "the copy of the PhotonID directory has never been brought up to date"
+    if now - state.last_ok_at > after:
+        return f"the copy of the PhotonID directory is behind: no pull has succeeded for {int((now - state.last_ok_at).total_seconds() // 3600)} hours"
+    return None
 
 
 def resolve(db: Session, make_client: DirectoryFactory, sub: str, timeout_s: float) -> bool:

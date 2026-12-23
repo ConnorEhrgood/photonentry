@@ -39,6 +39,39 @@ def test_healthz_readyz_and_security_headers(client, db):
         main.MIGRATIONS_HEAD = real
 
 
+def test_a_directory_copy_that_is_hours_behind_is_said_but_does_not_make_the_api_unready(client, db, fake, monkeypatch):
+    """December 2026 audit, PID-15: nobody was told that removals made in PhotonID no longer arrive. The watcher reports every entry of `problems`;
+    the answer stays 200, or a deploy (going back included) would be refused because PhotonID is away."""
+    from datetime import timedelta
+    from app import worker
+    from app.models import SyncState, utcnow
+    from tests.db.conftest import pull
+    worker.heartbeat()
+
+    def says():
+        r = client.get("/readyz")
+        assert r.status_code == 200 and r.json()["ok"] is True
+        return r.json()["problems"]
+    monkeypatch.setattr(settings, "directory_url", "https://api.account.example")
+    assert says() == []                                                     # just installed: no pull was tried yet
+    fake.ref.fail_next = [503]
+    assert not pull(fake).ok
+    assert says() == ["the copy of the PhotonID directory has never been brought up to date"]
+    assert pull(fake).ok and says() == []
+
+    def last_ok(ago):
+        st = db.get(SyncState, 1)
+        db.refresh(st)
+        st.last_ok_at = utcnow() - ago
+        db.commit()
+    last_ok(timedelta(hours=2, minutes=59))
+    assert says() == []
+    last_ok(timedelta(hours=5, minutes=1))
+    assert says() == ["the copy of the PhotonID directory is behind: no pull has succeeded for 5 hours"]
+    monkeypatch.setattr(settings, "directory_url", "")
+    assert says() == []                                                     # nothing to copy from (a developer's machine)
+
+
 def test_a_release_put_back_after_a_later_one_starts_and_is_ready(client, db, monkeypatch, capsys):
     """Audit 2026-12-22, with ENT-11: the database is at a migration this release has never heard of. Alembic refuses that, and the API waits for a
     migration that succeeded: going back would have been impossible after any release with a migration."""

@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     directory_pull_every_s: int = 300
     directory_resolve_timeout_s: float = 3.0
     directory_timeout_s: float = 10.0
+    # /readyz says so when no pull has succeeded for this long: people, access and organizations removed in PhotonID are still honored here. The
+    # directory uses the same three hours for the products it feeds.
+    directory_stale_s: int = 10_800
 
     # Fernet keys for card numbers and PINs at rest (comma separated: the first encrypts, all decrypt), and the key of their fingerprints.
     secrets_key: str = ""

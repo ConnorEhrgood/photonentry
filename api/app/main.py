@@ -2,7 +2,7 @@
 (`/link/v1/...`, served on link.entry.photonind.com; signed by each controller's own key)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import FastAPI, Request
@@ -65,7 +65,9 @@ def create_app(link: Link, routes: bool = True) -> FastAPI:
     if not routes:
         return app
 
-    from app.db import engine, system_engine
+    from app import sync
+    from app.db import SystemSession, engine, system_engine
+    from app.models import utcnow
     from app.routes import actions, cardholders, commissioning, config, controllers, directory_notify, integrations, intercoms, lockdown, me, passes, provision, summary, tenants, unlock
     for r in (me, tenants, directory_notify, controllers, config, cardholders, actions, lockdown, commissioning, passes, integrations, intercoms, provision,
               summary, unlock):
@@ -95,19 +97,24 @@ def create_app(link: Link, routes: bool = True) -> FastAPI:
     @app.get("/readyz")
     def readyz():
         """Readiness (OPERATIONS.md §2.5), for the proxy, the watchers and PhotonConsole: the database answers, its migrations are at this
-        release's head (or newer: this release was put back after a later one), and the worker has been heard from in the last two minutes. 503 with what is wrong, otherwise 200."""
-        problems = []
+        release's head (or newer: this release was put back after a later one), and the worker has been heard from in the last two minutes. 503 with what is wrong, otherwise 200.
+
+        `problems` also names what a new or an old release would not mend: a copy of the directory that is hours behind. The watcher reports every
+        problem it finds there; the answer stays 200, so that a deploy (or going back) is not refused because PhotonID is away."""
+        problems, stale = [], None
         try:
             with system_engine.connect() as c:
                 at_head = migrate.serves(c.execute(text("SELECT version_num FROM alembic_version")).scalar(), MIGRATIONS_HEAD)
                 beat = c.execute(text("SELECT now() - at < interval '2 minutes' FROM worker_heartbeat")).scalar()
+            with SystemSession() as db:
+                stale = sync.behind(db, utcnow(), timedelta(seconds=settings.directory_stale_s))
             if not at_head:
                 problems.append("migrations are not at this release's head")
             if not beat:
                 problems.append("the worker has not been heard from in two minutes")
         except Exception:  # noqa: BLE001 - any failure to read is "not ready"
             problems.append("the database does not answer")
-        body = {"ok": not problems, "version": settings.build_sha or "dev", "started_at": STARTED_AT, "problems": problems}
+        body = {"ok": not problems, "version": settings.build_sha or "dev", "started_at": STARTED_AT, "problems": problems + ([stale] if stale else [])}
         return JSONResponse(body, status_code=200 if not problems else 503)
 
     return app
