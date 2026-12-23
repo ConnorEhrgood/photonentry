@@ -17,6 +17,7 @@ from app import rls, sync
 from app.config import settings
 from app.db import SessionLocal, SystemSession, owner_engine
 from app.deps import get_directory, get_verifier, resolve_throttle
+from app.link import pgstore
 from app.link.pgstore import Listener, PgStore, conninfo
 from app.link.service import Link
 from app.main import create_app
@@ -43,6 +44,8 @@ def schema():
 
 @pytest.fixture(scope="session")
 def listener(schema):
+    # No heartbeat while tests run: one that lands in the middle of a test would say that the link has just started (app/alerts.py).
+    pgstore.BEAT_S = 1e9
     l = Listener(conninfo(settings.system_database_url)).start()
     yield l
     l.stop()

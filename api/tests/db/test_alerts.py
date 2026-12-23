@@ -21,11 +21,6 @@ NOW = datetime(2026, 12, 22, 19, 5, tzinfo=timezone.utc)              # 2:05 PM 
 MIN = timedelta(minutes=1)
 
 
-@pytest.fixture(autouse=True)
-def no_heartbeat(monkeypatch):
-    monkeypatch.setattr(pgstore, "BEAT_S", 1e9)                       # the test's listener keeps none: tests that want one write it
-
-
 @pytest.fixture()
 def site(client, world, link, db):
     """Site a1, published and applied, its controller heard from just now."""
@@ -269,16 +264,18 @@ def test_several_at_once_go_into_one_email_and_a_failing_service_repeats_nothing
 
 def test_no_mail_service_a_moment_nobody_could_be_told_and_one_over_before_it_was_told(client, world, link, site, db):
     put(site, last_seen=NOW - 20 * MIN)
-    check()
+    assert check() == 1
+    off = Outbox(result=None)
+    assert mailed(off) == 0 and len(off.sent) == 1                                     # asked once, not once per person
     assert mailed(Outbox(result=None)) == 0 and mailed(Outbox()) == 0                  # off: marked, never sent later
     put(site, last_seen=NOW)
     check()
     assert mailed(Outbox()) == 0                                                       # nobody was told it began, so nobody is told it is over
     report(link, site, "Door/State/DoorAlarm", State="DoorForcedOpen")
-    check()
+    assert check() == 1
     assert mailed(Outbox(), NOW + timedelta(hours=2)) == 0
     put(site, last_seen=NOW - 20 * MIN)
-    check()
+    assert check() == 1
     db.execute(text("UPDATE site SET status = 'removed'"))
     db.commit()
     assert mailed(Outbox()) == 0
