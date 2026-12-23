@@ -288,7 +288,7 @@ class Cardholder(Base):
     # Their PhotonID person lost the access to PhotonEntry (app/standing.py): when; "unknown" until the directory says whether they left, then
     # "app_only" (still in the organization: the admin is asked); and when it was asked last.
     access_lost_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-    access_lost_why: Mapped[str] = mapped_column(String(10), default="")
+    access_lost_why: Mapped[str] = mapped_column(String(10), default="")          # unknown | app_only | kept (an admin lifted "left")
     access_asked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     suspended_why: Mapped[str] = mapped_column(String(10), default="")          # "left" | "app_access": suspended by PhotonEntry itself; "": by a person
     __table_args__ = (UniqueConstraint("tenant_id", "ref", name="uq_cardholder_ref"),)

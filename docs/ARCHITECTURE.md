@@ -485,7 +485,8 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   - intercoms: to `entry-link`'s port on their door's controller, Vox, our provisioning address and NTP. Not to each other, not to anything else.
 - **The key that opens the door from a call crosses that network unencrypted** (`http://<controller>/v1/relay?…&key=…`; audits ENT-B-2). Whoever
   listens there can open that door. Until the bench shows that Akuvox's web relay does HTTPS (H8), the network of their own is the protection:
-  the installer confirms it on the intercom, which says "Network not confirmed" until then. `entry-link` opens only within two minutes of a call.
+  the installer confirms it on the intercom, which says "Network not confirmed" until then. `entry-link` opens only within two minutes of a call
+  that the intercom reported, which is no protection here: whoever has the key can report a call with it too.
 - **When an intercom's address or passwords were seen** (audit 2026-12-22, ENT-12): "Someone may have seen it" stops the old provisioning address
   at once, and someone types the new one in. Its phone password is changed too (in PhotonVox for a door station), and the app says so until it is.
   "Make new secrets" is the routine: the intercom moves by itself, and it is not done twice before the intercom has fetched.
@@ -535,7 +536,7 @@ directory organization ── site ─< door ─< reader ; door >── controll
   one-time QR code** (as Vox decision 25).
 - **Cards are not tied to app access** (audit 2026-12-22, PID-12; `app/standing.py`). When somebody's access to PhotonEntry ends, the directory
   is asked whether they still belong to the organization. Whoever left it, or was disabled, has their cards suspended there and taken off the doors
-  at once, also when they still have access in another organization. Whoever only lost the app keeps their card, and the People page asks the
+  at once, also when they still have access in another organization. An admin can lift that, and it stands until the person is back in the organization. Whoever only lost the app keeps their card, and the People page asks the
   admin to suspend it or keep it. **Open (Connor):** ask, or suspend (`LOST_ACCESS`).
 - **Bulk import:** CSV or paste; HR or identity-provider sync (SCIM) later.
 

@@ -12,7 +12,8 @@ Once a day it asks for every cardholder linked to a person: somebody who had los
 
 An organization that switched PhotonEntry off is not asked about (the answer does not list it). If the daily look would suspend most of an
 organization out of the blue (`MANY`: no removal in the feed said so), the directory is not believed: nobody is suspended and an error is logged. A
-suspension is lifted by an admin only.
+suspension is lifted by an admin only, and for somebody who left that stands (`kept`): the daily look does not lock them out again, until they are
+back in the organization.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, revocation
 from app.config import settings
-from app.models import Cardholder, Tenant
+from app.models import Access, Cardholder, Tenant
 from photonid_directory_client import DirectoryError
 
 log = logging.getLogger("photonentry.standing")
@@ -38,7 +39,8 @@ WHY = {"left": "left the organization in PhotonID", "app_access": "lost their ac
 
 def note_lost(db: Session, person_id: uuid.UUID, tenant_id: Optional[uuid.UUID], now: datetime) -> None:
     """The feed ended this person's access (in one organization, or everywhere): what it means for their cards is not known yet."""
-    q = select(Cardholder).where(Cardholder.person_id == person_id, Cardholder.suspended.is_(False), Cardholder.access_lost_at.is_(None))
+    q = select(Cardholder).where(Cardholder.person_id == person_id, Cardholder.suspended.is_(False), Cardholder.access_lost_at.is_(None),
+                                 Cardholder.access_lost_why != "kept")
     for h in db.execute(q if tenant_id is None else q.where(Cardholder.tenant_id == tenant_id)).scalars():
         h.access_lost_at, h.access_lost_why, h.access_asked_at = now, "unknown", None
         audit.record(db, actor_id=None, actor_label="PhotonID directory", actor_source="platform", action="cardholder.access_lost", tenant_id=h.tenant_id,
@@ -48,12 +50,21 @@ def note_lost(db: Session, person_id: uuid.UUID, tenant_id: Optional[uuid.UUID],
 def note_back(db: Session, person_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
     """They have access again: nothing to ask about. A suspension stays: an admin lifts it."""
     for h in db.execute(select(Cardholder).where(Cardholder.person_id == person_id, Cardholder.tenant_id == tenant_id,
-                                                 Cardholder.access_lost_at.is_not(None))).scalars():
+                                                 Cardholder.access_lost_why != "")).scalars():
         clear(h)
 
 
 def clear(h: Cardholder) -> None:
     h.access_lost_at, h.access_lost_why, h.access_asked_at = None, "", None
+
+
+def decided(db: Session, h: Cardholder, suspended: bool) -> None:
+    """An admin suspends somebody or lifts it. Lifting it for somebody who left (and has no access here again) stands."""
+    keep = h.suspended_why == "left" and not suspended and db.get(Access, (h.person_id, h.tenant_id)) is None
+    clear(h)
+    h.suspended_why = ""
+    if keep:
+        h.access_lost_why = "kept"
 
 
 def _ask(client: Any, person_ids: List[uuid.UUID]) -> Dict[str, Dict[str, Any]]:
@@ -93,11 +104,16 @@ def _decide(db: Session, holders: List[Cardholder], client: Any, now: datetime) 
     suspended: Dict[uuid.UUID, List[uuid.UUID]] = {}
     for tenant_id, asked in by_tenant.items():
         gone = [h for h in asked if _is_gone(h, answers[str(h.person_id)])]
-        silent, quiet = [h for h in gone if h.access_lost_at is None], [h for h in asked if h.access_lost_at is None]
+        quiet = [h for h in asked if h.access_lost_why == ""]
+        silent = [h for h in gone if h in quiet]
         if len(silent) >= MANY and len(silent) * 2 > len(quiet):
             log.error("organization %s: the directory says that %d of %d people are gone, and its feed said nothing: not believed", tenant_id, len(silent), len(quiet))
-            gone = [h for h in gone if h.access_lost_at is not None]
+            gone = [h for h in gone if h not in silent]
         for h in asked:
+            if h.access_lost_why == "kept":
+                if h not in gone:
+                    clear(h)                                     # back in the organization: leaving it again counts again
+                continue
             if h in gone:
                 _suspend(db, h, "left")
             elif h.access_lost_why == "unknown" and settings.lost_access == "suspend":

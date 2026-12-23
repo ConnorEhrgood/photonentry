@@ -233,9 +233,9 @@ def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Dep
     if changes.get("person_id", h.person_id) != h.person_id:      # the same link again is no new link: it may have lost its access since
         _check_person(db, ctx, changes["person_id"], h.id)
         standing.clear(h)
+        h.suspended_why = ""                                       # it was about the person before
     if changes.get("suspended", h.suspended) != h.suspended:
-        standing.clear(h)                                          # an admin decided
-        h.suspended_why = ""
+        standing.decided(db, h, changes["suspended"])
     for k, v in changes.items():
         setattr(h, k, v)
     _check_validity(h.valid_from, h.valid_to)

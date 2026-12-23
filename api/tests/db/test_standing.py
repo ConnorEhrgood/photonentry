@@ -82,6 +82,36 @@ def test_someone_who_left_is_taken_off_the_doors_at_once(client, world, fake, li
     assert client.patch(op["url"], headers=auth("a-admin"), json={"suspended": False}).json()["suspended_why"] is None
 
 
+def test_an_admin_who_lifts_it_for_someone_who_left_is_not_overruled_the_next_day(client, world, fake, link, op):
+    """The daily look suspended them again: a card an admin had put back stopped at some moment the day after, every day."""
+    lose(fake, op, world)
+    fake.belongs[op["person"]] = {"organizations": []}
+    assert settle(fake) == 1
+    # Suspended by an admin's hand meanwhile, or not changed at all: nothing is decided.
+    assert client.patch(op["url"], headers=auth("a-admin"), json={"name": "Olga O."}).json()["suspended_why"] == "left"
+    r = client.patch(op["url"], headers=auth("a-admin"), json={"suspended": False}).json()
+    assert (r["suspended"], r["suspended_why"], r["access_lost_at"]) == (False, None, None)
+    assert settle(fake, what=standing.daily) == 0 and settle(fake) == 0 and seen(client, op)[0] is False
+    fake.add_person("a-op", id=op["person"], status="disabled")                              # their document comes again: no news
+    assert pull(fake).ok and settle(fake) == 0 and seen(client, op)[0] is False
+    # Back in the organization, and later gone again: that counts as for anybody.
+    fake.belongs[op["person"]] = {"status": "active", "organizations": [world.a]}
+    assert settle(fake, what=standing.daily) == 0 and seen(client, op) == (False, None, None)
+    fake.belongs[op["person"]] = {"organizations": []}
+    assert settle(fake, what=standing.daily) == 1 and seen(client, op) == (True, "left", None)
+
+
+def test_lifting_it_for_someone_who_is_back_does_not_blind_us(client, world, fake, link, op):
+    lose(fake, op, world)
+    fake.belongs[op["person"]] = {"organizations": []}
+    assert settle(fake) == 1
+    fake.add_person("a-op", id=op["person"])
+    fake.grant(op["person"], world.a, "operator")
+    assert pull(fake).ok and client.patch(op["url"], headers=auth("a-admin"), json={"suspended": False}).status_code == 200
+    lose(fake, op, world)
+    assert seen(client, op) == (False, None, "unknown") and settle(fake) == 1 and seen(client, op) == (True, "left", None)
+
+
 def test_leaving_one_organization_while_having_access_in_another(client, world, fake, link, op):
     """Before, no "person removed" came for this one, and the card went on opening the doors of the organization they had left."""
     fake.grant(op["person"], world.b, "viewer")

@@ -16,7 +16,7 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("ALTER TABLE cardholder ADD COLUMN access_lost_at timestamptz, ADD COLUMN access_lost_why varchar(10) NOT NULL DEFAULT '' "
-               "CHECK (access_lost_why IN ('', 'unknown', 'app_only')), ADD COLUMN access_asked_at timestamptz, "
+               "CHECK (access_lost_why IN ('', 'unknown', 'app_only', 'kept')), ADD COLUMN access_asked_at timestamptz, "
                "ADD COLUMN suspended_why varchar(10) NOT NULL DEFAULT '' CHECK (suspended_why IN ('', 'left', 'app_access'))")
     op.execute("CREATE INDEX ix_cardholder_person_id ON cardholder (person_id) WHERE person_id IS NOT NULL")
 
