@@ -14,7 +14,7 @@ def test_six_digits_unless_connor_decides_otherwise():
         assert pins.problem(bad) == "a PIN is 6 to 8 digits"
 
 
-@pytest.mark.parametrize("pin", ["111111", "00000000", "123456", "234567", "87654321"])
+@pytest.mark.parametrize("pin", ["111111", "00000000", "123456", "234567", "87654321", "121212", "12121212", "123123", "58258258"])
 def test_the_first_ones_anyone_would_try(pin):
     assert "anyone would try" in pins.problem(pin)
 

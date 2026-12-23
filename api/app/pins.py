@@ -28,7 +28,7 @@ def problem(pin: str) -> Optional[str]:
     if not re.fullmatch(r"[0-9]+", pin) or not settings.pin_min_digits <= len(pin) <= settings.pin_max_digits:
         return f"a PIN is {length_words()}"
     steps = {int(b) - int(a) for a, b in zip(pin, pin[1:])}
-    if steps in ({0}, {1}, {-1}):
+    if steps in ({1}, {-1}) or any(pin == (pin[:n] * 8)[:len(pin)] for n in (1, 2, 3)):         # 234567, 111111, 121212, 123123
         return "that PIN is one of the first anyone would try: choose another"
     return None
 
