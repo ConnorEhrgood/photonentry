@@ -128,11 +128,30 @@ describe('the daily pages', () => {
     expect(await screen.findAllByText('Simulated')).toHaveLength(1)
   })
 
+  it('overview: a wrong clock, and a controller that leaves service with its cards still on it', async () => {
+    const wrong = { severity: 'critical' as const, text: 'Its clock is 2 hours fast, so it gets no changes, removals or lockdowns' }
+    const seen = new Date().toISOString(), old = new Date(Date.now() - 3600_000).toISOString()
+    app('/overview', { [`GET ${T}/controllers`]: [ctl({ name: 'Fast', last_seen: old, clock: wrong, health: { clock_refused_at: seen } }),
+      ctl({ id: 'c2', name: 'Leaving', state: 'retiring', last_seen: old, warning: 'This controller cannot be reached, so it still opens its doors.' }),
+      ctl({ id: 'c3', name: 'Slow', last_seen: seen, clock: { severity: 'warning', text: 'Its clock is 9 seconds slow' } })], [`GET ${T}/sites/s1/doors`]: DOORS })
+    expect(await screen.findByText('Going out of service: still opens doors for its cards')).toBeInTheDocument()
+    expect(screen.getAllByText('Wrong clock')).toHaveLength(2)                    // not "offline": it is there, with the wrong time
+    expect(screen.getByText(/2 hours fast/)).toBeInTheDocument()
+    expect(screen.getByText(/still opens its doors/)).toBeInTheDocument()
+  })
+
+  it('access: says when the holidays run out', async () => {
+    app('/access', { [`GET ${T}/sites/s1/groups`]: [], [`GET ${T}/sites/s1/schedules`]: [], [`GET ${T}/sites/s1/doors`]: DOORS, [`GET ${T}/controllers`]: [ctl()],
+      [`GET ${T}/sites/s1/holidays`]: { days: [{ day: '2026-12-25', name: 'Christmas Day' }], warning: 'The last holiday in this list is December 25, 2026.' } })
+    expect(await screen.findByText('The last holiday in this list is December 25, 2026.')).toBeInTheDocument()
+  })
+
   it('doors: open one now; lock some doors down with a reason, see each door, end it with a reason', async () => {
     const user = userEvent.setup()
     const lk = (o = {}) => ({ id: 'l1', site_id: 's1', site: 'Main office', whole_site: false, reason: 'Threat reported', source: 'app', started_by: 'A Op',
       started_at: new Date().toISOString(), active: true, ended_at: null, ended_by: null, end_reason: null,
-      doors: [{ door_id: 'd1', door: 'Main entrance', state: 'done', error: '' }], ...o })
+      doors: [{ door_id: 'd1', door: 'Main entrance', state: 'done', error: '' }],
+      skipped: [{ door_id: 'd2', door: 'Side door', why: 'exit_unknown', detail: 'Its sign-off does not say how people leave' }], ...o })
     let lockdowns: unknown[] = []
     const { calls } = renderApp(<Routes><Route path="*" element={<App />} /></Routes>, {
       route: '/doors', me: meWith(OPERATOR), routes: {
@@ -154,6 +173,10 @@ describe('the daily pages', () => {
     await user.click(go)
     expect(await screen.findByRole('heading', { name: /Locked down/ })).toBeInTheDocument()
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
+    // Doors people might not be able to leave through stay as they are, and the page says so (audit ENT-1); no promise that exits always work.
+    expect(screen.getByText('Not locked down.')).toBeInTheDocument()
+    expect(screen.getByText('Side door: Its sign-off does not say how people leave.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/fire release/i)
     expect(screen.queryByRole('button', { name: 'Lock down' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'End the lockdown' }))
     const ending = screen.getByRole('dialog', { name: 'End the lockdown at Main office' })
@@ -172,6 +195,15 @@ describe('the daily pages', () => {
     expect(banner).toHaveTextContent('Main office is locked down: Threat reported.')
     expect(banner).toHaveTextContent('by Partner support')
     expect(within(banner).getByRole('link', { name: 'See the doors' })).toHaveAttribute('href', '/org/t1/doors?site=s1')
+  })
+
+  it('the banner never says that a site is locked down without the doors that are not', async () => {
+    const door = (n: number, state: string) => ({ door_id: `d${n}`, door: `Door ${n}`, state, error: '' })
+    const active = [{ id: 'l1', site_id: 's1', site: 'Main office', whole_site: true, reason: 'Threat reported', source: 'app', started_by: 'A Op',
+      started_at: new Date().toISOString(), active: true, ended_at: null, ended_by: null, end_reason: null, doors: [door(1, 'done'), door(2, 'sent'), door(3, 'failed')],
+      skipped: [{ door_id: 'd4', door: 'Lobby', why: 'maglock', detail: 'It has a magnetic lock' }] }]
+    app('/events', { [`GET ${T}/lockdowns/active`]: active, [`GET ${T}/sites/s1/events?limit=200`]: [] })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Main office is locked down, 1 door NOT locked down, 2 doors not confirmed yet: Threat reported.')
   })
 
   it('a lockdown that ended stays on the banner until every door confirms its release', async () => {
@@ -315,6 +347,9 @@ describe('words', () => {
     expect(controllerState(ctl({ state: 'disabled' })).text).toBe('Out of service')
     expect(controllerState(ctl({ settings: { latest: 0, applied: 0, error: '', current: false } })).text).toBe('Not published yet')
     expect(controllerState(ctl({ last_seen: new Date(Date.now() - 3600e3).toISOString() })).text).toMatch(/^Offline since/)
+    const slow = { severity: 'warning' as const, text: 'Its clock is 6 seconds slow' }                    // must not hide that a removal was refused
+    expect(controllerState(ctl({ clock: slow, settings: { latest: 2, applied: 1, error: 'refused', current: false } })).text).toBe('Settings refused')
+    expect(controllerState(ctl({ clock: { ...slow, severity: 'critical' }, settings: { latest: 2, applied: 1, error: 'refused', current: false } })).text).toBe('Wrong clock')
     expect(controllerState(ctl()).text).toBe('Online')
   })
 })

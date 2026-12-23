@@ -50,11 +50,25 @@ def test_admins_and_operators_at_the_site_are_told_once_when_it_starts_and_when_
     # Operators, admins and owners at the site (partner staff included); never viewers, an inactive person, or another customer's people.
     assert to == ["a-admin@example.com", "a-op@example.com", "a-owner@example.com", "tech@example.com"]
     _, subject, body = box.sent[0]
-    assert subject == "Locked down: Main office" and "Threat reported" in body and "every door" in body and "exits and fire release" in body
+    assert subject == "Locked down: Main office" and "Threat reported" in body and "every door" in body and "NOT locked down" not in body
     assert run(box) == 0 and len(box.sent) == 4                                  # once
     lock(client, world, on=False, reason="All clear")
     assert run(box) == 1
     assert {s for _, s, _ in box.sent[4:]} == {"Lockdown ended: Main office"} and "All clear" in box.sent[4][2]
+
+
+def test_the_notice_names_the_doors_that_were_not_locked_down(client, world, link, db):
+    """ENT-1: it does not promise that exits work, and it says which doors were left alone and why."""
+    from tests.db.test_lockdown import exits
+    ids = setup_site(client, world, link)
+    emails(db, world)
+    exits(db, ids["side"], exit_path="controller")
+    lock(client, world)
+    box = Outbox()
+    assert run(box) == 1
+    body = box.sent[0][2]
+    assert "Main office is locked down (Front door)." in body and "exits and fire release" not in body
+    assert "NOT locked down. Send someone if these doors must be closed:\n  - Side door: Its exit button or sensor works through the controller" in body
 
 
 def test_mail_that_fails_is_tried_again_and_mail_that_is_off_is_not_kept_for_later(client, world, link, db):

@@ -25,12 +25,14 @@
           "type": "string"
         },
         "kind": {
+          "description": "override_access: open a locked-down door once: release it, open it for its access time, lock it down again",
           "enum": [
             "access",
             "lock",
             "unlock",
             "lockdown",
-            "lockdown_release"
+            "lockdown_release",
+            "override_access"
           ],
           "title": "Kind",
           "type": "string"
@@ -82,6 +84,20 @@
       },
       "title": "Commands",
       "type": "array"
+    },
+    "now": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The cloud's time: a command's `expires_at` is by this clock, not the controller's",
+      "title": "Now"
     },
     "poll_after_ms": {
       "default": 0,

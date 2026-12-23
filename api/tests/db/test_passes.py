@@ -227,6 +227,17 @@ def test_no_free_number_mail_not_configured_another_sites_pass_and_a_revoke_that
     assert route.get_mailer() is route.mail.send
 
 
+def test_what_waits_for_a_site_that_was_never_published_is_kept_for_the_worker(client, world, link):
+    from app.db import SystemSession
+    from app.models import PendingRepublish, Site
+    from app.passes import republish_or_wait
+    with SystemSession() as s:
+        site = s.get(Site, uuid.UUID(world.a1))
+        assert republish_or_wait(s, site, None, datetime.now(timezone.utc)) == "waiting"
+        s.commit()
+        assert "never been published" in s.get(PendingRepublish, site.id).error
+
+
 def test_a_controller_with_no_doors_gets_nothing(client, world, link):
     ids = setup_site(client, world, link)
     from tests.db.test_routes import hello

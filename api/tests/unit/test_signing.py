@@ -50,8 +50,13 @@ def test_bad_time_and_nonce_shapes_are_refused():
 
 def test_old_and_future_requests_are_refused():
     for t in (NOW - 301, NOW + 301):
-        with pytest.raises(signing.LinkAuthError, match="window"):
+        with pytest.raises(signing.ClockError, match="window") as e:
             _verify(signing.sign(KEY, t, "POST", "/link/v1/sync", b"{}"))
+        assert (e.value.kid, e.value.ahead_s) == (KID, t - NOW)
+        # Only the holder of the key is told about its clock (ENT-2): with another signature it is a bad signature, whatever the time.
+        with pytest.raises(signing.LinkAuthError, match="bad signature") as e:
+            _verify(signing.sign(KEY, t, "POST", "/link/v1/sync", b"{}"), body=b"{ }")
+        assert not isinstance(e.value, signing.ClockError)
     assert _verify(signing.sign(KEY, NOW - 300, "POST", "/link/v1/sync", b"{}")) == KID
 
 

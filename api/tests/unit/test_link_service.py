@@ -68,7 +68,7 @@ def test_hello_then_claim_then_sync(client, link):
     assert r.status_code == 403 and r.json() == {"state": "pending"}
     cid = link.store.claim("ABCD-EFGH", "tenant-a", "site-1", NOW).id
     assert ctl.hello().json() == {"state": "claimed", "controller_id": cid}
-    assert ctl.sync().json() == {"ack_seq": 0, "settings": None, "commands": [], "poll_after_ms": 0}
+    assert ctl.sync().json() == {"ack_seq": 0, "settings": None, "commands": [], "poll_after_ms": 0, "now": "2026-11-13T12:00:00Z"}
 
 
 def test_hello_must_be_signed_by_the_key_it_names(client):
@@ -104,6 +104,22 @@ def test_a_disabled_controller_is_told_so(client, link):
     link.store.disable(ctl.id)
     r = ctl.sync()
     assert r.status_code == 403 and r.json() == {"state": "disabled"}
+
+
+def test_a_controller_on_its_way_out_of_service_takes_its_last_settings_and_no_commands(client, link):
+    """ENT-5."""
+    ctl = claimed(client, link)
+    link.store.publish(ctl.id, {"format": "axis-pacs-1", "credentials": ["x"]})
+    cmd = link.store.command(ctl.id, "unlock", "d1", "x", datetime.now(timezone.utc))
+    link.store.retire(ctl.id)
+    link.store.publish(ctl.id, {"format": "axis-pacs-1", "credentials": []})
+    assert ctl.hello().json()["state"] == "claimed"                                  # to the controller nothing has changed yet
+    r = ctl.sync(applied_version=1)
+    assert r.status_code == 200 and r.json()["settings"]["document"]["credentials"] == [] and r.json()["commands"] == []
+    assert not link.store.command_state(cmd.id).done
+    assert ctl.sync(applied_version=2).status_code == 200
+    assert link.store.get(ctl.id).state == "disabled"
+    assert ctl.sync(applied_version=2).json() == {"state": "disabled"} and ctl.hello().json()["state"] == "disabled"
 
 
 def test_settings_until_applied_and_not_resent_when_they_failed(client, link):
@@ -181,6 +197,38 @@ def test_a_replayed_sync_is_refused(client, link):
 def test_a_stale_clock_is_refused(client, link):
     ctl = claimed(client, link)
     assert ctl.post("/link/v1/sync", {}, t=NOW - timedelta(minutes=10)).status_code == 401
+
+
+def test_a_wrong_clock_is_said_and_noted(client, link):
+    """ENT-2: the controller learns why it was refused, and so does the app."""
+    ctl = claimed(client, link)
+    r = ctl.post("/link/v1/sync", {}, t=NOW + timedelta(hours=2))
+    assert r.status_code == 401 and r.json() == {"detail": "refused", "code": "clock"}
+    assert link.store.get(ctl.id).health["clock_ahead_s"] == 7200
+    r = ctl.post("/link/v1/hello", {"public_key": signing.b64u(ctl.pub), "claim_code": "ABCD-EFGH", "device": DEVICE}, t=NOW - timedelta(hours=1))
+    assert r.json()["code"] == "clock" and link.store.get(ctl.id).health["clock_ahead_s"] == -3600
+    # Someone without the key learns nothing and changes nothing.
+    assert ctl.post("/link/v1/sync", {}, t=NOW + timedelta(hours=9), key=Ed25519PrivateKey.generate()).json() == {"detail": "refused"}
+    assert link.store.get(ctl.id).health["clock_ahead_s"] == -3600
+
+
+@pytest.mark.parametrize("clock,ahead", [("2026-11-13T12:00:42Z", 42), ("2026-11-13T11:59:50", -10), (None, None)])
+def test_the_controllers_clock_is_compared_with_ours(client, link, clock, ahead):
+    ctl = claimed(client, link)
+    r = ctl.sync(health={"clock": clock, "timezone": "America/New_York", "time_servers": "time.nist.gov", "time_synced": True})
+    assert r.status_code == 200 and r.json()["now"] == "2026-11-13T12:00:00Z"
+    health = link.store.get(ctl.id).health
+    assert health.get("clock_ahead_s") == ahead and health["timezone"] == "America/New_York" and "clock_refused_at" not in health
+
+
+def test_a_controller_that_syncs_far_too_often_is_slowed_down_by_its_key(client, link, monkeypatch):
+    """ENT-B-9."""
+    from app.link import service
+    from app.throttle import Throttle
+    monkeypatch.setattr(service, "sync_throttle", Throttle(limit=3, window_s=60))
+    one, other = claimed(client, link), claimed(client, link, "WXYZ-2345")
+    assert [one.sync().status_code for _ in range(5)] == [200, 200, 200, 429, 429]
+    assert other.sync().status_code == 200                                             # the same address, another controller
 
 
 def test_the_default_clock_is_utc_now():

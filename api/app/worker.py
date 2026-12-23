@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -31,6 +32,7 @@ VOX_SYNC_S = 3600
 DEMO_TRIM_S = 86400
 SWEEP_S = 300
 PRUNE_S = 3600
+STUCK_S = 300
 HEARTBEAT_FILE = os.environ.get("WORKER_HEARTBEAT_FILE", "/tmp/worker.ok")   # the container healthcheck reads its age
 
 
@@ -110,6 +112,14 @@ def check_config() -> None:
         raise RuntimeError(f"Unsafe production configuration: {problem}")
 
 
+def stuck() -> None:
+    """A pass that takes longer than STUCK_S (audit 2026-12-22, ENT-13): removals and lockdowns wait behind it. Docker starts the worker again; a
+    container that is only unhealthy it leaves alone. Every job commits as it goes, so nothing is lost."""
+    log.critical("a pass takes longer than %d seconds: starting again", STUCK_S)
+    logging.shutdown()
+    os._exit(1)
+
+
 def heartbeat() -> None:
     """The row /readyz reads (the API cannot see this container's file)."""
     with SystemSession() as db:
@@ -122,8 +132,12 @@ def main() -> None:
     check_config()
     state: dict = {}
     while True:
+        watchdog = threading.Timer(STUCK_S, stuck)
+        watchdog.daemon = True
+        watchdog.start()
         tick(state)
         run_job("heartbeat", lambda db: heartbeat())
+        watchdog.cancel()
         try:
             Path(HEARTBEAT_FILE).touch()
         except OSError:

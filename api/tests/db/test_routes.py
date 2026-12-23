@@ -3,7 +3,7 @@ working door, and what each role may do on the way."""
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -225,7 +225,7 @@ def test_remote_actions_lockdown_events_and_audit(client, world, link, db):
     lock = client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("tech"), json={"on": True, "reason": "Drill"}).json()
     assert sorted(c["kind"] for c in lock["commands"]) == ["lockdown", "lockdown"]
     assert client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("a-op"),
-                       json={"on": True, "reason": "x", "door_ids": [str(uuid.uuid4())]}).status_code == 409   # already locked down: one at a time
+                       json={"on": True, "reason": "x", "door_ids": [ids["front"]]}).status_code == 409   # already locked down: one at a time
     state = client.get(f"/tenants/{world.a}/commands/{r.json()['id']}", headers=auth("a-viewer")).json()
     assert state["delivered"] is True and state["done"] is False
     # Events, as the link stores them, shown with their door and cardholder.
@@ -405,3 +405,28 @@ def test_holiday_lists(client, world):
     assert len(client.get("/holidays/us-federal/2027", headers=auth("a-viewer")).json()) == 11
     assert client.get("/holidays/us-other/2027", headers=auth("a-viewer")).status_code == 404
     assert client.get("/holidays/us-business/1999", headers=auth("a-viewer")).status_code == 404
+
+
+def test_a_site_without_a_time_zone_is_not_published(client, world, link, db):
+    """ENT-2: its schedules would run on UTC, and its doors unlock in the night. The directory fills in "UTC" for a site that has none."""
+    setup_site(client, world, link)
+    url = f"/tenants/{world.a}/sites/{world.a1}/publish"
+    for zone in ("UTC", "", "Mars/Olympus"):
+        db.execute(text("UPDATE site SET timezone = :z WHERE id = :s"), {"z": zone, "s": world.a1})
+        db.commit()
+        r = client.post(url, headers=auth("a-admin"))
+        assert r.status_code == 422 and "no time zone" in r.json()["detail"]["problems"][0]
+    db.execute(text("UPDATE site SET timezone = 'America/New_York' WHERE id = :s"), {"s": world.a1})
+    db.commit()
+    assert client.post(url, headers=auth("a-admin")).status_code == 200
+
+
+def test_the_app_says_when_the_holidays_run_out(client, world, link):
+    """ENT-2: a holiday that is not in the list is a day like any other: doors unlock."""
+    setup_site(client, world, link)
+    url, h = f"/tenants/{world.a}/sites/{world.a1}/holidays", auth("a-admin")
+    soon, later = ((datetime.now(timezone.utc) + timedelta(days=n)).date().isoformat() for n in (20, 200))
+    client.put(url, headers=h, json={"days": [{"day": soon, "name": "x"}]})
+    assert "The last holiday in this list is" in client.get(url, headers=h).json()["warning"]
+    client.put(url, headers=h, json={"days": [{"day": soon, "name": "x"}, {"day": later, "name": "y"}]})
+    assert client.get(url, headers=h).json()["warning"] is None

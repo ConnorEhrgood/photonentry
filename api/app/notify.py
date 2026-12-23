@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import access, mail
 from app.access import Grant
+from app.commissioning import LOCKDOWN_BLOCKS
 from app.config import settings
 from app.models import Access, Door, Lockdown, Person, Site
 
@@ -40,7 +41,8 @@ def message(db: Session, lk: Lockdown, ending: bool) -> Tuple[str, str]:
     site = db.get(Site, lk.site_id)
     name = site.name if site else "A site"
     doors = {str(d.id): d.name for d in db.execute(select(Door).where(Door.site_id == lk.site_id)).scalars()}
-    scope = "every door" if lk.whole_site else ", ".join(doors.get(d, "a removed door") for d in lk.door_ids)
+    scope = "every door" if lk.whole_site and not lk.skipped else ", ".join(doors.get(d, "a removed door") for d in lk.door_ids)
+    left = "".join(f"  - {doors.get(s['door_id'], 'a removed door')}: {LOCKDOWN_BLOCKS[s['why']]}.\n" for s in lk.skipped)
     link = f"{settings.web_url.rstrip('/')}/doors?site={lk.site_id}"
     if ending:
         subject = f"Lockdown ended: {name}"
@@ -49,7 +51,9 @@ def message(db: Session, lk: Lockdown, ending: bool) -> Tuple[str, str]:
     else:
         subject = f"Locked down: {name}"
         body = (f"{name} is locked down ({scope}).\n\nStarted by {lk.started_by_label or 'someone'} at {lk.started_at:%H:%M} UTC: {lk.reason}\n\n"
-                f"Cards, PINs, schedules and remote unlocks are ignored until it ends; exits and fire release work as always.\n\n{link}\n")
+                f"Cards, PINs, schedules and remote unlocks are ignored at these doors until it ends. Only doors that people can always leave "
+                f"through, as recorded when the door was signed off, are locked down.\n\n"
+                + (f"NOT locked down. Send someone if these doors must be closed:\n{left}\n" if left else "") + f"{link}\n")
     return subject, body
 
 

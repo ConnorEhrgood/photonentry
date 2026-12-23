@@ -75,16 +75,24 @@ the tests claim through the store (`store.claim`).
 - **Tokens on the controller:** PhotonEntry owns only objects whose token starts with `pe-`:
   - `pe-s-` schedule, `pe-g-` access profile (group), `pe-u-` user, `pe-c-` credential, `pe-d-` door schedule.
   - `entry-link` never touches anything else, apart from the timing fields and the schedule link of the doors the settings name.
-- **The order of changes on a controller:**
+- **The order of changes on a controller** (`acap/entry-link/app/apply.c`):
+  - Take away first, before anything the controller could refuse: remove credentials that are gone; turn off, shorten or take groups from the
+    others; lock every door that loses its unlock schedule, or that the settings no longer name (Axis door schedules have no exit action).
+  - Set the site's time zone (`clock.c`). While that fails, nothing below happens.
   - Set: schedules, access profiles, users, credentials, door schedules; then doors.
-  - Remove, in reverse: door schedules, credentials, users, access profiles, schedules.
-  - The controller checks references when an object is stored, and the simulator checks them strictly.
+  - Remove the rest, in reverse: door schedules, users, access profiles, schedules.
+  - The controller checks references when an object is stored or removed, and the simulator checks them strictly.
+  - A refused step does not stop the ones after it. Every refusal is in `apply_error`, and the version is tried again after a minute.
+- **After a lockdown** `entry-link` puts the door in the state its unlock schedule asks for at that moment (`door.c`, `door_release`). After a
+  restart it locks down again every door that was locked down (`state.json`, `locked_down`).
 - **Events:**
   - **Sequence numbers** are assigned by `entry-link` when it reads an event from the controller's log. They are stored on disk before the
     row cursor moves.
   - **The cloud** stores events exactly once, in order, and acknowledges with `ack_seq`.
   - **After a crash,** duplicates are possible and losses are not. `ref` (the controller's event token) identifies a duplicate.
-- **Commands** carry `expires_at`. `entry-link` refuses one that arrives late and remembers the last 64 ids it carried out.
+- **Commands** carry `expires_at`, by the cloud's clock (`now` in every sync answer). `entry-link` refuses one that arrives late (also
+  one that was on its way too long) and remembers the last 64 ids it carried out. The cloud hands a command out again after 10 seconds without an
+  answer, so an old order can arrive after a newer one: of `lockdown` and `lockdown_release`, and of `lock` and `unlock`, the newer one wins.
 
 ## The demo organization (docs/DEMO.md)
 

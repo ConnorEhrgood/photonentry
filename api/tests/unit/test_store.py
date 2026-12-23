@@ -43,6 +43,12 @@ def ev(seq):
     return Event(seq=seq, occurred_at=T0, topic="tns1:Door/State/DoorPhysicalState", source={"DoorToken": "d1"}, data={"State": "Open"})
 
 
+def test_orders_that_undo_each_other_live_equally_long():
+    """entry-link tells the newer of two by when they expire (acap/entry-link/app/link.c `superseded`)."""
+    ttl = store_module.COMMAND_TTL_S
+    assert ttl["lock"] == ttl["unlock"] and ttl["lockdown"] == ttl["lockdown_release"]
+
+
 def test_hello_records_a_pending_controller_and_refreshes_it(store):
     c = store.hello("k1", b"p" * 32, "ABCD-EFGH", DEVICE, T0)
     assert c.state == "pending" and c.claim_code == "ABCD-EFGH"
@@ -181,3 +187,34 @@ def test_an_events_source_and_data_are_kept_within_bounds():
     assert len(e.source) == protocol.EVENT_KEYS and all(len(k) <= protocol.EVENT_KEY_LEN and len(v) == protocol.EVENT_VALUE_LEN
                                                            for k, v in e.source.items())
     assert e.data == {"Reason": "x"}
+
+
+def test_a_controller_leaves_service_once_it_has_its_last_settings(store):
+    """ENT-5: cut off at once, it would go on opening doors for the cards it has."""
+    cid = _claimed(store).id
+    assert store.publish(cid, {"credentials": ["x"]}) == 1
+    store.set_applied(cid, 1, "")
+    m = store.mark(cid)
+    store.retire(cid)
+    _changes(store, cid, m)
+    assert store.publish(cid, {"credentials": []}) == 2
+    store.set_applied(cid, 1, "")                                    # it still has its cards
+    assert store.get(cid).state == "retiring"
+    with pytest.raises(NotFound):
+        store.command(cid, "access", "d1", "x", T0)                  # and takes no commands
+    store.set_applied(cid, 1, "capacity", 2)                         # it could not apply them
+    assert store.get(cid).state == "retiring"
+    store.set_applied(cid, 2, "")
+    assert store.get(cid).state == "disabled"
+
+
+def test_a_wrong_clock_is_noted_on_a_known_controller_until_its_next_sync(store):
+    """ENT-2: before, the app said only "offline"."""
+    cid = _claimed(store).id
+    store.seen(cid, T0, {"uptime_s": 5})
+    store.wrong_clock("k1", 7200, T0 + timedelta(minutes=1))
+    got = store.get(cid)
+    assert got.health == {"uptime_s": 5, "clock_ahead_s": 7200, "clock_refused_at": "2026-11-13T12:01:00+00:00"} and got.last_seen == T0
+    store.seen(cid, T0 + timedelta(minutes=2), {"uptime_s": 9})
+    assert store.get(cid).health == {"uptime_s": 9}
+    store.wrong_clock("never-seen", 7200, T0)                         # nothing to note it on, and nothing is made up

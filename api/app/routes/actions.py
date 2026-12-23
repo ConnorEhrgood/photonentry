@@ -29,7 +29,9 @@ router = APIRouter(prefix="/tenants/{tenant_id}")
 
 class DoorAction(BaseModel):
     action: Literal["access", "unlock", "lock"] = "access"
-    # Opening a locked-down door: only with the emergency capability (owners), said explicitly, and audited (audit ENT-A-5, ENT-A-12).
+    # Opening a locked-down door once: only with the emergency capability (owners), said explicitly, and audited (audit ENT-A-5, ENT-A-12).
+    # A locked-down door ignores a plain opening, so this is a command of its own: entry-link releases the door, opens it for its access time
+    # and locks it down again (audit 2026-12-22, ENT-7).
     override_lockdown: bool = False
 
 
@@ -50,25 +52,26 @@ def door_action(door_id: uuid.UUID, body: DoorAction, ctx: Ctx = Depends(tenant_
     if d is None or d.tenant_id != ctx.tenant_id:
         raise not_found()
     site_of(db, ctx, d.site_id, "entry.door.unlock")
-    opening = body.action in ("access", "unlock")
-    if opening:
-        _may_open(db, ctx, d, body.override_lockdown)
-    out = command(db, ctx, d, body.action)
+    override = body.action in ("access", "unlock") and _may_open(db, ctx, d, body)
+    out = command(db, ctx, d, "override_access" if override else body.action)
     log(db, ctx, f"door.{body.action}", site_id=d.site_id, target_type="door", target_id=d.id, command=out["id"],
-        **({"override_lockdown": True} if opening and body.override_lockdown else {}))
+        **({"override_lockdown": True} if override else {}))
     db.commit()
     return out
 
 
-def _may_open(db: Session, ctx: Ctx, d: Door, override: bool) -> None:
+def _may_open(db: Session, ctx: Ctx, d: Door, body: DoorAction) -> bool:
     """The same door checks as the app's own unlock (app/unlock.py): a door not yet commissioned opens remotely only for its site's admins (the
-    installer's test), and a locked-down door only with the emergency override."""
+    installer's test), and a locked-down door only with the emergency override, and only once: it is never left unlocked. Returns whether
+    this is that override."""
     from app.sitedoc import in_service
     if not in_service(db, [d]) and not ctx.can("entry.config.manage", d.site_id):
         raise problem({"code": "not_commissioned", "detail": "This door is not in service yet: an admin of the site can test it"}, 409)
     locked = any(str(d.id) in lk.door_ids for lk in db.execute(select(Lockdown).where(Lockdown.site_id == d.site_id, Lockdown.ended_at.is_(None))).scalars())
-    if locked and not (override and ctx.can("entry.emergency.open", d.site_id)):
-        raise problem({"code": "locked_down", "detail": "This door is locked down: end the lockdown, or an owner opens it with the emergency override"}, 409)
+    if locked and not (body.override_lockdown and body.action == "access" and ctx.can("entry.emergency.open", d.site_id)):
+        raise problem({"code": "locked_down", "detail": "This door is locked down: end the lockdown, or an owner opens it once with the emergency "
+                                                         "override"}, 409)
+    return locked
 
 
 @router.get("/commands/{command_id}")

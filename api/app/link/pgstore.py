@@ -145,6 +145,12 @@ class PgStore:
             notify(db, controller_id)
             db.commit()
 
+    def retire(self, controller_id: str) -> None:
+        with self.sessions() as db:
+            self._row(db, controller_id, lock=True).state = "retiring"
+            notify(db, controller_id)
+            db.commit()
+
     def by_key(self, key_id: str) -> Optional[Controller]:
         with self.sessions() as db:
             row = db.execute(select(ControllerRow).where(ControllerRow.key_id == key_id)).scalar_one_or_none()
@@ -159,6 +165,13 @@ class PgStore:
             db.execute(update(ControllerRow).where(ControllerRow.id == controller_id).values(last_seen=now, health=health))
             db.commit()
 
+    def wrong_clock(self, key_id: str, ahead_s: int, now: datetime) -> None:
+        with self.sessions() as db:
+            row = db.execute(select(ControllerRow).where(ControllerRow.key_id == key_id).with_for_update()).scalar_one_or_none()
+            if row is not None:               # one that never said a good hello is not known yet
+                row.health = {**(row.health or {}), "clock_ahead_s": ahead_s, "clock_refused_at": now.isoformat()}
+                db.commit()
+
     def set_inventory(self, controller_id: str, inventory: Inventory) -> None:
         with self.sessions() as db:
             db.execute(update(ControllerRow).where(ControllerRow.id == controller_id).values(inventory=inventory.model_dump(mode="json")))
@@ -168,6 +181,12 @@ class PgStore:
         with self.sessions() as db:
             db.execute(update(ControllerRow).where(ControllerRow.id == controller_id).values(applied_version=version, apply_error=error,
                                                                                               failed_version=failed_version))
+            # On its way out of service, and it has taken its last, empty settings: nothing of ours is on it any more (audit ENT-5).
+            newest = select(func.coalesce(func.max(SettingsVersion.version), 0)).where(SettingsVersion.controller_id == controller_id).scalar_subquery()
+            done = db.execute(update(ControllerRow).where(ControllerRow.id == controller_id, ControllerRow.state == "retiring", newest == version)
+                              .values(state="disabled"))
+            if done.rowcount:
+                notify(db, controller_id)
             db.commit()
 
     # -- settings ----------------------------------------------------------------------------------------------------------------------------

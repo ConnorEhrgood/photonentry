@@ -124,7 +124,7 @@ primary user; the customer's admin, front desk and staff come second.
 | **Devices talk only outbound** | `entry-link` dials out (WSS 443). Intercoms pull their settings and register to Vox outbound. Nothing at a site listens on the internet |
 | Device credentials are their own namespace | Each controller's `entry-link` has its own key made on the device; one revocation per controller |
 | **Site autonomy** | **Absolute for doors** (decision 5) |
-| Two timestamps | Every door event keeps the controller's time and ingest time; clock drift is reported |
+| Two timestamps | Every door event keeps the controller's time and ingest time. The controller's clock is compared with ours at every sync: a warning from 5 seconds, critical from 30; refused from 5 minutes (`app/clocks.py`) |
 | Staff act visibly | Partner and Photon staff show as "Partner support"; every remote unlock names its person |
 | Never dark over billing | A restricted account keeps every door and credential working; only changes stop |
 | Declarative configuration | A site's access settings are one JSON document, compiled into controllers (decision 6) |
@@ -280,6 +280,9 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4 | All settings applied with no web-page visit |
 | H9 | QR visitor pass: a QR code with a credential number read by the Akuvox, passed by Wiegand, accepted by the Axis within its time window | Works offline (needs a QR-to-card model: S539, X915V2 or E16V2) |
 | H10 | Bench door: strike (fail-secure), maglock (fail-safe), lock power supply with fire-alarm input, REX, door contact, simulated fire relay | Fire release drops the maglock whatever the software says |
+| H12 | **Leaving during a lockdown** (sim/reference/AXIS-LOCKDOWN.md §3, 6 to 11): exit button on the controller's REX input, exit button that cuts the power, lever; strike and maglock; a lockdown and a release sent twice; the emergency override; an unlock schedule that ends during the lockdown; a restart and a power cut during it | Written down per lock and exit type; no lockdown on any door where leaving failed |
+| H13 | **The clock** (sim/reference/AXIS-TIME.md): the factory time zone and time servers; the site's zone set by `entry-link`; both daylight-saving changes; a holiday; no time server; the clock wrong by 1, 5 and 60 minutes | Doors unlock at the site's hours; a wrong clock shows in the app within a minute |
+| H14 | **Taking away**: an unlock schedule, and a door, removed during open hours; a schedule still in use removed; a controller taken out of service | The door locks; cards are gone whatever the controller refuses |
 | H11 | UL Product iQ: A1210 and A1610 listings and their conditions; the -B variants | Written down |
 
 **The bench kit (Connor decides; nothing is bought):**
@@ -403,14 +406,15 @@ PhotonEntry adds restriction and convenience on top.
 | **Fail-safe or fail-secure** | Set by the lock and its wiring, recorded on the door, never switchable in software. Maglocks are fail-safe (sensor release, IBC §1010.2.12: unlock on sensor, on power loss, by a manual button, and on fire alarm or sprinkler where those exist). Strikes on egress doors are fail-secure, with free egress by the lever |
 | **Fire alarm release** | **Hardwired**: the fire panel's relay cuts lock power at a lock power supply with a fire-alarm input (NFPA 72 ch. 21). A controller input reports it. No override in PhotonEntry |
 | **UL 294** | It lists hardware, not cloud software. The 8th edition (in force since 2025-05-24) adds remote-access and firmware-update requirements for listed units. Special locking requires listed locking units. We say "runs on UL 294 listed Axis controllers", never that PhotonEntry is listed. **`entry-link` runs inside a listed unit**: Axis is asked whether a third-party app affects the listing (Genetec's product suggests not; verify) |
-| **Lockdown** | Locks fail-secure doors and suspends credentials; never touches egress or fire release. It is not an Alyssa's Law panic alarm |
-| **Remote unlock, unlock every door** | Security functions, not life safety. Unlocking every door at once is owner-only, with confirmation, a reason and an alert to every admin |
+| **Lockdown** | Suspends credentials, schedules and remote unlocks, **only at doors that people can always leave through** (2026-12-22, ENT-1): the sign-off says that the door's own hardware opens it, or that a button or sensor cuts the lock's power without the controller. A locked-down controller ignores exit buttons that work through it. Every other door stays as it is and is shown as not locked down: not signed off, exit not recorded, exit through the controller, delayed or controlled egress, or a magnetic lock (`LOCKDOWN_MAGLOCKS` allows those with a power cut). It is not an Alyssa's Law panic alarm |
+| **Remote unlock** | A security function, not life safety. **Unlocking every door at once is not built**; if it is, it is owner-only, with confirmation, a reason and an alert to every admin |
 
 ### 7.2 Commissioning record (decision 16)
 
 A door is **in service** only after the installer records:
 - lock type and wired failure state;
-- egress hardware;
+- egress hardware, and **how people leave** (`exit_path`): by the door's own hardware; by a button or sensor that cuts the lock's power directly;
+  or by a button or sensor through the controller (no lockdown on that door, §7.1);
 - fire release tested (date, who), where present;
 - REX and door contact checked;
 - the reader is UL-verified, where special locking applies;
@@ -424,7 +428,7 @@ commissioning" with a reason (a new lock is a new record), and moving the door t
 installer's current SP-LV license is required; any license named must be for the site's state and current. **Held back (decision 27, built
 2026-11-14):** a door not in service gets only the installer test setup (access groups marked "Installer test", their schedules and people), no
 unlock schedule and nobody else's card or PIN; signing or voiding its record republishes the site as last published (never an admin's drafts),
-so the real settings arrive or leave by themselves. Intercoms, remote unlock and lockdown still work on it.
+so the real settings arrive or leave by themselves. Intercoms and an admin's remote unlock still work on it; a lockdown leaves it alone (§7.1).
 
 ### 7.3 Who may act remotely
 
@@ -449,6 +453,8 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 
 - **Network:** controllers and intercoms on the access-control VLAN (`10.152`). Allowed routes:
   - `entry-link`: out to `link.entry.photonind.com`;
+  - the controller itself: NTP (UDP 123) to its time server, `time.cloudflare.com` and `time.nist.gov` unless the network offers one. Without
+    the right time its schedules are wrong, and more than five minutes off the link refuses it;
   - intercoms: to the Axis controller, Vox, our provisioning address and NTP.
 - **Passwords:** random, set by our cloud: the Axis root account through `entry-link` at claim time, Akuvox by provisioning.
 - **Firmware:** pinned to versions we have tested.
@@ -456,7 +462,9 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   - signed;
   - its device key never leaves the controller;
   - each controller can only fetch its own settings;
-  - a controller can be disabled in the cloud with one click.
+  - a controller can be taken out of service in the cloud (API only so far). It decides alone, so it first gets **empty settings** (no cards, no
+    unlock schedules) and is out of service once it has them; until then it shows as going out of service (2026-12-22, ENT-5). One that is
+    gone or was reset is marked as wiped. Replacing a controller moves its doors to the new one, and each door needs a new sign-off.
 
 ### 7.7 Licensing in Pennsylvania, Ohio and West Virginia (research 2026-11-13; not legal advice: confirm with counsel and the boards)
 
@@ -566,10 +574,15 @@ Console offers **no door actions**: an automation must never open a door.
     - a **hardwired panic input** set up on the controller, which works with everything above it down;
     - later, a Vox feature code, a Guard alarm and a Console automation.
   - **It does:**
-    - locks fail-secure doors and suspends unlock schedules;
+    - locks the doors that people can always leave through (§7.1) and suspends their unlock schedules;
     - refuses ordinary credentials, while the **responders** group keeps working;
     - notifies every admin and operator.
-  - **It ends** only by a person with the capability, with a reason. Egress and fire release are never affected.
+  - **It ends** only by a person with the capability, with a reason. Each door then follows its unlock schedule again.
+  - **While it is on** (2026-12-22, ENT-7): a door that did not confirm is sent the command again, after a refusal with a growing wait (15 s to
+    5 min). Starting it again adds the doors that are not in it. An owner's emergency override opens a locked-down door once: `entry-link`
+    releases it, opens it for its access time and locks it down again, also after a restart. A controller that restarts gets its lockdown back
+    from `entry-link`. A sign-off that changes meanwhile counts: the command is not sent again to a door that people might not get out of.
+  - **After it,** each door's release is sent again until the door confirms it, for 90 days: a controller that was offline gets it when it is back.
   - **Built (2026-11-14):** the record (scope, reason, who started and ended it and why, each door's confirmation), `tdc:LockDownDoor` per door,
     the banner on every page, and (Connor, 2026-11-14) an email to the site's admins and operators when it starts and when it ends, sent by
     the worker so mail never delays a lockdown. **Waiting for the bench** (sim/reference/AXIS-LOCKDOWN.md): responders (Axis documents no way for some

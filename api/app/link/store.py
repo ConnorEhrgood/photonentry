@@ -25,7 +25,8 @@ from app.link.protocol import Command, Event, Inventory
 
 CLAIM_TTL_S = 24 * 3600
 REDELIVER_S = 10
-COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300}
+# "lock" and "unlock" live equally long, and so do "lockdown" and its release: entry-link tells the newer of two by when they expire.
+COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300, "override_access": 15}
 
 
 MAX_PENDING = 10_000
@@ -76,9 +77,11 @@ class Store(Protocol):
     def hello(self, key_id: str, public_key: bytes, claim_code: str, device: Dict[str, str], now: datetime) -> Controller: ...
     def claim(self, claim_code: str, tenant_id: str, site_id: str, now: datetime) -> Controller: ...
     def disable(self, controller_id: str) -> None: ...
+    def retire(self, controller_id: str) -> None: ...
     def by_key(self, key_id: str) -> Optional[Controller]: ...
     def get(self, controller_id: str) -> Controller: ...
     def seen(self, controller_id: str, now: datetime, health: Dict[str, Any]) -> None: ...
+    def wrong_clock(self, key_id: str, ahead_s: int, now: datetime) -> None: ...
     def set_inventory(self, controller_id: str, inventory: Inventory) -> None: ...
     def set_applied(self, controller_id: str, version: int, error: str, failed_version: int = 0) -> None: ...
     def publish(self, controller_id: str, document: Dict[str, Any]) -> int: ...
@@ -137,6 +140,11 @@ class MemoryStore:
             self._get(controller_id).state = "disabled"
             self._bump(controller_id)
 
+    def retire(self, controller_id: str) -> None:
+        with self._lock:
+            self._get(controller_id).state = "retiring"
+            self._bump(controller_id)
+
     def by_key(self, key_id: str) -> Optional[Controller]:
         with self._lock:
             for c in self._controllers.values():
@@ -159,6 +167,12 @@ class MemoryStore:
             c = self._get(controller_id)
             c.last_seen, c.health = now, dict(health)
 
+    def wrong_clock(self, key_id: str, ahead_s: int, now: datetime) -> None:
+        with self._lock:
+            c = next((c for c in self._controllers.values() if c.key_id == key_id), None)
+            if c is not None:                 # one that never said a good hello is not known yet
+                c.health = {**c.health, "clock_ahead_s": ahead_s, "clock_refused_at": now.isoformat()}
+
     def set_inventory(self, controller_id: str, inventory: Inventory) -> None:
         with self._lock:
             self._get(controller_id).inventory = inventory.model_copy(deep=True)
@@ -167,6 +181,9 @@ class MemoryStore:
         with self._lock:
             c = self._get(controller_id)
             c.applied_version, c.apply_error, c.failed_version = version, error, failed_version
+            if c.state == "retiring" and version == len(self._settings.get(controller_id) or []):
+                c.state = "disabled"          # it has taken its last, empty settings: nothing of ours is on it any more
+                self._bump(controller_id)
 
     # -- settings ----------------------------------------------------------------------------------------------------------------------------------
 

@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "util.h"
+
 cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg) {
     cJSON *req = cJSON_CreateObject();
     cJSON_AddItemToObject(req, method, msg ? msg : cJSON_CreateObject());
@@ -14,6 +16,7 @@ cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg
     http_result r = http_post_json(v->http, url, body, strlen(body), v->user, v->pass, NULL, 30);
     free(body);
     cJSON *out = NULL;
+    v->answered = r.status != 0;
     if (r.status == 0) {
         snprintf(v->fault, sizeof v->fault, "%s: %s", method, r.error);
     } else {
@@ -22,15 +25,43 @@ cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg
             const cJSON *sub = cJSON_GetObjectItemCaseSensitive(out, "FaultSubCode");
             const cJSON *code = cJSON_GetObjectItemCaseSensitive(out, "FaultCode");
             const cJSON *msgf = cJSON_GetObjectItemCaseSensitive(out, "FaultMsg");
-            snprintf(v->fault, sizeof v->fault, "%s: HTTP %ld %s %s %s", method, r.status,
+            char text[2048];
+            snprintf(text, sizeof text, "%s: HTTP %ld %s %s %s", method, r.status,
                      cJSON_IsString(code) ? code->valuestring : "", cJSON_IsString(sub) ? sub->valuestring : "",
                      cJSON_IsString(msgf) ? msgf->valuestring : "");
+            copy_text(v->fault, FAULT_MAX, text);
             cJSON_Delete(out);
             out = NULL;
         }
     }
     http_result_free(&r);
     return out;
+}
+
+cJSON *vapix_cgi(vapix *v, const char *cgi, const char *method, cJSON *params) {
+    cJSON *req = cJSON_CreateObject();
+    cJSON_AddStringToObject(req, "apiVersion", "1.0");
+    cJSON_AddStringToObject(req, "method", method);
+    cJSON_AddItemToObject(req, "params", params ? params : cJSON_CreateObject());
+    char *body = cJSON_PrintUnformatted(req);
+    cJSON_Delete(req);
+    char url[512];
+    snprintf(url, sizeof url, "%s/axis-cgi/%s", v->base, cgi);
+    http_result r = http_post_json(v->http, url, body, strlen(body), v->user, v->pass, NULL, 30);
+    free(body);
+    v->answered = r.status != 0;
+    cJSON *out = r.status == 200 ? cJSON_Parse(r.body) : NULL;
+    cJSON *data = cJSON_DetachItemFromObjectCaseSensitive(out, "data");
+    if (!data) {
+        const cJSON *said = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(out, "error"), "message");
+        char text[2048];
+        if (r.status == 0) snprintf(text, sizeof text, "%s: %s", method, r.error);
+        else snprintf(text, sizeof text, "%s: HTTP %ld %s", method, r.status, cJSON_IsString(said) ? said->valuestring : "");
+        copy_text(v->fault, FAULT_MAX, text);
+    }
+    cJSON_Delete(out);
+    http_result_free(&r);
+    return data;
 }
 
 cJSON *vapix_list(vapix *v, const char *endpoint, const char *method, const char *key) {

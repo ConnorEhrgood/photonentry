@@ -55,9 +55,31 @@ def _holder(h: Cardholder, group: str, creds: List[Credential]) -> Dict[str, Any
     return build_holder(h, [group], creds)
 
 
-def republish(db: Session, site: Site, by: uuid.UUID, now: datetime) -> List[Dict[str, Any]]:
-    """The site as last published, with today's passes and today's commissioned doors; stored for each controller whose settings changed.
-    Used by passes and by commissioning (signing or voiding a record). Raises PassError."""
+def republish_or_wait(db: Session, site: Site, by: Optional[uuid.UUID], now: datetime) -> str:
+    """For what takes access away (a removal, a pass that ends, a door's sign-off): `republish` for every controller that can take it. "sent", or
+    "waiting" when the site or one of its controllers cannot: that is kept in `pending_republish`, and the worker tries again. The caller commits,
+    in the system's session."""
+    try:
+        with db.begin_nested():
+            wrong = [p for c in republish(db, site, by, now, partial=True) for p in c.get("problems", [])]
+        error = "; ".join(wrong)
+    except PassError as e:
+        error = e.detail
+    row = db.get(PendingRepublish, site.id)
+    if not error:
+        if row is not None:
+            db.delete(row)
+        return "sent"
+    if row is None:
+        db.add(PendingRepublish(site_id=site.id, tenant_id=site.tenant_id, since=now, error=error[:500]))
+    else:
+        row.error = error[:500]
+    return "waiting"
+
+
+def republish(db: Session, site: Site, by: Optional[uuid.UUID], now: datetime, partial: bool = False) -> List[Dict[str, Any]]:
+    """The site as last published, with today's passes and today's commissioned doors; stored for each controller whose settings changed
+    (`partial`: app/publishing.py `store`). Raises PassError."""
     publishing.lock_site(db, site.id)               # before reading what was published (ENT-A-6)
     snap = db.get(SitePublication, site.id)
     if snap is None:
@@ -82,7 +104,7 @@ def republish(db: Session, site: Site, by: uuid.UUID, now: datetime) -> List[Dic
     doc["commissioned_doors"] = [d for d in in_service(db, db.execute(select(Door).where(Door.site_id == site.id)).scalars().all())
                                  if d in published_doors]
     try:
-        return publishing.store(db, site, SiteDocument.model_validate(doc), by)
+        return publishing.store(db, site, SiteDocument.model_validate(doc), by, partial)
     except publishing.PublishError as e:
         raise PassError("cannot_publish", f"The site's published settings cannot take the pass: {e.problems[0]}", 409)
 
@@ -152,14 +174,7 @@ def revoke(db: Session, p: VisitorPass, site: Site, *, by_id: uuid.UUID, by_labe
     holder = db.get(Cardholder, p.cardholder_id)
     holder.suspended = True
     db.flush()
-    state = "sent"
-    try:
-        with db.begin_nested():
-            republish(db, site, by_id, now)
-    except PassError as e:
-        state = "waiting"
-        if db.get(PendingRepublish, site.id) is None:
-            db.add(PendingRepublish(site_id=site.id, tenant_id=site.tenant_id, since=now, error=e.detail[:500]))
+    state = republish_or_wait(db, site, by_id, now)
     audit.record(db, actor_id=by_id, actor_label=by_label, actor_source=actor_source, action="pass.revoke", tenant_id=site.tenant_id,
                  site_id=site.id, target_type="visitor_pass", target_id=p.id, visitor=p.visitor_name, doors=state)
     return state

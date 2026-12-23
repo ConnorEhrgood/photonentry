@@ -9,12 +9,13 @@ admin's other drafts never go out with them, and nothing that was taken away com
 - a card or PIN that no longer exists is dropped; `enabled` only turns off; its window only narrows.
 
 The snapshot itself is updated (the removal counts as published), then the site's controllers get it with today's passes and commissioned doors
-(`passes.republish`). This runs in the system's session: the person was checked by the route. When a site cannot take new settings now (a
-controller with no inventory, for one), the site is marked in `pending_republish` and the worker tries again (`retry_pending`); the worker
-also sweeps every published site, so a removal is never lost if the API stops between its commit and the republish (`sweep`).
+(`passes.republish`). This runs in the system's session: the person was checked by the route. When a controller cannot take new settings now
+(it has not reported its doors, for one), the others still get theirs, and that one gets its last settings with only the removals applied (audit
+2026-12-22, ENT-4). The site is marked in `pending_republish` and the worker tries again (`retry_pending`); the worker also sweeps every
+published site, so a removal is never lost if the API stops between its commit and the republish (`sweep`).
 
-`site_state` says, per site, whether the doors have the newest settings: `waiting` (not stored yet: the worker retries), `updating` (stored,
-a controller has not applied it), `current`.
+`site_state` says, per site, whether the doors have the newest settings: `waiting` (not stored yet for a controller: the worker retries),
+`updating` (stored, a controller has not applied it; one on its way out of service counts too: it still opens doors), `current`.
 """
 from __future__ import annotations
 
@@ -26,9 +27,10 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import crypto, passes, publishing
+from app import crypto, publishing
 from app.models import (Cardholder, CardholderGroup, Controller, Credential, PendingRepublish, SettingsVersion, Site, SitePublication,
                         VisitorPass)
+from app.passes import republish_or_wait as _republish
 
 
 def _time(v: Any) -> Optional[datetime]:
@@ -106,24 +108,6 @@ def reduce_document(db: Session, site_id: uuid.UUID, document: Dict[str, Any], h
     doc = copy.copy(document)
     doc["cardholders"] = out
     return doc
-
-
-def _republish(db: Session, site: Site, by: Optional[uuid.UUID], now: datetime) -> str:
-    """Store the site's (already updated) snapshot for its controllers. "sent", or "waiting" when it cannot be stored now."""
-    try:
-        with db.begin_nested():
-            passes.republish(db, site, by, now)
-    except passes.PassError as e:
-        row = db.get(PendingRepublish, site.id)
-        if row is None:
-            db.add(PendingRepublish(site_id=site.id, tenant_id=site.tenant_id, since=now, error=e.detail[:500]))
-        else:
-            row.error = e.detail[:500]
-        return "waiting"
-    row = db.get(PendingRepublish, site.id)
-    if row is not None:
-        db.delete(row)
-    return "sent"
 
 
 def apply_site(db: Session, site_id: uuid.UUID, holder_ids: Optional[Set[uuid.UUID]], by: Optional[uuid.UUID], now: datetime) -> Optional[str]:
@@ -211,7 +195,7 @@ def site_state(db: Session, site_ids: Iterable[uuid.UUID]) -> Dict[uuid.UUID, st
     out = {s: "current" for s in ids}
     newest = dict(db.execute(select(SettingsVersion.controller_id, func.max(SettingsVersion.version))
                              .where(SettingsVersion.site_id.in_(ids)).group_by(SettingsVersion.controller_id)).all())
-    for c in db.execute(select(Controller).where(Controller.site_id.in_(ids), Controller.state == "claimed")).scalars():
+    for c in db.execute(select(Controller).where(Controller.site_id.in_(ids), Controller.state.in_(("claimed", "retiring")))).scalars():
         if c.applied_version < newest.get(c.id, 0):
             out[c.site_id] = "updating"
     for s in db.execute(select(PendingRepublish.site_id).where(PendingRepublish.site_id.in_(ids))).scalars():

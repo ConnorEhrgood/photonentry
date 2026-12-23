@@ -8,7 +8,7 @@ import httpx
 import pytest
 from sqlalchemy import select, text
 
-from app import guard, rls
+from app import crypto, guard, rls
 from app.db import SessionLocal, SystemSession
 from app.link.protocol import Event
 from app.models import Controller, DoorAlarm, GuardCursor, GuardLink
@@ -90,6 +90,39 @@ def test_a_refusal_or_an_outage_stops_and_resumes_where_it_stopped(client, world
     fake.down = False
     assert forward(fake)[0].sent == 3
     assert [p["dedup_key"].split(":")[-1] for _, _, p in fake.got] == ["tok-1", "tok-2", "tok-3"]
+
+
+def test_a_slow_guard_does_not_hold_up_the_worker(client, world, link, db):
+    """ENT-13: the same loop sends removals and lockdowns again. Before, 200 events at 10 seconds each held it for half an hour."""
+    ids = setup_site(client, world, link)
+    connect(client, world)
+    events(link, ids["controller"], 1, [("AccessControl/Denied/Credential", {"AccessPointToken": "ap2in"}, {"Reason": "Unauthorized"})] * 30)
+    fake, clock = FakeGuard(), [0.0]
+
+    def slow(url, token, payload):
+        clock[0] += 4
+        return fake(url, token, payload)
+
+    def once():
+        with SystemSession() as s:
+            return guard.forward_all(s, slow, NOW, clock=lambda: clock[0])
+    assert [r.sent for r in once()] == [3] and clock[0] == 12                             # the one that passed the ten seconds is the last
+    assert client.get(f"/tenants/{world.a}/integrations/guard", headers=auth("a-admin")).json()["last_error"] == ""      # slow is no error
+    assert [r.sent for r in once()] == [3] and len(fake.got) == 6
+    assert db.get(GuardCursor, uuid.UUID(ids["controller"])).seq == 6                     # goes on where it stopped, nothing twice or lost
+    assert len({p["dedup_key"] for _, _, p in fake.got}) == 6
+    # The organization served longest ago goes first, so one with much to send does not starve the others.
+    with SystemSession() as s:
+        s.add(GuardLink(tenant_id=uuid.UUID(world.b), token_sealed=crypto.seal("other"), enabled=True, last_ok_at=NOW - timedelta(minutes=5)))
+        s.commit()
+        order = []
+        real = guard.forward_tenant
+        guard.forward_tenant = lambda db, lk, *a, **kw: order.append(str(lk.tenant_id))
+        try:
+            guard.forward_all(s, slow, NOW)
+        finally:
+            guard.forward_tenant = real
+    assert order == [world.b, world.a]
 
 
 def test_an_event_guard_can_never_take_is_skipped_not_a_wall(client, world, link, db):
@@ -208,6 +241,22 @@ def test_console_feed_tokens_and_what_the_feed_shows(client, world, link, db):
     for header in ({"Authorization": f"Bearer {secret}"}, {"Authorization": "Bearer pent_short"}, {}, {"Authorization": "Basic x"}):
         bad = client.get("/integrations/console/v1/doors", headers=header, follow_redirects=False)
         assert bad.status_code == 401 and bad.headers["www-authenticate"] == "Bearer" and "location" not in bad.headers
+
+
+def test_a_wrong_clock_and_a_controller_on_its_way_out_are_alerts(client, world, link, db):
+    """ENT-2, ENT-5."""
+    from app.consolefeed import controller_alerts
+    ids = setup_site(client, world, link)
+    link.store.seen(ids["controller"], NOW, {"clock_ahead_s": 12})
+    c = db.get(Controller, uuid.UUID(ids["controller"]))
+    assert [(a["code"], a["severity"]) for a in controller_alerts(c, NOW)] == [("clock", "warning")]
+    link.store.wrong_clock(c.key_id, 9000, NOW)
+    db.refresh(c)
+    assert [(a["code"], a["severity"]) for a in controller_alerts(c, NOW)] == [("clock", "critical")]
+    shown = client.get(f"/tenants/{world.a}/controllers/{ids['controller']}", headers=auth("a-viewer")).json()
+    assert "2 hours fast" in shown["clock"]["text"] and shown["health"]["clock_refused_at"]
+    c.state, c.health = "retiring", {}
+    assert [a["code"] for a in controller_alerts(c, NOW)] == ["out_of_service"] and "still opens doors" in controller_alerts(c, NOW)[0]["text"]
 
 
 def test_controller_alerts_in_the_feed(client, world, link, db):

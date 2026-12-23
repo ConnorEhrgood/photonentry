@@ -68,6 +68,33 @@ def test_set_checks_references(sim):
     assert sim.call("schedule", "axsch:RemoveSchedule", {"Token": ["standard_always"]}, status=500)["FaultSubCode"] == "ter:NotSupported"
 
 
+def test_an_object_in_use_is_not_removed(sim):
+    """INFERRED (docs/SIMULATOR.md, 11): being strict here makes the client prove that it removes things in the right order."""
+    schedule = {"token": "pe-s-1", "Name": "S", "ScheduleDefinition": "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"}
+    sim.call("schedule", "axsch:SetSchedule", {"Schedule": [schedule]})
+    sim.call("pacs", "pacsaxis:SetAccessProfile", {"AccessProfile": [{"token": "pe-g-1", "Name": "G", "Schedule": ["pe-s-1"], "AccessPolicy": []}]})
+    sim.call("pacs", "axudb:SetUser", {"User": [{"token": "pe-u-1", "Name": "U"}]})
+    sim.call("pacs", "pacsaxis:SetCredential", {"Credential": [{"token": "pe-c-1", "UserToken": "pe-u-1", "IdData": [{"Name": "Card", "Value": "01"}],
+                                                                "CredentialAccessProfile": [{"AccessProfile": "pe-g-1"}]}]})
+    sim.call("doorcontrol", "axtdc:SetDoorScheduleConfiguration", {"DoorScheduleConfiguration": [
+        {"token": "pe-d-1", "DoorSchedule": [{"ScheduledState": [{"ScheduleToken": ["pe-s-1"], "EnterAction": "Unlock"}]}]}]})
+    cfg = sim.call("doorcontrol", "axtdc:GetDoorConfiguration", {"Token": [DOOR1]})["DoorConfiguration"][0]
+    sim.call("doorcontrol", "axtdc:SetDoorConfiguration", {"DoorConfiguration": [{**cfg, "DoorScheduleConfiguration": "pe-d-1"}]})
+
+    def remove(endpoint, method, token, status=200):
+        return sim.call(endpoint, method, {"Token": [token]}, status=status)
+    for endpoint, method, token in (("schedule", "axsch:RemoveSchedule", "pe-s-1"), ("pacs", "pacsaxis:RemoveAccessProfile", "pe-g-1"),
+                                    ("pacs", "axudb:RemoveUser", "pe-u-1"), ("doorcontrol", "axtdc:RemoveDoorScheduleConfiguration", "pe-d-1")):
+        assert remove(endpoint, method, token, 400)["FaultSubCode"] == "ter:ReferenceInUse"
+    sim.call("doorcontrol", "axtdc:SetDoorConfiguration", {"DoorConfiguration": [cfg]})
+    remove("doorcontrol", "axtdc:RemoveDoorScheduleConfiguration", "pe-d-1")
+    remove("pacs", "pacsaxis:RemoveCredential", "pe-c-1")
+    remove("pacs", "axudb:RemoveUser", "pe-u-1")
+    remove("pacs", "pacsaxis:RemoveAccessProfile", "pe-g-1")
+    remove("schedule", "axsch:RemoveSchedule", "pe-s-1")
+    assert not any(t.startswith("pe-") for store in sim.device.store.values() for t in store)
+
+
 def test_lists_are_paged():
     sim = Sim(max_limit=2)
     sim.call("pacs", "axudb:SetUser", {"User": [{"token": f"u{n}", "Name": f"U{n}"} for n in range(5)]})
@@ -117,3 +144,25 @@ def test_outage_and_control_api(sim):
     sim.client.post("/sim/offline", json={"offline": False})
     assert sim.client.post("/sim/clock", json={"offset_s": 60}).json() == {"ok": True}
     assert sim.client.get("/sim/state").json()["counts"]["Door"] == 2
+
+
+def test_time_zone_and_time_servers(sim):
+    """sim/reference/AXIS-TIME.md: errors come with HTTP 200."""
+    def cgi(name, method, params=None, **kw):
+        r = sim.client.post(f"/axis-cgi/{name}", json={"apiVersion": "1.0", "method": method, "params": params or {}}, auth=kw.get("auth", sim.auth))
+        return r.json() if r.status_code == 200 else r.status_code
+    assert cgi("time.cgi", "getDateTimeInfo", auth=("root", "wrong")) == 401 and cgi("other.cgi", "x") == 404
+    assert cgi("time.cgi", "getDateTimeInfo")["data"]["timeZone"] == "America/New_York"
+    assert cgi("time.cgi", "setTimeZone", {"timeZone": "America/Chicago"})["data"] == {"timeZone": "America/Chicago"}
+    assert sim.device.tz == "America/Chicago"
+    for bad in ({}, {"timeZone": "Mars/Olympus"}, {"timeZone": 5}):
+        assert cgi("time.cgi", "setTimeZone", bad)["error"]["code"] == 4004
+    assert cgi("time.cgi", "nope")["error"]["code"] == 4000
+    client = cgi("ntp.cgi", "getNTPInfo")["data"]["client"]
+    assert (client["enabled"], client["serversSource"], client["synced"]) == (True, "DHCP", False)
+    assert cgi("ntp.cgi", "setNTPClientConfiguration", {"enabled": True})["error"]["code"] == 4004
+    assert cgi("ntp.cgi", "setNTPClientConfiguration", {"enabled": True, "NTSEnabled": False, "serversSource": "static", "staticServers": ["t.example"]})["data"] == {}
+    assert cgi("ntp.cgi", "getNTPInfo")["data"]["client"]["synced"] is True
+    assert sim.client.post("/axis-cgi/time.cgi", content=b"{nope", auth=sim.auth).json()["error"]["code"] == 3000
+    sim.device.offline = True
+    assert cgi("time.cgi", "getDateTimeInfo") == 503

@@ -408,13 +408,14 @@ class CallMatch(Base):
 class Lockdown(Base):
     """A site's lockdown (ARCHITECTURE §9.6, decision 17): its scope (the whole site or some doors), why, who started it and how, and who ended it
     and why. At most one is active per site. The doors are locked down by the controller itself (`tdc:LockDownDoor`, one command per door,
-    `start_commands`), so it holds with the cloud away; ending it releases the same doors (`end_commands`). Egress and fire release are never
-    touched (ARCHITECTURE §7.1)."""
+    `start_commands`), so it holds with the cloud away; ending it releases the same doors (`end_commands`). Only doors whose sign-off shows
+    that people can always leave are locked down (ARCHITECTURE §7.1): the others are in `skipped`, with why."""
     __tablename__ = "lockdown"
     id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
     site_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
-    door_ids: Mapped[List[str]] = mapped_column(JSONB, default=list)              # the doors locked down (the whole site: every door it had)
+    door_ids: Mapped[List[str]] = mapped_column(JSONB, default=list)              # the doors locked down
+    skipped: Mapped[List[Dict[str, str]]] = mapped_column(JSONB, default=list)    # the doors asked for and left alone: {"door_id", "why"}
     whole_site: Mapped[bool] = mapped_column(Boolean, default=True)
     reason: Mapped[str] = mapped_column(String(200))
     source: Mapped[str] = mapped_column(String(10), default="app")                # app | input
@@ -468,6 +469,7 @@ class Commissioning(Base):
     lock_type: Mapped[str] = mapped_column(String(40))
     failure_state: Mapped[str] = mapped_column(String(12))            # fail_secure | fail_safe
     egress: Mapped[str] = mapped_column(String(200))
+    exit_path: Mapped[str] = mapped_column(String(12), default="")    # mechanical | power_cut | controller; "": not recorded (rules.EXIT_PATHS)
     special_locking: Mapped[str] = mapped_column(String(20))          # none | delayed_egress | controlled_egress | sensor_release
     fire_release: Mapped[str] = mapped_column(String(12))             # tested | none_present
     fire_tested_on: Mapped[Optional[date]] = mapped_column(Date)

@@ -72,6 +72,14 @@ def parse(header: str) -> Dict[str, str]:
     return parts
 
 
+class ClockError(LinkAuthError):
+    """Correctly signed, but too long ago or in the future: the controller's clock is `ahead_s` seconds ahead (negative: behind)."""
+
+    def __init__(self, kid: str, ahead_s: int) -> None:
+        super().__init__(f"time outside the window: the controller's clock is off by {ahead_s} seconds")
+        self.kid, self.ahead_s = kid, ahead_s
+
+
 class NonceCache:
     """Nonces seen per key inside the window. In memory: a restart forgets them, which a five-minute window makes harmless only together with
     the time check (a request older than five minutes is refused anyway). Several API workers each keep their own; Step 2 moves it to Postgres.
@@ -111,8 +119,6 @@ def verify(header: Optional[str], method: str, path: str, body: bytes, public_ke
         raise LinkAuthError("no signature")
     parts = parse(header)
     t = int(parts["t"])
-    if abs(now - t) > WINDOW_S:
-        raise LinkAuthError("time outside the window (check the controller's clock)")
     public = public_key_for(parts["k"])
     if public is None or key_id(public) != parts["k"]:
         raise LinkAuthError("unknown key")
@@ -120,6 +126,8 @@ def verify(header: Optional[str], method: str, path: str, body: bytes, public_ke
         Ed25519PublicKey.from_public_bytes(public).verify(unb64u(parts["v1"]), message(t, parts["n"], method, path, body))
     except (InvalidSignature, ValueError) as e:
         raise LinkAuthError("bad signature") from e
+    if abs(now - t) > WINDOW_S:              # after the signature: only the holder of the key is told, and noted as having a wrong clock (ENT-2)
+        raise ClockError(parts["k"], t - now)
     if not nonces.use(parts["k"], parts["n"], t, now):
         raise LinkAuthError("nonce already used")
     return parts["k"]

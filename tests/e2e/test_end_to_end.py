@@ -3,6 +3,7 @@ over real HTTP. What a controller in the field does, in order: introduce itself,
 people in at the right times, send every event once and in order, carry out commands, ride out the cloud and itself going away."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -17,7 +18,7 @@ import httpx
 import pytest
 import uvicorn
 
-from app.compiler.axis import compile_controller
+from app.compiler.axis import compile_controller, empty
 from app.compiler.wiegand import card_data
 from app.document import Card
 from app.link.service import Link
@@ -98,8 +99,8 @@ def world(binary, tmp_path):
                ENTRY_LINK_MODEL="AXIS A1610", ENTRY_LINK_SERIAL=MAC.upper(), ENTRY_LINK_FIRMWARE="12.6.1", ENTRY_LINK_EVENT_POLL_MS="100")
     procs = []
 
-    def start_link():
-        p = subprocess.Popen([binary], env=env, stdout=log, stderr=log)
+    def start_link(**more):
+        p = subprocess.Popen([binary], env={**env, **more}, stdout=log, stderr=log)
         procs.append(p)
         return p
 
@@ -238,6 +239,264 @@ def test_settings_that_fail_are_reported_and_not_resent(world):
     assert good == version + 1 and w.cloud.store.get(cid).apply_error == ""
 
 
+def front_and_side(w, cid, *, front=True, office=True, **over):
+    """Settings for this controller: the front door (unlocked in office hours, or not) and the side door, or the side door alone."""
+    doors = [{"id": "side", "name": "Side door", "controller_id": cid, "controller_door": DOOR2},
+             {"id": "front", "name": "Front door", "controller_id": cid if front else "another-controller", "controller_door": DOOR1 if front else "door-b2",
+              "unlock_schedule_id": "office" if office else None},
+             {"id": "server", "name": "Server room", "controller_id": "another-controller", "controller_door": "door-b1"}]
+    return compile_controller(site(doors=doors, **over), cid, w.cloud.store.get(cid).inventory)
+
+
+def send(w, cid, settings):
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).applied_version == version, f"settings version {version} applied")
+
+
+def carry_out(w, cid, kind, door, timeout=15.0):
+    cmd = w.cloud.store.command(cid, kind, door, "Jane", datetime.now(timezone.utc))
+    until(lambda: w.cloud.store.command_state(cmd.id).done, f"the {kind} command", timeout)
+    return w.cloud.store.command_state(cmd.id)
+
+
+def mode(w, door):
+    with w.device.lock:
+        w.device.tick()
+        return w.device.runtime[door].mode
+
+
+def walk_through(w, door):
+    with w.device.lock:
+        w.device.set_physical(door, "Open")
+        w.device.set_physical(door, "Closed")
+
+
+@pytest.mark.parametrize("change", [{"office": False}, {"front": False}], ids=["the schedule is removed", "the door is removed"])
+def test_a_door_that_loses_its_unlock_schedule_in_open_hours_locks(world, change):
+    """ENT-3: Axis door schedules have no exit action, so without the schedule nothing would ever lock the door again."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")                          # Monday, office hours
+    send(w, cid, front_and_side(w, cid))
+    assert mode(w, DOOR1) == "Unlocked"
+    send(w, cid, front_and_side(w, cid, **change))
+    assert mode(w, DOOR1) == "Locked"
+    assert w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == ""
+    assert not any(t.startswith("pe-") for t in w.device.store["DoorScheduleConfiguration"])
+
+
+def test_a_schedule_removed_during_a_lockdown_leaves_the_door_locked_down_and_then_locked(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    send(w, cid, front_and_side(w, cid, office=False))
+    assert mode(w, DOOR1) == "LockedDown"
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    assert mode(w, DOOR1) == "Locked"
+
+
+@pytest.mark.parametrize("released, then", [("2026-11-16 11:00", "Unlocked"), ("2026-11-16 20:00", "Locked")])
+def test_after_a_lockdown_the_door_follows_its_schedule_again(world, released, then):
+    """The controller ignores the schedule during a lockdown: a door locked down in open hours and released at night must not stand open."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert mode(w, DOOR1) == "Unlocked"
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    at(w, released)
+    assert mode(w, DOOR1) == "LockedDown"
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    assert mode(w, DOOR1) == then
+
+
+def test_a_lockdown_or_release_sent_twice_is_done_not_refused(world):
+    """ENT-7: the cloud sends a lockdown again until it hears that it worked. The controller refuses the second one: the door is locked down."""
+    w = world
+    cid = claim(w)
+    for kind, wanted in (("lockdown", "LockedDown"), ("lockdown_release", "Locked")):
+        for _ in range(2):
+            got = carry_out(w, cid, kind, DOOR2)
+            assert (got.ok, got.error, mode(w, DOOR2)) == (True, "", wanted)
+    assert not carry_out(w, cid, "lockdown", "no-such-door").ok                     # still a refusal
+
+
+def test_the_emergency_override_opens_a_locked_down_door_once_and_locks_it_down_again(world):
+    """ENT-7: a locked-down door ignores a plain opening."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))                                             # the front door is unlocked by its schedule: the harder case
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    assert not carry_out(w, cid, "access", DOOR1).ok and mode(w, DOOR1) == "LockedDown"
+    assert carry_out(w, cid, "override_access", DOOR1).ok
+    assert mode(w, DOOR1) == "Accessed"
+    time.sleep(0.5)
+    assert mode(w, DOOR1) == "Accessed"                                              # not cut short
+    walk_through(w, DOOR1)
+    until(lambda: mode(w, DOOR1) == "LockedDown", "the lockdown after the opening")
+    until(lambda: json.loads((w.state / "state.json").read_text())["overrides"] == [], "entry-link to note that the opening is over")
+    # Released while the door is open for the override: it is not locked down again.
+    assert carry_out(w, cid, "override_access", DOOR1).ok
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    walk_through(w, DOOR1)
+    time.sleep(0.5)
+    assert mode(w, DOOR1) == "Unlocked"
+
+
+def test_a_restart_during_the_emergency_override_locks_the_door_down_again(world):
+    w = world
+    cid = claim(w)
+    assert carry_out(w, cid, "lockdown", DOOR2).ok
+    assert carry_out(w, cid, "override_access", DOOR2).ok
+    w.proc.kill()
+    w.proc.wait(5)
+    assert mode(w, DOOR2) == "Accessed"
+    w.cloud.stop()                                                                     # not needed for it
+    w.proc = w.start_link()
+    until(lambda: mode(w, DOOR2) == "LockedDown", "the lockdown after the restart")
+
+
+def test_a_door_released_at_the_moment_its_schedule_ends_does_not_stand_open(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    act, ended = w.device.door_action, []
+
+    def late(door, action):
+        if action == "Unlock" and not ended:                                           # the schedule ends, and locks the door, just before entry-link unlocks it
+            ended.append(door)
+            at(w, "2026-11-16 20:00")
+            w.device.tick()
+        act(door, action)
+    w.device.door_action = late
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok and ended == [DOOR1]
+    assert mode(w, DOOR1) == "Locked"
+
+
+def lost(w, cid, kind, door):
+    """A command whose answer is lost on its way to the controller: handed out, and handed out again ten seconds later."""
+    real = w.cloud.store.due_commands
+    w.cloud.store.due_commands = lambda c, now: []
+    cmd = w.cloud.store.command(cid, kind, door, "Jane", datetime.now(timezone.utc))
+    assert cmd.id in {c.id for c in real(cid, datetime.now(timezone.utc))}
+    w.cloud.store.due_commands = real
+    time.sleep(1.1)                                                                    # what is asked for next is a second newer
+    return cmd
+
+
+@pytest.mark.parametrize("old, new", [("lockdown", "lockdown_release"), ("lockdown_release", "lockdown"), ("unlock", "lock")])
+def test_an_old_order_that_arrives_after_a_newer_one_is_not_carried_out(world, old, new):
+    """Before, a lost "lock down" came again after the release and locked the door down for good, with no lockdown on; a lost release opened a door in
+    the middle of the next lockdown; and a lost "unlock" unlocked the door that somebody had just locked."""
+    w = world
+    cid = claim(w)
+    cmd = lost(w, cid, old, DOOR2)
+    assert carry_out(w, cid, new, DOOR2).ok
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the old order to come again", timeout=25)
+    got = w.cloud.store.command_state(cmd.id)
+    assert (got.ok, got.error) == (False, "a newer command was carried out before it arrived")
+    assert mode(w, DOOR2) == ("LockedDown" if new == "lockdown" else "Locked")
+
+
+def test_an_override_that_arrives_after_the_lockdown_does_not_lock_the_door_down(world):
+    w = world
+    cid = claim(w)
+    assert carry_out(w, cid, "lockdown", DOOR2).ok
+    cmd = lost(w, cid, "override_access", DOOR2)
+    assert carry_out(w, cid, "lockdown_release", DOOR2).ok
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the override to come again", timeout=25)
+    walk_through(w, DOOR2)
+    time.sleep(0.5)
+    assert mode(w, DOOR2) == "Locked"
+
+
+def test_a_restarted_controller_locks_its_doors_down_again(world):
+    """Axis does not say whether a lockdown outlives a restart. Without it the door would follow its unlock schedule in the middle of an incident, while
+    the app says that the lockdown is confirmed."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+
+    def restart():
+        w.proc.kill()
+        w.proc.wait(5)
+        with w.device.lock:
+            w.device.runtime[DOOR1].sticky = w.device.runtime[DOOR1].schedule_state = None
+        assert mode(w, DOOR1) == "Unlocked"
+        w.proc = w.start_link()
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    w.cloud.stop()                                                                     # not needed for it
+    restart()
+    until(lambda: mode(w, DOOR1) == "LockedDown", "the lockdown after the restart")
+    w.cloud.start()
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    restart()                                                                          # and a lockdown that ended stays ended
+    time.sleep(1)
+    assert mode(w, DOOR1) == "Unlocked"
+
+
+def test_a_door_locks_even_when_its_other_settings_are_refused(world):
+    """ENT-3: a door time the controller does not take must not keep the door on the unlock schedule it lost."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    settings = front_and_side(w, cid, office=False)
+    settings["doors"][0]["AccessTime"] = "seven seconds"
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    assert "bad duration" in w.cloud.store.get(cid).apply_error and mode(w, DOOR1) == "Locked"
+
+
+def test_a_removed_card_goes_even_when_other_settings_are_refused(world):
+    """ENT-3: taking a card away must not wait for an unlock schedule the controller refuses. Every refusal is reported."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert present(w, BOB)[0] is True
+    settings = front_and_side(w, cid, cardholders=[h.model_dump() for h in site().cardholders if h.id != "bob"])
+    settings["door_schedules"][0]["DoorSchedule"][0]["ScheduledState"][0]["ScheduleToken"] = ["no-such-schedule"]
+    settings["users"].append({"token": "pe-u-" + "x" * 70, "Name": "Too long", "Description": "", "Attribute": []})
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    error = w.cloud.store.get(cid).apply_error
+    assert "InvalidDoorScheduleFault" in error and "token longer than 64" in error
+    assert present(w, BOB) == (False, "InvalidCredential")
+    assert "pe-c-bob-card" not in w.device.store["Credential"] and "pe-u-bob" not in w.device.store["User"]
+    assert mode(w, DOOR1) == "Unlocked"                                          # what was not refused still applies
+
+
+def test_a_suspended_card_stops_even_when_another_card_is_refused(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    holders = [{**h.model_dump(), "suspended": h.id == "bob" or h.suspended} for h in site().cardholders]
+    settings = front_and_side(w, cid, cardholders=holders)
+    settings["credentials"].append({"token": "pe-c-new", "UserToken": "", "IdData": [{"Name": "Card", "Value": "77"}],
+                                    "CredentialAccessProfile": [{"AccessProfile": "no-such-profile"}]})
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    assert "InvalidCredentialFault" in w.cloud.store.get(cid).apply_error
+    assert present(w, BOB) == (False, "CredentialNotEnabled")
+
+
+def test_a_very_long_fault_does_not_stop_the_sync(world):
+    """A command's error is at most 500 characters in the protocol: a longer one, or one cut inside a character, refuses the whole sync."""
+    w = world
+    cid = claim(w)
+    for door in ("x" + "\u00fc" * 600, "xx" + "\u00fc" * 600):             # one of the two is cut inside a character
+        assert "ter:NotFound" in carry_out(w, cid, "access", door).error
+    assert carry_out(w, cid, "access", DOOR2).ok
+
+
 def test_the_cloud_away_loses_nothing(world):
     w = world
     cid = claim(w)
@@ -298,6 +557,194 @@ def test_a_disabled_controller_stops_syncing(world):
     time.sleep(2.0)
     assert w.cloud.store.get(cid).last_seen == seen                    # no more syncs, only hellos (which do not count as syncs)
     assert "disabled" in w.log_path.read_text()
+
+
+def test_a_controller_leaving_service_gives_up_its_cards_and_locks_its_doors_first(world):
+    """ENT-5: only cut off, it would go on opening doors for every card it has, for good."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert present(w, BOB)[0] is True and mode(w, DOOR1) == "Unlocked"
+    w.device.store["User"]["installer-test"] = {"token": "installer-test", "Name": "Test", "Attribute": []}
+    w.cloud.store.retire(cid)
+    w.cloud.store.publish(cid, empty(cid, "site-1", "America/New_York"))
+    until(lambda: w.cloud.store.get(cid).state == "disabled", "the controller to be out of service")
+    assert present(w, BOB) == (False, "InvalidCredential") and mode(w, DOOR1) == "Locked"
+    assert {t for store in w.device.store.values() for t in store if t.startswith("pe-")} == set()
+    assert "installer-test" in w.device.store["User"]                                 # not ours
+
+
+# ---- the controller's clock (ENT-2) ----
+
+
+def health(w, cid):
+    return w.cloud.store.get(cid).health
+
+
+def test_the_controller_is_put_in_the_sites_time_zone_before_any_schedule(world):
+    """Before: a controller left on UTC unlocked an 8:00 door at 3:00 in the morning, and nobody was told."""
+    w = world
+    w.device.tz = "UTC"
+    cid = claim(w)
+    send(w, cid, front_and_side(w, cid))
+    assert w.device.tz == "America/New_York"
+    calls = w.device.calls
+    assert calls.index("time.cgi:setTimeZone") < calls.index("axsch:SetSchedule")
+    at(w, "2026-11-16 07:00")
+    assert mode(w, DOOR1) == "Locked"
+    at(w, "2026-11-16 10:00")
+    assert mode(w, DOOR1) == "Unlocked"
+    until(lambda: health(w, cid).get("timezone") == "America/New_York", "the time zone in the health report")
+    n = calls.count("time.cgi:setTimeZone")
+    send(w, cid, front_and_side(w, cid, office=False))
+    assert calls.count("time.cgi:setTimeZone") == n                                    # only when it differs
+
+
+def test_with_the_wrong_time_zone_only_access_is_taken_away(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    schedules = dict(w.device.store["Schedule"])
+    holders = [{**h.model_dump(), "suspended": True} if h.id == "bob" else h.model_dump() for h in site().cardholders if h.id != "carol"]
+    settings = front_and_side(w, cid, cardholders=holders, holiday_calendar_id=None, office=False)
+    settings["timezone"] = "Mars/Olympus"                                              # the controller refuses it
+    alice = next(c for c in settings["credentials"] if c["token"] == "pe-c-alice-card")
+    assert mode(w, DOOR1) == "Unlocked" and len(alice["CredentialAccessProfile"]) > 1
+    kept = alice["CredentialAccessProfile"] = alice["CredentialAccessProfile"][:1]
+    alice["ValidTo"] = "2026-11-16T12:00:00Z"
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    assert "setTimeZone: HTTP 200 Invalid parameter" in w.cloud.store.get(cid).apply_error
+    assert w.device.store["Schedule"] == schedules                                     # no schedule goes out
+    assert present(w, BOB) == (False, "CredentialNotEnabled") and "pe-c-carol-card" not in w.device.store["Credential"]
+    now = w.device.store["Credential"]["pe-c-alice-card"]                               # one group less, and an earlier end
+    assert (now["CredentialAccessProfile"], now["ValidTo"], now["Enabled"]) == (kept, "2026-11-16T12:00:00Z", True)
+    assert mode(w, DOOR1) == "Locked"                                                   # and a door without its unlock schedule locks
+
+
+def test_a_controller_without_a_time_server_gets_one_and_a_working_one_is_left_alone(world):
+    w = world
+    cid = claim(w)
+    until(lambda: health(w, cid).get("time_synced"), "the time servers in the health report")
+    assert w.device.ntp["staticServers"] == ["time.cloudflare.com", "time.nist.gov"] and w.device.ntp["serversSource"] == "static"
+    assert health(w, cid)["time_servers"] == "time.cloudflare.com time.nist.gov"
+    w.proc.send_signal(signal.SIGTERM)
+    w.proc.wait(5)
+    w.device.ntp.update(serversSource="DHCP", advertisedServers=["10.152.0.1"], staticServers=[], synced=True)
+    w.proc = w.start_link()
+    until(lambda: health(w, cid).get("time_servers") == "10.152.0.1", "the network's time server in the health report")
+    assert w.device.ntp["serversSource"] == "DHCP"
+
+
+def test_a_controller_whose_clock_is_wrong_is_told_and_its_time_servers_are_checked(world):
+    w = world
+    cid = claim(w)
+    until(lambda: health(w, cid).get("time_synced"), "the first time servers")
+    w.device.ntp.update(serversSource="DHCP", advertisedServers=["10.152.0.1"], staticServers=[], synced=False)      # one that does not answer
+    w.cloud.link.clock = lambda: datetime.now(timezone.utc) - timedelta(hours=2)
+    until(lambda: health(w, cid).get("clock_refused_at"), "the refusal on the controller's record")
+    assert 7190 <= health(w, cid)["clock_ahead_s"] <= 7210
+    until(lambda: w.device.ntp["serversSource"] == "static", "our time servers instead of the one that does not work")
+    assert "clock is wrong" in w.log_path.read_text()
+    w.cloud.link.clock = lambda: datetime.now(timezone.utc)
+    until(lambda: "clock_refused_at" not in health(w, cid), "a sync once the clock is right", timeout=40)
+    assert w.cloud.store.get(cid).state == "claimed"
+
+
+def test_a_command_is_timed_by_the_clouds_clock_not_the_controllers(world):
+    """A controller 40 seconds fast refused every opening from the app: they expire after 15 seconds."""
+    w = world
+    cid = claim(w)
+    slow = lambda: datetime.now(timezone.utc) - timedelta(seconds=40)  # noqa: E731
+    w.proc.kill()
+    w.proc.wait(5)
+    w.cloud.link.clock = slow
+    w.proc = w.start_link()
+    until(lambda: health(w, cid).get("clock_ahead_s", 0) >= 39, "a sync by the cloud's clock")
+    cmd = w.cloud.store.command(cid, "access", DOOR2, "Jane", slow())
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the opening")
+    assert w.cloud.store.command_state(cmd.id).ok and mode(w, DOOR2) == "Accessed"
+
+
+def test_a_late_command_is_refused_by_a_controller_whose_clock_is_slow(world):
+    """The other way around: by its own clock, 40 seconds slow, a command that ran out on its way here still looks good."""
+    w = world
+    cid = claim(w)
+    fast = lambda: datetime.now(timezone.utc) + timedelta(seconds=40)  # noqa: E731
+    w.cloud.link.clock = fast
+    until(lambda: health(w, cid).get("clock_ahead_s", 0) <= -39, "a sync by the cloud's clock")
+    cmd = w.cloud.store.command(cid, "access", DOOR2, "Jane", fast() - timedelta(seconds=20))            # ran out five seconds ago
+    real = w.cloud.store.due_commands
+    w.cloud.store.due_commands = lambda c, now: real(c, now - timedelta(seconds=20))                     # and yet it arrives
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the refusal")
+    got = w.cloud.store.command_state(cmd.id)
+    assert (got.ok, got.error, mode(w, DOOR2)) == (False, "expired before it arrived", "Locked")
+
+
+class SlowLine:
+    """A line to the cloud on which answers that carry a command hang for a while."""
+
+    def __init__(self, port: int, hold_s: float) -> None:
+        self.to, self.hold_s = port, hold_s
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                near, _ = self.server.accept()
+            except OSError:
+                return
+            far = socket.create_connection(("127.0.0.1", self.to))
+            threading.Thread(target=self._pump, args=(near, far, 0.0), daemon=True).start()
+            threading.Thread(target=self._pump, args=(far, near, self.hold_s), daemon=True).start()
+
+    @staticmethod
+    def _pump(a: socket.socket, b: socket.socket, hold_s: float) -> None:
+        try:
+            while True:
+                data = a.recv(65536)
+                if hold_s and b'"kind":"access"' in data:
+                    time.sleep(hold_s)
+                if not data:
+                    b.shutdown(socket.SHUT_WR)
+                    return
+                b.sendall(data)
+        except OSError:
+            pass
+
+
+def test_an_opening_that_hung_on_its_way_is_not_carried_out(world):
+    """An answer says when it was written, not when it arrives: an opening asked for 20 seconds ago would open a door that nobody stands at any more."""
+    w = world
+    cid = claim(w)
+    w.proc.kill()
+    w.proc.wait(5)
+    line = SlowLine(w.cloud.port, 20)
+    w.proc = w.start_link(ENTRY_LINK_CLOUD=f"http://127.0.0.1:{line.port}")
+    seen = w.cloud.store.get(cid).last_seen
+    until(lambda: w.cloud.store.get(cid).last_seen > seen, "a sync over the slow line")
+    got = carry_out(w, cid, "access", DOOR2, timeout=60)
+    assert (got.ok, got.error, mode(w, DOOR2)) == (False, "expired before it arrived", "Locked")
+    line.server.close()
+
+
+def test_nothing_is_written_while_nothing_happens(world):
+    """ENT-14: the state was written to the controller's flash after every poll, once a second for years."""
+    w = world
+    cid = claim(w)
+    publish(w, cid)
+    until(lambda: len(w.cloud.store.events(cid)) == len(w.device.log), "the first events")
+    time.sleep(1)
+    before = (w.state / "state.json").stat().st_mtime_ns
+    time.sleep(1.5)                                                                                      # fifteen polls
+    assert (w.state / "state.json").stat().st_mtime_ns == before
+    with w.device.lock:
+        w.device.set_physical(DOOR2, "Open")
+    until(lambda: (w.state / "state.json").stat().st_mtime_ns != before, "the state after a new event")
 
 
 # ---- the intercoms' endpoint (BUILD-GUIDE §5): unlock from a call, action URLs ----
