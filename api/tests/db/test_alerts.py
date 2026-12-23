@@ -157,7 +157,10 @@ def test_a_controller_refused_because_of_its_clock_is_not_called_offline(client,
     assert set(open_now()) == {"offline"}
 
 
-def test_a_lockdown_and_a_release_that_doors_do_not_confirm(client, world, link, site, db):
+def test_a_lockdown_and_a_release_that_doors_do_not_confirm(client, world, link, site, db, monkeypatch):
+    from app.routes import lockdown as lockdown_route
+    view = lockdown_route.view
+
     def confirm_all():
         db.execute(text("UPDATE link_command SET done = true, ok = true"))
         db.commit()
@@ -177,6 +180,12 @@ def test_a_lockdown_and_a_release_that_doors_do_not_confirm(client, world, link,
     lock(False)
     check(began + 3 * MIN)
     assert open_now()["lockdown"].title == "Still locked down: Front door, Side door"
+    monkeypatch.setattr(lockdown_route, "view", lambda *a: {**view(*a), "releasing": False})       # nothing left to release (its controller was wiped)
+    check(began + 3 * MIN)
+    assert open_now() == {}
+    monkeypatch.undo()
+    check(began + 3 * MIN)
+    assert set(open_now()) == {"lockdown"}
     confirm_all()
     check(began + 3 * MIN)
     assert open_now() == {}
@@ -189,6 +198,7 @@ def test_a_forced_door_is_told_even_when_it_closes_at_once(client, world, link, 
     a = open_now()["forced"]
     assert a.title == "Front door was forced open" and "2:05 PM EST" in a.detail
     report(link, site, "Door/State/DoorAlarm", at=NOW + MIN, State="DoorForcedOpen")   # a loose contact does not mail every minute
+    report(link, site, "Door/State/DoorAlarm", at=NOW + MIN + timedelta(seconds=4), State="Normal")
     assert check(NOW + MIN) == 0
     box = Outbox()
     assert mailed(box, NOW + MIN) == 3
@@ -211,6 +221,19 @@ def test_a_door_held_open(client, world, link, site, db):
     assert check(NOW + 6 * MIN) == 1 and open_now()["held_open"].title == "Front door is held open"
     report(link, site, "Door/State/DoorAlarm", at=NOW + 7 * MIN, State="Normal")
     check(NOW + 13 * MIN)
+    assert open_now() == {}
+
+
+def test_a_forced_door_that_stays_open_is_not_forgotten(client, world, link, site):
+    """The alert that it was forced goes after 15 minutes; the door standing open does not."""
+    report(link, site, "Door/State/DoorAlarm", State="DoorForcedOpen")
+    assert check() == 1 and set(open_now()) == {"forced"}
+    put(site, last_seen=NOW + 20 * MIN)
+    assert check(NOW + 6 * MIN) == 1 and open_now()["held_open"].title == "Front door was forced open and has not closed"
+    check(NOW + 20 * MIN)
+    assert set(open_now()) == {"held_open"}
+    report(link, site, "Door/State/DoorAlarm", at=NOW + 21 * MIN, State="Normal")
+    check(NOW + 21 * MIN)
     assert open_now() == {}
 
 

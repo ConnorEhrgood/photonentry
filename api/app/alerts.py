@@ -13,7 +13,7 @@ The worker looks every pass (`check`), keeps what it finds in `site_alert` (show
 | `clock` | a controller's clock is off by 30 seconds or more: schedules and remote opens go wrong | admins |
 | `lockdown` | a lockdown, or its release, is not confirmed at a door after a minute | whoever may lock down |
 | `forced` | a door was forced open | admins |
-| `held_open` | a door has been held open for 5 minutes | admins |
+| `held_open` | a door has been held open for 5 minutes, or still stands open 5 minutes after it was forced | admins |
 | `wrong_pins` | 5 wrong PINs within 5 minutes at one reader | admins |
 
 "Admins" are the people with `entry.config.manage` at that site, partner staff included; "whoever may lock down" those with `entry.lockdown`.
@@ -204,8 +204,9 @@ def _lockdowns(db: Session, w: _World) -> List[Finding]:
         began = lk.ended_at or lk.started_at
         if lk.site_id not in w.sites or w.now - began <= UNCONFIRMED_AFTER:
             continue
-        missing = ", ".join(d["door"] for d in view(db, lk)["doors"] if d["state"] != "done" and d["door"] != "(removed)")
-        if not missing:
+        v = view(db, lk)
+        missing = ", ".join(d["door"] for d in v["doors"] if d["state"] != "done" and d["door"] != "(removed)")
+        if not missing or not (v["active"] or v["releasing"]):             # the banner's rule too: nothing that still has to be released
             continue
         if lk.ended_at is None:
             title, detail = f"Not locked down yet: {missing}", (f"The lockdown began {w.at(lk.site_id, began)}, and these doors have not confirmed it. "
@@ -221,9 +222,10 @@ def _held_open(db: Session, w: _World) -> List[Finding]:
     out = []
     for s in db.execute(select(DoorState).where(DoorState.topic == "Door/State/DoorAlarm", DoorState.occurred_at < w.now - HELD_OPEN_AFTER)).scalars():
         door = w.index.door_of(s.controller_id, {"DoorToken": s.door})
-        if door is not None and normalize(s.topic, s.data).kind == "held_open":
-            out.append(Finding(door.site_id, "held_open", str(door.id), f"{door.name} is held open", f"Since {w.at(door.site_id, s.occurred_at)}.",
-                               s.occurred_at))
+        kind = normalize(s.topic, s.data).kind
+        if door is not None and kind in ("held_open", "forced"):
+            title = f"{door.name} is held open" if kind == "held_open" else f"{door.name} was forced open and has not closed"
+            out.append(Finding(door.site_id, "held_open", str(door.id), title, f"Since {w.at(door.site_id, s.occurred_at)}.", s.occurred_at))
     return out
 
 
