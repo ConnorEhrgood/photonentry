@@ -413,7 +413,14 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
     existing = {h.ref: h for h in db.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.ref.is_not(None))).scalars()}
     if issue and headers & {"card_number", "pin"}:
         _may_check_credentials(ctx)
-    known_prints = set(db.execute(select(Credential.fingerprint).where(Credential.tenant_id == ctx.tenant_id)).scalars()) if issue else set()
+    # Across the whole organization, not only the sites this admin can see. Read under row-level security it would miss a card or PIN held at another
+    # site, which then passes the check here and collides on uq_credential_fingerprint at the insert below: an uncounted cross-site oracle (and a 500).
+    # The "already belongs to someone" answer is the one ENT-A-3 already allows, audited and counted, and it never says at which site.
+    if issue:
+        with SystemSession() as s:
+            known_prints = set(s.execute(select(Credential.fingerprint).where(Credential.tenant_id == ctx.tenant_id)).scalars())
+    else:
+        known_prints = set()
 
     plan: List[Dict[str, Any]] = []
     errors: List[str] = []
@@ -442,21 +449,27 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
             log(db, ctx, "cardholder.import_check", site_id=site.id, target_type="site", target_id=site.id, **summary)
             db.commit()
         return {"dry_run": True, **summary}
-    for p in plan:
-        h = p["holder"]
-        if h is None:
-            h = Cardholder(id=uuid.uuid4(), tenant_id=ctx.tenant_id, name=p["name"], ref=p["ref"], email=p["email"])
-            db.add(h)
-            db.flush()
-        else:
-            h.name, h.email = p["name"], p["email"] or h.email
-        have = {m.group_id for m in db.execute(select(CardholderGroup).where(CardholderGroup.cardholder_id == h.id)).scalars()}
-        for g in p["groups"]:
-            if g.id not in have:
-                db.add(CardholderGroup(cardholder_id=h.id, group_id=g.id, tenant_id=ctx.tenant_id, site_id=site.id))
-        for cred in p["credentials"]:
-            db.add(_new_credential(ctx, h, cred))
-    db.flush()
+    try:
+        for p in plan:
+            h = p["holder"]
+            if h is None:
+                h = Cardholder(id=uuid.uuid4(), tenant_id=ctx.tenant_id, name=p["name"], ref=p["ref"], email=p["email"])
+                db.add(h)
+                db.flush()
+            else:
+                h.name, h.email = p["name"], p["email"] or h.email
+            have = {m.group_id for m in db.execute(select(CardholderGroup).where(CardholderGroup.cardholder_id == h.id)).scalars()}
+            for g in p["groups"]:
+                if g.id not in have:
+                    db.add(CardholderGroup(cardholder_id=h.id, group_id=g.id, tenant_id=ctx.tenant_id, site_id=site.id))
+            for cred in p["credentials"]:
+                db.add(_new_credential(ctx, h, cred))
+        db.flush()
+    except IntegrityError:
+        # A reference or a card/PIN the planning phase could not see (another site, or a second import at the same moment) collided on a unique
+        # constraint. Keep the import all-or-nothing, and count the clash rather than leaking it as a 500 (defense in depth behind the check above).
+        _clash(db, ctx, None, "import", "import")
+        raise problem({"code": "credential_exists", "detail": "A reference, card or PIN in the file already belongs to someone in this organization"}, 409)
     log(db, ctx, "cardholder.import", site_id=site.id, target_type="site", target_id=site.id, **summary)
     db.commit()
     return {"dry_run": False, **summary}
