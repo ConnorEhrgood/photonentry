@@ -8,6 +8,7 @@ import { loadApps } from '../shell/AppSwitcher'
 import { settingsTabs } from '../pages/Hubs'
 import logo from '../assets/photon-logo.png'
 import { LockdownBanner, useActiveLockdowns } from './Lockdown'
+import { ChangesContext, UnpublishedBanner, useChanges } from './Unpublished'
 
 /** "Manage organization": people, sites and products are managed in the PhotonID directory app, not here. */
 export const DIRECTORY_URL = config.directoryAppUrl
@@ -23,6 +24,7 @@ export function Layout() {
   const siteSlug = inSite?.params.siteSlug ?? null
   // The suite's app switcher: every product, opening on this same organization and site (never another customer; photonid docs/HOME-PLAN.md §3).
   const lockdowns = useActiveLockdowns()
+  const changes = useChanges()
   const loadSwitcher = useCallback(async () => loadApps(config.directoryApiUrl, await source.getAccessToken(), orgSlug!, siteSlug), [source, orgSlug, siteSlug])
   if (moved) return <Navigate to={moved} replace />
   if (missing) return <OrgNotFound />
@@ -43,6 +45,14 @@ export function Layout() {
   const footer: NavItem[] = settingsTabs(can).length > 0 ? [{ to: path('/settings'), label: 'Settings', icon: 'settings' }] : []
   const who = me?.name || me?.email || 'Account'
   const ends = current.expires_at ? new Date(current.expires_at) : null
+  const notice = lockdowns.length > 0 ? <LockdownBanner lockdowns={lockdowns} /> : current.status === 'suspended' ? (
+    <div className="ph-banner ph-banner-warning" role="alert">
+      This organization’s PhotonEntry plan needs attention: new doors and cardholders are paused. Every door and credential keeps working.
+    </div>
+  ) : ends ? (
+    <div className="ph-banner ph-banner-info" role="status">Your access to {current.name} ends {ends.toLocaleString()}.</div>
+  ) : null
+  const unpublished = changes?.sites.some((s) => s.unpublished.length > 0) ? <UnpublishedBanner changes={changes} /> : null
 
   return (
     <AppShell
@@ -56,13 +66,7 @@ export function Layout() {
           {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
       ) : <span className="ph-hint">{current.name}</span>}
-      banner={lockdowns.length > 0 ? <LockdownBanner lockdowns={lockdowns} /> : current.status === 'suspended' ? (
-        <div className="ph-banner ph-banner-warning" role="alert">
-          This organization’s PhotonEntry plan needs attention: new doors and cardholders are paused. Every door and credential keeps working.
-        </div>
-      ) : ends ? (
-        <div className="ph-banner ph-banner-info" role="status">Your access to {current.name} ends {ends.toLocaleString()}.</div>
-      ) : undefined}
+      banner={notice || unpublished ? <>{notice}{unpublished}</> : undefined}
       account={{
         name: who,
         detail: me?.email && me.email !== who ? me.email : undefined,
@@ -72,7 +76,7 @@ export function Layout() {
         ],
       }}
     >
-      <Outlet />
+      <ChangesContext.Provider value={changes}><Outlet /></ChangesContext.Provider>
     </AppShell>
   )
 }

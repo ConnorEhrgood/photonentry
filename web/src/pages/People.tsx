@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Cardholder, Credential, Group, Site, Member } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { DIRECTORY_URL } from '../components/Layout'
 import { useTenant } from '../auth/TenantContext'
 import { useSites } from '../components/sites'
 import { ConfirmButton, ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { siteTime } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 
 /** Every site's access groups, for naming a cardholder's groups and choosing them. */
@@ -24,6 +25,18 @@ export function DoorsBadge({ doors }: { doors?: Cardholder['doors'] }) {
   if (doors === 'updating') return <StatusBadge tone="info">Reaching the doors</StatusBadge>
   if (doors === 'waiting') return <StatusBadge tone="error">Not at the doors yet</StatusBadge>
   return null
+}
+
+/** What a card or PIN does at the doors now: never "Works" before the publish that sends it (audit ENT-15). */
+export function CredentialBadge({ c, holder, now = Date.now() }: { c: Credential; holder: Cardholder; now?: number }) {
+  if (!c.enabled) return <StatusBadge tone="warning">Turned off</StatusBadge>
+  if (holder.suspended) return <StatusBadge tone="warning">Suspended</StatusBadge>
+  const ends = [c.valid_to, holder.valid_to].some((t) => t && new Date(t).getTime() <= now)
+  if (ends) return <StatusBadge tone="warning">Expired</StatusBadge>
+  if (holder.groups.length === 0) return <StatusBadge tone="info">No access group yet</StatusBadge>
+  if (c.published === false) return <StatusBadge tone="info">Not published yet</StatusBadge>
+  if ([c.valid_from, holder.valid_from].some((t) => t && new Date(t).getTime() > now)) return <StatusBadge tone="info">Not valid yet</StatusBadge>
+  return <StatusBadge tone="ok">Works</StatusBadge>
 }
 
 /** The people who open doors (cardholders: PhotonEntry's own records), their groups and their cards and PINs. */
@@ -64,21 +77,21 @@ export function PeoplePage() {
                   </td>
                   <td data-label="Reference">{p.ref ?? ''}</td>
                   <td data-label="Groups">{p.groups.map((id) => { const g = groupName(id); return g ? (multi ? `${g.name} (${g.site.name})` : g.name) : null }).filter(Boolean).join(', ') || <span className="ph-hint">None</span>}</td>
-                  <td data-label="State">{p.suspended ? <StatusBadge tone="warning">Suspended</StatusBadge> : <StatusBadge tone="ok">Active</StatusBadge>} <DoorsBadge doors={p.doors} /></td>
+                  <td data-label="State">{p.suspended ? <StatusBadge tone="warning">Suspended</StatusBadge> : <StatusBadge tone="ok">Active</StatusBadge>} {p.access_lost_at && <StatusBadge tone="warning">Lost app access: keep their card?</StatusBadge>} <DoorsBadge doors={p.doors} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {open && <PersonDialog person={open === 'new' ? null : open} groups={groups.data ?? []} multi={multi}
+      {open && <PersonDialog person={open === 'new' ? null : open} groups={groups.data ?? []} sites={sites.data ?? []} multi={multi}
         onClose={() => setOpen(null)} onSaved={async () => { await people.reload() }} />}
     </>
   )
 }
 
-function PersonDialog({ person, groups, multi, onClose, onSaved }: {
-  person: Cardholder | null; groups: (Group & { site: Site })[]; multi: boolean; onClose: () => void; onSaved: () => Promise<void>
+function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
+  person: Cardholder | null; groups: (Group & { site: Site })[]; sites: Site[]; multi: boolean; onClose: () => void; onSaved: () => Promise<void>
 }) {
   const { api } = useAuth()
   const { current, can } = useTenant()
@@ -93,6 +106,13 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
   const [chosen, setChosen] = useState<string[]>(person?.groups ?? [])
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<Cardholder | null>(person)
+  // The list does not say which doors are behind: ask for this person.
+  useEffect(() => {
+    if (!person?.doors || person.doors === 'current') return
+    let gone = false
+    api.get<Cardholder>(`/tenants/${t}/cardholders/${person.id}`).then((p) => { if (!gone) setSaved(p) }).catch(() => {})
+    return () => { gone = true }
+  }, [api, t, person])
   const save = async () => {
     setError(null)
     try {
@@ -108,8 +128,31 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
       setError(e instanceof Error ? e.message : String(e))
     }
   }
+  // Their PhotonID access to the app ended (audit PID-12): suspend their cards, or keep them.
+  const answer = async (keep: boolean) => {
+    setError(null)
+    try {
+      const url = `/tenants/${t}/cardholders/${saved!.id}`
+      const p = await (keep ? api.post<Cardholder>(`${url}/keep`) : api.patch<Cardholder>(url, { suspended: true }))
+      setSaved(p)
+      setSuspended(p.suspended)
+      await onSaved()
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
   return (
     <Modal title={person ? person.name : 'Add a person'} onClose={onClose} wide>
+      {saved?.access_lost_at && (
+        <div className="ph-banner ph-banner-warning" role="status">
+          <p><strong>Their access to PhotonEntry ended on {new Date(saved.access_lost_at).toLocaleDateString()}; their cards and PINs still work.</strong>{' '}
+            {saved.access_lost_why === 'app_only' ? 'They are still in this organization in PhotonID.' : 'Whether they are still in this organization is not known yet: PhotonID is asked.'}</p>
+          <div className="ph-actions">
+            <button className="ph-btn ph-btn-danger ph-btn-sm" onClick={() => void answer(false)}>Suspend their cards</button>
+            <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void answer(true)}>Keep them working</button>
+          </div>
+        </div>
+      )}
+      {saved?.suspended && saved.suspended_why && <p className="ph-banner ph-banner-info" role="status">
+        Suspended by PhotonEntry: they {saved.suspended_why === 'left' ? 'left this organization in PhotonID' : 'lost their access to PhotonEntry'}.</p>}
       <div className="pe-row">
         <div className="ph-field"><label htmlFor="p-name">Name</label><input id="p-name" className="ph-input" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className="ph-field"><label htmlFor="p-ref">Reference</label><input id="p-ref" className="ph-input" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Employee or unit number" /></div>
@@ -140,6 +183,17 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
           {saved.doors === 'waiting' ? 'A site could not take the change yet; it is retried every few seconds. Until then the old settings still work there.'
             : 'The change is on its way: the doors keep the old settings until their controller applies it.'}</p>
       )}
+      {saved && (saved.behind?.length ?? 0) > 0 && (
+        <ul className="pe-plain" aria-label="Doors without the change">
+          {saved.behind!.map((b) => {
+            const at = sites.find((s) => s.id === b.site_id)
+            return (
+              <li key={`${b.site_id}-${b.door}`} className="pe-item"><span>{b.door}{multi && at ? ` (${at.name})` : ''}: not applied{b.offline_since ? `, offline since ${siteTime(b.offline_since, at?.timezone)}` : ' yet'}</span>
+                {b.offline_since && <StatusBadge tone="error">Old settings</StatusBadge>}</li>
+            )
+          })}
+        </ul>
+      )}
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">
         <button className="ph-btn" disabled={!name.trim()} onClick={() => void save()}>{saved ? 'Save' : 'Add'}</button>
@@ -152,12 +206,18 @@ function PersonDialog({ person, groups, multi, onClose, onSaved }: {
   )
 }
 
+/** A PIN nobody chose, from the browser's own random source. The API refuses the few obvious ones it could still draw. */
+export function randomPin(length: number): string {
+  return Array.from(crypto.getRandomValues(new Uint32Array(length)), (n) => String(n % 10)).join('')
+}
+
 const FORMATS = [{ key: 'h10301', label: '26-bit (facility + number)' }, { key: 'w34', label: '34-bit (intercom readers)' }, { key: 'raw', label: 'Raw number' }]
 
 /** A person's cards and PINs. A card number and a PIN are never shown again after they are entered: a card shows its last digits. */
 function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () => Promise<void> }) {
-  const { api } = useAuth()
+  const { api, me } = useAuth()
   const { current } = useTenant()
+  const digits = me?.pin_digits ?? { min: 6, max: 8 }
   const base = `/tenants/${current!.id}/cardholders/${holder.id}/credentials`
   const list = useLoad(() => api.get<Credential[]>(base), [api, base])
   const [kind, setKind] = useState<'card' | 'pin'>('card')
@@ -176,7 +236,7 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
       setError(e instanceof Error ? e.message : String(e))
     }
   }
-  const valid = kind === 'pin' ? /^\d{4,8}$/.test(pin) : /^\d+$/.test(number) && (format !== 'h10301' || /^\d+$/.test(facility))
+  const valid = kind === 'pin' ? /^\d+$/.test(pin) && pin.length >= digits.min && pin.length <= digits.max : /^\d+$/.test(number) && (format !== 'h10301' || /^\d+$/.test(facility))
   return (
     <section aria-labelledby="cred-h" className="pe-section">
       <h3 id="cred-h">Cards and PINs</h3>
@@ -184,7 +244,7 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
         {(list.data ?? []).map((c) => (
           <li key={c.id} className="pe-item">
             {c.kind === 'card' ? <>Card {c.card_facility != null ? `facility ${c.card_facility} ` : ''}{c.hint}</> : 'PIN'}{' '}
-            {c.enabled ? <StatusBadge tone="ok">Works</StatusBadge> : <StatusBadge tone="warning">Turned off</StatusBadge>}{' '}
+            <CredentialBadge c={c} holder={holder} />{' '}
             <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void api.patch(`${base}/${c.id}`, { enabled: !c.enabled }).then(list.reload).then(onChanged)}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
             <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => api.del(`${base}/${c.id}`).then(list.reload).then(onChanged)} />
           </li>
@@ -199,10 +259,17 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
             <div className="ph-field"><label htmlFor="c-format">Format</label>
               <select id="c-format" className="ph-input" value={format} onChange={(e) => setFormat(e.target.value)}>{FORMATS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}</select></div>
             {format === 'h10301' && <div className="ph-field"><label htmlFor="c-fac">Facility code</label><input id="c-fac" className="ph-input" inputMode="numeric" value={facility} onChange={(e) => setFacility(e.target.value)} /></div>}
-            <div className="ph-field"><label htmlFor="c-num">Card number</label><input id="c-num" className="ph-input" inputMode="numeric" value={number} onChange={(e) => setNumber(e.target.value)} /></div>
+            <div className="ph-field"><label htmlFor="c-num">Card number</label><input id="c-num" className="ph-input" inputMode="numeric" value={number} onChange={(e) => setNumber(e.target.value)} />
+              <span className="ph-hint">Ordinary cards (125 kHz proximity, MIFARE Classic, or any card read by its serial number) can be copied in seconds.
+                For doors that matter use DESFire EV3 cards with their own key.</span></div>
           </>
         ) : (
-          <div className="ph-field"><label htmlFor="c-pin">PIN (4 to 8 digits)</label><input id="c-pin" className="ph-input" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} /></div>
+          <>
+            <div className="ph-field"><label htmlFor="c-pin">PIN ({digits.min === digits.max ? digits.min : `${digits.min} to ${digits.max}`} digits)</label>
+              <input id="c-pin" className="ph-input" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} />
+              <span className="ph-hint">A PIN alone opens the door, so it should not be one people can guess. It is not shown again.</span></div>
+            <div className="ph-field pe-end"><button className="ph-btn ph-btn-ghost" onClick={() => setPin(randomPin(Math.max(digits.min, Math.min(6, digits.max))))}>Suggest one</button></div>
+          </>
         )}
       </div>
       <ErrorText>{error}</ErrorText>

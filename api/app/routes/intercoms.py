@@ -20,7 +20,7 @@ import uuid
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -31,7 +31,7 @@ from app.config import settings
 from app.db import SystemSession, get_db
 from app.deps import Ctx, tenant_ctx
 from app.models import Controller, Door, Intercom, Site, VoxLink, utcnow
-from app.routes.common import log, not_found, problem, site_of
+from app.routes.common import log, not_found, problem, site_of, take_away_setup
 from app.routes.integrations import get_vox_fetch
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}")
@@ -60,6 +60,7 @@ class IntercomIn(BaseModel):
     sip_user: str = Field(default="", max_length=64)
     sip_password: str = Field(default="", max_length=128)
     vox_station_id: str = Field(default="", pattern=_STATION)
+    own_network: bool = False               # the installer: it is on a network of its own (its opening key crosses that network unencrypted)
 
     _mac = field_validator("mac")(normal_mac)
 
@@ -83,6 +84,7 @@ class IntercomPatch(BaseModel):
     sip_user: Optional[str] = Field(default=None, max_length=64)
     sip_password: Optional[str] = Field(default=None, max_length=128)
     vox_station_id: Optional[str] = Field(default=None, pattern=_STATION)
+    own_network: Optional[bool] = None
 
     @field_validator("mac")
     @classmethod
@@ -133,7 +135,24 @@ def view(db: Session, i: Intercom, doors: Dict[uuid.UUID, Door], staff: bool = F
             "sip_synced_at": i.sip_synced_at.isoformat() if i.sip_synced_at else None,
             "last_fetch_at": i.last_fetch_at.isoformat() if i.last_fetch_at else None, "last_fetch_ip": i.last_fetch_ip,
             # Its secrets were made new and it has not fetched from its new address yet (unlock from a call waits for that).
-            "rotated_at": i.rotated_at.isoformat() if i.rotated_at else None, "awaiting_new_settings": i.provision_prev_hash is not None}
+            "rotated_at": i.rotated_at.isoformat() if i.rotated_at else None, "awaiting_new_settings": _awaiting(i),
+            # Its old address no longer serves it: somebody types the new one into it (ENT-12).
+            "address_to_type": _awaiting(i) and not _old_address_works(i),
+            "sip_seen_at": i.sip_seen_at.isoformat() if i.sip_seen_at else None, "own_network": i.own_network}
+
+
+def _has_newest(i: Intercom) -> bool:
+    """It has fetched since its secrets were last made new (from either address), or they never were."""
+    return i.rotated_at is None or (i.last_fetch_at is not None and i.last_fetch_at > i.rotated_at)
+
+
+def _awaiting(i: Intercom) -> bool:
+    """Its secrets were made new and it has not fetched from its new address yet."""
+    return i.provision_prev_hash is not None or not _has_newest(i)
+
+
+def _old_address_works(i: Intercom) -> bool:
+    return i.provision_prev_hash is not None and i.provision_prev_until > utcnow()
 
 
 def _doors(db: Session, site: Site) -> Dict[uuid.UUID, Door]:
@@ -189,7 +208,7 @@ def add_intercom(site_id: uuid.UUID, body: IntercomIn, ctx: Ctx = Depends(tenant
     _door_at(doors, body.door_id)
     token = secrets.token_urlsafe(24)
     i = Intercom(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, door_id=body.door_id, name=body.name, model=body.model, mac=body.mac,
-                 relay_address=body.relay_address, sip_server=body.sip_server, sip_port=body.sip_port, sip_transport=body.sip_transport,
+                 relay_address=body.relay_address, own_network=body.own_network, sip_server=body.sip_server, sip_port=body.sip_port, sip_transport=body.sip_transport,
                  sip_user=body.sip_user, sip_password_sealed=crypto.seal(body.sip_password) if body.sip_password else "",
                  relay_secret_sealed=crypto.seal(akuvox.new_password()), admin_password_sealed=crypto.seal(akuvox.new_password()),
                  provision_token_sealed=crypto.seal(token),
@@ -226,13 +245,15 @@ def patch_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, body: IntercomPat
         i.vox_station_id = ""
         changes["vox_station_id"] = ""
     if password is not None:
-        i.sip_password_sealed = crypto.seal(password) if password else ""
+        _new_sip_password(i, password)
     _flush(db)
     shown = {k: str(v) for k, v in changes.items()}
     if password is not None:
         shown["sip_password"] = "changed"
     log(db, ctx, "intercom.change", site_id=site.id, target_type="intercom", target_id=i.id, **shown)
     db.commit()
+    if "door_id" in changes:                     # its old door stops taking its openings at once; the new one starts at the next publish
+        take_away_setup(ctx, site.id)
     return view(db, i, doors, ctx.who.is_platform_admin)
 
 
@@ -243,20 +264,53 @@ def remove_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, ctx: Ctx = Depen
     db.delete(i)
     log(db, ctx, "intercom.remove", site_id=site.id, target_type="intercom", target_id=i.id, name=i.name, mac=i.mac)
     db.commit()
+    take_away_setup(ctx, site.id)
+
+
+def _new_sip_password(i: Intercom, password: str) -> None:
+    if password != (crypto.unseal(i.sip_password_sealed) if i.sip_password_sealed else ""):
+        i.sip_seen_at = None
+    i.sip_password_sealed = crypto.seal(password) if password else ""
+
+
+class RotateIn(BaseModel):
+    leaked: bool = False                    # somebody may have seen its address, its settings or its passwords
+    sip_password: str = Field(default="", max_length=128)     # leaked, with a phone account typed in here: its new password
 
 
 @router.post("/intercoms/{intercom_id}/rotate")
-def rotate(site_id: uuid.UUID, intercom_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
+def rotate(site_id: uuid.UUID, intercom_id: uuid.UUID, body: Optional[RotateIn] = None, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db),
+           fetch: vox.Fetch = Depends(get_vox_fetch)) -> Dict[str, Any]:
     """New secrets for the intercom (audit 2026-11-17, ENT-B-2): its relay key, its admin password and its provisioning address. The door's
-    controller gets the new key's hash at once (the site's published settings, with only this changed); the intercom picks everything up at its
-    next hourly fetch, from its old address, which serves it for a week. Until then unlock from a call is refused there."""
+    controller gets the new key's hash at once (the site's published settings, with only this changed). Until the intercom has the new settings,
+    unlock from a call is refused there. There are two ways it gets them (audit 2026-12-22, ENT-12):
+    - **routine:** by itself, at its next hourly fetch, from its old address, which serves it for a week. Not again before it has fetched: the
+      only address it knows would be forgotten.
+    - **leaked:** whoever saw the old address could fetch the new secrets there too, so it stops at once, and somebody types the new address into
+      the intercom. Its phone password was in the same settings: PhotonVox's is copied afresh, a typed one is replaced by `sip_password`; until it
+      really is another one, `sip_seen_at` says so."""
     site = site_of(db, ctx, site_id, MANAGE)
     i = _intercom(db, site, intercom_id)
-    secret, token, now = akuvox.new_password(), secrets.token_urlsafe(24), utcnow()
-    i.provision_prev_hash, i.provision_prev_until = i.provision_token_hash, now + PROVISION_PREV_FOR
+    body, now = body or RotateIn(), utcnow()
+    if not body.leaked and _old_address_works(i) and i.last_fetch_at is not None and not _has_newest(i):
+        raise problem({"code": "not_fetched_yet", "detail": "The intercom has not fetched its last new secrets yet. Wait until it has (within the "
+                       "hour), or, if somebody may have seen its address, choose that"}, 409)
+    secret, token = akuvox.new_password(), secrets.token_urlsafe(24)
+    i.provision_prev_hash, i.provision_prev_until = (None, None) if body.leaked else (i.provision_token_hash, now + PROVISION_PREV_FOR)
+    if i.last_fetch_at is not None and (_has_newest(i) or not i.admin_password_prev_sealed):   # else its web page still takes the one before that
+        i.admin_password_prev_sealed = i.admin_password_sealed
     i.relay_secret_sealed, i.admin_password_sealed = crypto.seal(secret), crypto.seal(akuvox.new_password())
     i.provision_token_sealed, i.provision_token_hash, i.rotated_at = crypto.seal(token), akuvox.token_hash(token), now
-    log(db, ctx, "intercom.rotate", site_id=site.id, target_type="intercom", target_id=i.id, name=i.name)
+    if body.leaked and i.sip_password_sealed:
+        i.sip_seen_at = now
+        if i.vox_station_id:
+            try:
+                _station(db, ctx, i, i.vox_station_id, fetch)
+            except HTTPException:
+                pass                                                   # PhotonVox is away: the worker copies it within the hour
+        elif body.sip_password:
+            _new_sip_password(i, body.sip_password)
+    log(db, ctx, "intercom.rotate", site_id=site.id, target_type="intercom", target_id=i.id, name=i.name, leaked=body.leaked)
     db.commit()
     from app import revocation
     with SystemSession() as s:
@@ -274,4 +328,6 @@ def setup(site_id: uuid.UUID, intercom_id: uuid.UUID, ctx: Ctx = Depends(tenant_
     log(db, ctx, "intercom.setup_view", site_id=site.id, target_type="intercom", target_id=i.id, name=i.name)
     db.commit()
     return {"provision_url": provision_url(crypto.unseal(i.provision_token_sealed)), "unlock_code": akuvox.UNLOCK_CODE,
-            "admin_user": akuvox.ADMIN_USER, "admin_password": crypto.unseal(i.admin_password_sealed)}
+            "admin_user": akuvox.ADMIN_USER, "admin_password": crypto.unseal(i.admin_password_sealed),
+            # What its web page takes until it has fetched the new settings.
+            "admin_password_before": crypto.unseal(i.admin_password_prev_sealed) if i.admin_password_prev_sealed and not _has_newest(i) else None}

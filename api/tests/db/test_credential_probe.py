@@ -37,23 +37,23 @@ def test_an_import_stops_at_the_first_taken_value_and_checks_are_audited(client,
     holder, _ = add_holder(client, world, ids)
     client.post(f"/tenants/{world.a}/cardholders/{holder}/credentials", headers=auth("a-admin"), json={"kind": "pin", "pin": "482190"})
     url, h = f"/tenants/{world.a}/cardholders/import", auth("a-admin")
-    csv = "name,pin\n,111111\nBo,482190\nCy,482190\nDi,999999\n"
+    csv = "name,pin\n,118274\nBo,482190\nCy,482190\nDi,992137\n"
     r = client.post(url, headers=h, json={"site_id": world.a1, "csv": csv})
     problems = r.json()["detail"]["problems"]
     assert r.status_code == 422 and len(problems) == 2
     assert problems[0].startswith("line 2: a name is required") and problems[1].startswith("line 3: that PIN already belongs to someone")
     assert "nothing after this line was checked" in problems[1]
     assert db.execute(select(AuditLog).where(AuditLog.action == "credential.clash")).scalar_one().detail["where"] == "import line 3"
-    r = client.post(url, headers=h, json={"site_id": world.a1, "csv": "name,pin\nBo,555555\nCy,555555\n"})
+    r = client.post(url, headers=h, json={"site_id": world.a1, "csv": "name,pin\nBo,559123\nCy,559123\n"})
     assert r.json()["detail"]["problems"] == ["line 3: that PIN is on another line of this file"]
-    assert client.post(url, headers=h, json={"site_id": world.a1, "csv": "name,pin\nBo,555555\n"}).json()["credentials"] == 1
+    assert client.post(url, headers=h, json={"site_id": world.a1, "csv": "name,pin\nBo,559123\n"}).json()["credentials"] == 1
     check = db.execute(select(AuditLog).where(AuditLog.action == "cardholder.import_check")).scalar_one()
     assert check.detail["credentials"] == 1
     assert client.post(url, headers=h, json={"site_id": world.a1, "csv": "name\nNo creds\n"}).status_code == 200
     assert len(db.execute(select(AuditLog).where(AuditLog.action == "cardholder.import_check")).scalars().all()) == 1
     for _ in range(route.clash_throttle.limit):
         route.clash_throttle.allow(str(world.pid("a-admin")))
-    assert client.post(url, headers=h, json={"site_id": world.a1, "csv": "name,pin\nBo,777777\n"}).status_code == 429
+    assert client.post(url, headers=h, json={"site_id": world.a1, "csv": "name,pin\nBo,778213\n"}).status_code == 429
     assert client.post(url, headers=h, json={"site_id": world.a1, "csv": "name\nNo creds\n"}).status_code == 200
 
 

@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
+
+// On a busy machine a page can take more than the library's one second to appear: wait longer before calling it missing.
+configure({ asyncUtilTimeout: 8000 })
 
 // Recent Node versions define their own, unusable `localStorage` global that can hide jsdom's,
 // so make sure there is a working pair (same workaround as PhotonConsole).

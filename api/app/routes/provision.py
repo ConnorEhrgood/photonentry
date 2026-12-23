@@ -42,7 +42,8 @@ def fetch(token: str, name: str, request: Request) -> PlainTextResponse:
     with SystemSession() as db:
         h, now = akuvox.token_hash(token), datetime.now(timezone.utc)
         i = db.execute(select(Intercom).where(Intercom.provision_token_hash == h)).scalar_one_or_none()
-        if i is None:                         # the address it had before its secrets were made new, for a week (audit ENT-B-2)
+        if i is None:                         # the address it had before its secrets were made new as a routine, for a week (audit ENT-B-2);
+                                              # never one that somebody saw (ENT-12: intercoms.py `rotate`)
             i = db.execute(select(Intercom).where(Intercom.provision_prev_hash == h, Intercom.provision_prev_until > now)).scalar_one_or_none()
         if i is None:
             raise _missing()
@@ -58,6 +59,6 @@ def fetch(token: str, name: str, request: Request) -> PlainTextResponse:
         body = akuvox.render(device)
         i.last_fetch_at, i.last_fetch_ip = now, client_key(request)[:64]
         if h == i.provision_token_hash:
-            i.provision_prev_hash, i.provision_prev_until = None, None       # it has moved to its new address
+            i.provision_prev_hash, i.provision_prev_until, i.admin_password_prev_sealed = None, None, ""       # it has moved to its new address
         db.commit()
     return PlainTextResponse(body, headers=_HEADERS)

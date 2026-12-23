@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select, text
 
 from app import crypto, guard, rls
-from app.db import SessionLocal, SystemSession
+from app.db import SessionLocal, SystemSession, owner_engine
 from app.link.protocol import Event
 from app.models import Controller, DoorAlarm, GuardCursor, GuardLink
 from app.routes.integrations import get_guard_post
@@ -220,9 +220,8 @@ def test_console_feed_tokens_and_what_the_feed_shows(client, world, link, db):
         ("AccessControl/Denied/Credential", {"AccessPointToken": "ap2in"}, {"Reason": "CredentialExpired"}),
         ("AccessControl/Denied/CredentialNotFound/Card", {"AccessPointToken": "ap2in"}, {"Card": "01"}),
     ])
-    with SystemSession() as s:
-        s.execute(text("update door_event set occurred_at = now()"))
-        s.commit()
+    with owner_engine.begin() as c:                    # the system itself may not change an event (audit 2026-12-22, ENT-16)
+        c.execute(text("update door_event set occurred_at = now()"))
     r = client.get("/integrations/console/v1/doors", headers={"Authorization": f"Bearer {secret}"})
     assert r.status_code == 200, r.text
     feed = r.json()
@@ -347,9 +346,8 @@ def test_the_feed_shows_held_open_and_tamper_and_skips_what_it_cannot_place(clie
         ("AccessControl/AccessGranted/Credential", {"AccessPointToken": "nowhere"}, {}),
         ("AccessControl/Denied/Credential", {"AccessPointToken": "ap1in"}, {"Reason": "CredentialExpired"}),
     ])
-    with SystemSession() as s:
-        s.execute(text("update door_event set occurred_at = now()"))
-        s.commit()
+    with owner_engine.begin() as c:                    # the system itself may not change an event (audit 2026-12-22, ENT-16)
+        c.execute(text("update door_event set occurred_at = now()"))
     hdr = {"Authorization": f"Bearer {secret}"}
     first = client.get("/integrations/console/v1/doors", headers=hdr).json()
     front = next(d for d in first["doors"] if d["name"] == "Front door")

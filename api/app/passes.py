@@ -24,13 +24,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, crypto, publishing
+from app import audit, crypto, pins, publishing
 from app.document import SiteDocument
 from app.models import AccessGroup, Cardholder, CardholderGroup, Credential, PendingRepublish, Site, SitePublication, VisitorPass
 
 MAX_DAYS = 31
 KEEP = timedelta(days=1)                 # a pass that ended is still sent for a day (the controller refuses it by its own clock)
-PIN_DIGITS = 6
 Random = Callable[[int], int]            # secrets.randbelow, or a test's
 
 
@@ -78,9 +77,19 @@ def republish_or_wait(db: Session, site: Site, by: Optional[uuid.UUID], now: dat
 
 
 def republish(db: Session, site: Site, by: Optional[uuid.UUID], now: datetime, partial: bool = False) -> List[Dict[str, Any]]:
-    """The site as last published, with today's passes and today's commissioned doors; stored for each controller whose settings changed
+    """`current_document`, stored for each controller whose settings changed
     (`partial`: app/publishing.py `store`). Raises PassError."""
     publishing.lock_site(db, site.id)               # before reading what was published (ENT-A-6)
+    doc = current_document(db, site, now)
+    try:
+        return publishing.store(db, site, SiteDocument.model_validate(doc), by, partial)
+    except publishing.PublishError as e:
+        raise PassError("cannot_publish", f"The site's published settings cannot take the pass: {e.problems[0]}", 409)
+
+
+def current_document(db: Session, site: Site, now: datetime) -> Dict[str, Any]:
+    """What the site's doors are meant to have at this moment: the site as last published, with today's passes and today's commissioned doors.
+    Raises PassError when it was never published."""
     snap = db.get(SitePublication, site.id)
     if snap is None:
         raise PassError("not_published", "This site has never been published: an admin publishes it once, then passes can be issued", 409)
@@ -103,17 +112,17 @@ def republish(db: Session, site: Site, by: Optional[uuid.UUID], now: datetime, p
     published_doors = {d["id"] for d in doc.get("doors", [])}
     doc["commissioned_doors"] = [d for d in in_service(db, db.execute(select(Door).where(Door.site_id == site.id)).scalars().all())
                                  if d in published_doors]
-    try:
-        return publishing.store(db, site, SiteDocument.model_validate(doc), by, partial)
-    except publishing.PublishError as e:
-        raise PassError("cannot_publish", f"The site's published settings cannot take the pass: {e.problems[0]}", 409)
+    return doc
 
 
 def _credential(db: Session, tenant_id: uuid.UUID, holder: Cardholder, kind: str, rnd: Random, valid_from: datetime, valid_to: datetime) -> Credential:
     """A PIN or a card number no one else in the organization holds (fingerprints are unique per organization: try again on a clash)."""
     for _ in range(20):
         if kind == "pin":
-            value = str(rnd(10 ** PIN_DIGITS)).zfill(PIN_DIGITS)
+            digits = pins.visitor_digits()
+            value = str(rnd(10 ** digits)).zfill(digits)
+            if pins.problem(value):
+                continue                                         # 123456 and the like: draw again
             fp, extra, hint = crypto.fingerprint("pin", value), {}, ""
         else:
             value = str(rnd(2 ** 32))

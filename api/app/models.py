@@ -186,7 +186,42 @@ class DoorEvent(Base):
     source: Mapped[Dict[str, str]] = mapped_column(JSONB, default=dict)
     data: Mapped[Dict[str, str]] = mapped_column(JSONB, default=dict)
     ref: Mapped[str] = mapped_column(String(64), default="")
+    door_name: Mapped[str] = mapped_column(String(64), default="")            # the door's name when it arrived ("": no door of ours, or from before 0024)
     __table_args__ = (Index("ix_door_event_site_time", "site_id", "occurred_at"),)
+
+
+class DoorEventPerson(Base):
+    """Who a door event is about, by the name they had when it arrived: the log keeps saying it when somebody is renamed or removed. Apart from the
+    event because not everybody who sees events sees names (operators and up; never the PhotonConsole feed)."""
+    __tablename__ = "door_event_person"
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    cardholder_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    name: Mapped[str] = mapped_column(String(128))
+
+
+class DoorState(Base):
+    """The newest state of each kind (mode, position, alarm, tamper) a controller reported for each of its doors: kept as events arrive
+    (app/link/pgstore.py), so nothing has to search the event log for it."""
+    __tablename__ = "door_state"
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True)
+    door: Mapped[str] = mapped_column(String(64), primary_key=True)          # the controller's own token
+    topic: Mapped[str] = mapped_column(String(200), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    data: Mapped[Dict[str, str]] = mapped_column(JSONB, default=dict)
+    seq: Mapped[int] = mapped_column(BigInteger)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LinkHeartbeat(Base):
+    """One row the link service touches while it runs (`since`: when it last started). See app/alerts.py."""
+    __tablename__ = "link_heartbeat"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 # ---- 3. the access configuration ----
@@ -250,6 +285,12 @@ class Cardholder(Base):
     valid_from: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     valid_to: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Their PhotonID person lost the access to PhotonEntry (app/standing.py): when; "unknown" until the directory says whether they left, then
+    # "app_only" (still in the organization: the admin is asked); and when it was asked last.
+    access_lost_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    access_lost_why: Mapped[str] = mapped_column(String(10), default="")          # unknown | app_only | kept (an admin lifted "left")
+    access_asked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    suspended_why: Mapped[str] = mapped_column(String(10), default="")          # "left" | "app_access": suspended by PhotonEntry itself; "": by a person
     __table_args__ = (UniqueConstraint("tenant_id", "ref", name="uq_cardholder_ref"),)
 
 
@@ -317,6 +358,33 @@ class DoorAlarm(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class SiteAlert(Base):
+    """Something at a site that needs a person (app/alerts.py), from when it was noticed until it is over, and who has been mailed about each."""
+    __tablename__ = "site_alert"
+    id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    kind: Mapped[str] = mapped_column(String(20))                    # app/alerts.py KINDS
+    subject: Mapped[str] = mapped_column(String(120))                # what it is about: a controller, a door, a reader, a lockdown
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    closed_notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    closed_notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)
+
+
+class AlertCursor(Base):
+    """How far each controller's events have been read for alerts (the worker's own bookkeeping)."""
+    __tablename__ = "alert_cursor"
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    seq: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class ConsoleFeedToken(Base):
     """A PhotonConsole data source's token (`pent_...`): made by an admin, shown once, stored hashed, revocable; names the Console tenant it is
     for (Console refuses a document that names another, as with PhotonBoard's and PhotonEdge's feeds)."""
@@ -364,6 +432,9 @@ class Intercom(Base):
     provision_prev_hash: Mapped[Optional[str]] = mapped_column(String(64))
     provision_prev_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    admin_password_prev_sealed: Mapped[str] = mapped_column(Text, default="")   # what its web page still takes, until it has fetched the new settings
+    sip_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))   # its phone password was seen by someone and is still in use
+    own_network: Mapped[bool] = mapped_column(Boolean, default=False)          # the installer: it is on a network of its own (ARCHITECTURE §7.6)
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)                     # the demo's (docs/DEMO.md)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -476,6 +547,11 @@ class Commissioning(Base):
     fire_tested_by: Mapped[str] = mapped_column(String(128), default="")
     rex_checked: Mapped[bool] = mapped_column(Boolean)
     contact_checked: Mapped[bool] = mapped_column(Boolean)
+    # The installer tried it: people can leave with the power off, with the controller off, during a lockdown. NULL: signed before this was asked.
+    exit_power_off: Mapped[Optional[bool]] = mapped_column(Boolean)
+    exit_controller_off: Mapped[Optional[bool]] = mapped_column(Boolean)
+    exit_lockdown: Mapped[Optional[bool]] = mapped_column(Boolean)
+    state_reason: Mapped[str] = mapped_column(String(300), default="")   # why the state is not the one in the site's address
     reader_ul_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     ahj_reference: Mapped[str] = mapped_column(String(128))
     installer: Mapped[str] = mapped_column(String(128))

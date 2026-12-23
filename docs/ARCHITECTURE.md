@@ -277,7 +277,7 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H5 | Akuvox (S535) as a reader: 34-bit Wiegand into the A1610; a DESFire card with our key, through the encoder; MIFARE and a 125 kHz card; PIN in both modes; card check off; relay idle | The Axis decides every credential; the intercom never fires its relay |
 | H6 | Akuvox calls through a **staging FusionPBX**: audio, DTMF, H.264 to a Grandstream video phone, early video through a ring group, video to a WebRTC softphone | Audio and DTMF through a ring group; video results written down |
 | H7 | Unlock from a call: DTMF → Akuvox web relay → `entry-link` → door, with the internet cut | The door opens; the event names the call |
-| H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4 | All settings applied with no web-page visit |
+| H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4; **and whether the web relay and the action URLs work over HTTPS** with a certificate `entry-link` makes itself (then the opening key is no longer readable on the local network: ENT-B-2) | All settings applied with no web-page visit |
 | H9 | QR visitor pass: a QR code with a credential number read by the Akuvox, passed by Wiegand, accepted by the Axis within its time window | Works offline (needs a QR-to-card model: S539, X915V2 or E16V2) |
 | H10 | Bench door: strike (fail-secure), maglock (fail-safe), lock power supply with fire-alarm input, REX, door contact, simulated fire relay | Fire release drops the maglock whatever the software says |
 | H12 | **Leaving during a lockdown** (sim/reference/AXIS-LOCKDOWN.md §3, 6 to 11): exit button on the controller's REX input, exit button that cuts the power, lever; strike and maglock; a lockdown and a release sent twice; the emergency override; an unlock schedule that ends during the lockdown; a restart and a power cut during it | Written down per lock and exit type; no lockdown on any door where leaving failed |
@@ -341,8 +341,17 @@ FusionPBX staging exists already (Vox's CT 610).
   removing a card or PIN is sent at once to every site whose published settings carry them, without the admin's other drafts
   (`app/revocation.py`). The People page says "Reaching the doors" until each controller has applied it, and "Not at the doors yet" while a
   site cannot take new settings (the worker retries, and sweeps every site every five minutes so a removal is never lost).
+- **So does taking access away in a site's setup** (`app/cuts.py`, audit 2026-12-22 ENT-6): a removed group, door, rule or intercom, shorter
+  hours, a new holiday. Only the cut goes out; whatever a change adds waits for a publish, and until then every page of the app says
+  "Unpublished changes at …" to those who may publish. `CUTS_AT_ONCE=false` makes these cuts wait too (**Connor's decision, open**: on is the
+  default because an admin who removes a group expects its cards to stop, as when suspending a person).
 - **Revocation offline:** a credential revoked while a site is cut off stays valid there until it reconnects. The app shows unapplied changes
   per door ("Back door: not applied, offline since 14:02").
+- **Somebody is told** (`app/alerts.py`, audit 2026-12-22 ENT-9): the worker mails the site's admins, partner staff included, when a controller
+  has been offline for 10 minutes, a change has not reached its doors within 5 (naming the doors), a controller refuses its settings or has a
+  clock off by 30 seconds, a door is forced or held open for 5 minutes, or a reader sees 5 wrong PINs within 5 minutes; and whoever may lock
+  down when a lockdown or its release is not confirmed within a minute. They are told again when it is over. The same alerts are on the
+  Overview page and in the PhotonConsole feed. Our own outage is not reported as the customer's controllers being offline.
 - **A replaced controller** is claimed, and the cloud sends it the whole configuration; nothing on site is needed.
 - `entry-link` updates are signed releases, rolled out by channel (lab → early → stable), with the previous version kept (PhotonEdge's release
   model, on the controller). The doors never depend on it.
@@ -430,6 +439,20 @@ installer's current SP-LV license is required; any license named must be for the
 unlock schedule and nobody else's card or PIN; signing or voiding its record republishes the site as last published (never an admin's drafts),
 so the real settings arrive or leave by themselves. Intercoms and an admin's remote unlock still work on it; a lockdown leaves it alone (§7.1).
 
+**Refused at signing since the audit of 2026-12-22 (ENT-8; `app/commissioning.py`).** *Draft: a licensed installer or the local authority has
+not reviewed these rules yet (Connor arranges it), and the attorney's answer on door work is open (WAITING-ON-CONNOR 48).*
+- A magnetic lock, or delayed or controlled egress, without a **tested fire release**.
+- A lock type and a wired failure state that contradict each other ("strike, fail-safe" recorded as fail-secure).
+- A fire release test **more than 90 days old** on the day of signing.
+- A state other than the one in the site's address, or an address that names no state, without a **written reason** (kept with the record and
+  in the audit trail): a West Virginia site signed as "Elsewhere" used to skip the SP-LV license.
+- In Ohio, a fire release without the installer's **State Fire Marshal fire protection certification**.
+- A door people cannot leave **with the power off, with the controller off, or during a lockdown**: the installer tries each and says so. The form
+  also asks **how** people leave (ENT-1) and does not let a door be signed whose only way out is a button or sensor that works through the
+  controller.
+
+A record does not expire; records signed before the three exit questions show "Not recorded".
+
 ### 7.3 Who may act remotely
 
 `entry.door.unlock`, `entry.lockdown`, `entry.credential.issue`, `entry.visitors.manage` and `entry.emergency.open` are sensitive capabilities, gated by the partner
@@ -440,29 +463,46 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 - **Kept, append-only:** door events and every configuration change (who changed which cardholder, credential, group, schedule, door or
   lockdown, before and after).
 - The app's database role has INSERT and SELECT only on audit tables; a test fails if it has more.
-- **Exports:** CSV or PDF per door, cardholder or period, and a report of "who can open this door right now".
+- **Built (2026-12-23, audit ENT-16):** the door's and the person's names are stored with each event as it arrives, so renaming or removing somebody
+  does not change what the log says; nobody's login can change an event, the system's included. **Export:** Events, "Export": every event of a
+  period (whole days at the site, at most 366 days and 50,000 events) as CSV, for one door if asked (one person through the API), with each
+  event's number at its controller; recorded in the audit trail. **Report:** Doors, "Who can open it": who can open that door at this moment by
+  card or PIN, from what its controller was sent (`app/who.py`).
+- **Not built:** PDF, and a copy of the log outside the database other than the nightly backup.
+- **Open (Connor, ENT-A-10):** how long events are kept. Until he decides they are kept for good (the demo organization's 45 days), and so are the
+  names in them.
 
 ### 7.5 Privacy
 
 - Cardholder data is the customer's, and minimal.
 - Card numbers are encrypted (Fernet `SECRETS_KEY`).
 - PINs are encrypted in the cloud (Fernet), because the controllers need them in clear; they are never shown again after entry.
+- New PINs have 6 to 8 digits and are not obvious ones (`app/pins.py`, audit 2026-12-22 ENT-10), and 5 wrong PINs within 5 minutes at one
+  reader raise an alert. **Open (Connor):** the minimum, and card plus PIN on outside doors.
 - No biometrics in R1.
 
 ### 7.6 Device security
 
-- **Network:** controllers and intercoms on the access-control VLAN (`10.152`). Allowed routes:
+- **Network:** controllers and intercoms on the access-control VLAN (`10.152`), **the intercoms apart from the controllers** (a VLAN or client
+  isolation of their own: an intercom hangs outside, and its cable is a way in). Allowed routes:
   - `entry-link`: out to `link.entry.photonind.com`;
   - the controller itself: NTP (UDP 123) to its time server, `time.cloudflare.com` and `time.nist.gov` unless the network offers one. Without
     the right time its schedules are wrong, and more than five minutes off the link refuses it;
-  - intercoms: to the Axis controller, Vox, our provisioning address and NTP.
+  - intercoms: to `entry-link`'s port on their door's controller, Vox, our provisioning address and NTP. Not to each other, not to anything else.
+- **The key that opens the door from a call crosses that network unencrypted** (`http://<controller>/v1/relay?…&key=…`; audits ENT-B-2). Whoever
+  listens there can open that door. Until the bench shows that Akuvox's web relay does HTTPS (H8), the network of their own is the protection:
+  the installer confirms it on the intercom, which says "Network not confirmed" until then. `entry-link` opens only within two minutes of a call
+  that the intercom reported, which is no protection here: whoever has the key can report a call with it too.
+- **When an intercom's address or passwords were seen** (audit 2026-12-22, ENT-12): "Someone may have seen it" stops the old provisioning address
+  at once, and someone types the new one in. Its phone password is changed too (in PhotonVox for a door station), and the app says so until it is.
+  "Make new secrets" is the routine: the intercom moves by itself, and it is not done twice before the intercom has fetched.
 - **Passwords:** random, set by our cloud: the Axis root account through `entry-link` at claim time, Akuvox by provisioning.
 - **Firmware:** pinned to versions we have tested.
 - **`entry-link`:**
   - signed;
   - its device key never leaves the controller;
   - each controller can only fetch its own settings;
-  - a controller can be taken out of service in the cloud (API only so far). It decides alone, so it first gets **empty settings** (no cards, no
+  - a controller can be taken out of service in the cloud (Overview, the controller's name). It decides alone, so it first gets **empty settings** (no cards, no
     unlock schedules) and is out of service once it has them; until then it shows as going out of service (2026-12-22, ENT-5). One that is
     gone or was reset is marked as wiped. Replacing a controller moves its doors to the new one, and each door needs a new sign-off.
 
@@ -501,6 +541,10 @@ directory organization ── site ─< door ─< reader ; door >── controll
 - Organizations and sites come from the directory, and doors belong to sites.
 - **Cardholders** are PhotonEntry's own (decision 10). A linked PhotonID person can sign in to unlock from the app; others **pair a phone by a
   one-time QR code** (as Vox decision 25).
+- **Cards are not tied to app access** (audit 2026-12-22, PID-12; `app/standing.py`). When somebody's access to PhotonEntry ends, the directory
+  is asked whether they still belong to the organization. Whoever left it, or was disabled, has their cards suspended there and taken off the doors
+  at once, also when they still have access in another organization. An admin can lift that, and it stands until the person is back in the organization. Whoever only lost the app keeps their card, and the People page asks the
+  admin to suspend it or keep it. **Open (Connor):** ask, or suspend (`LOST_ACCESS`).
 - **Bulk import:** CSV or paste; HR or identity-provider sync (SCIM) later.
 
 | Role | Limitable to sites | Can |

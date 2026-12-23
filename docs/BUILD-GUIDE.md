@@ -132,9 +132,44 @@ Visitor passes (QR as a credential number, and PIN), the phone unlock page, lock
 
 ## 8. Step 8: production and a pilot
 
-**GATE P (Connor):**
-- `entry.photonind.com`, `api.entry.photonind.com`, `link.entry.photonind.com` and `prov.entry.photonind.com` on the PhotonGuard VPS;
-- `entry` in the PhotonID directory catalog, with its product credentials;
-- the go-ahead to deploy.
+**GATE P (Connor).** Nothing goes to production, and no real door is connected, until every line below is done and written down (the list of
+the December 2026 audit, photon-suite `audit-2026-12-22/ENT.md`). Tick a line with the date and where the result is.
+
+**A. On the bench** (gate H, on top of H1 to H11), each written up in `docs/SPIKES.md` with the firmware version and the result:
+- [ ] The VAPIX firmware track is ordered or flashed, not Secure Entry (`sim/reference/AXIS-LOCKDOWN.md`).
+- [ ] Leaving through a strike, a magnetic lock and an exit button wired through the controller: in normal use, during a lockdown, with the power
+      off, with the controller off, and with `entry-link` stopped.
+- [ ] Fire relay during a lockdown and with the network down: every fail-safe lock lets go.
+- [ ] Unlock schedule removed, and door removed, during open hours: the door locks.
+- [ ] A schedule removed while still linked to a door: what the controller answers, and that cards are still removed.
+- [ ] Time zone, both daylight-saving changes, a holiday, and the time server unreachable. Clock wrong by 1, 5 and 60 minutes.
+- [ ] PINs of 4, 6 and 8 digits (then set `PIN_MAX_DIGITS` to what the reader takes), and what the controller does after many wrong ones.
+- [ ] Offline for 24 hours with a removal waiting: the card stops within a minute of reconnecting. Also power cycled while offline.
+- [ ] Lockdown across a controller restart, with a valid card, and with the owner's override.
+- [ ] The same card number given to a second person while the controller is offline.
+- [ ] The intercom's web relay over HTTPS (H8). If it does not work: the intercoms are on a network of their own at every site (ENT-B-2).
+
+**B. Code, before any customer door:**
+- [ ] ENT-1, ENT-2 and ENT-3 fixed and shown on the bench.
+- [ ] ENT-4 to ENT-7 fixed: removals and lockdowns reach every controller, or somebody is told.
+- [ ] ENT-8: the sign-off rules (`app/commissioning.py`, marked DRAFT) reviewed by a licensed installer or the local authority.
+- [ ] ENT-9: one test alert of each kind arrived in a real inbox (controller offline, removal not applied, lockdown not confirmed, clock wrong).
+
+**C. Operations:**
+- [ ] The server is decided, `prod-entry` points at it, and `scripts/deploy.sh` names it; one full deploy **and one rollback** rehearsed on staging.
+- [ ] The names: `entry.photonind.com`, `api.entry.photonind.com`, `link.entry.photonind.com` and `prov.entry.photonind.com`.
+- [ ] `entry` in the PhotonID directory catalog, with its product credentials.
+- [ ] Nightly backup running, one restore drill done, and a copy of `SECRETS_KEY` outside the server (OPERATIONS §4).
+- [ ] The watch entries and the dead-man's switch (OPERATIONS §5).
+- [ ] The host Caddy's access log is off, or cleaned, for `prov.` and `/pass/` links, which carry secrets in the address (OPERATIONS §7).
+- [ ] GATE S: the axis.com account (WAITING-ON-CONNOR 52), and the signing key stored with a second copy.
+
+**D. Legal and site:**
+- [ ] The attorney's answer on door work and the partner agreement (WAITING-ON-CONNOR 48).
+- [ ] A signed commissioning record by the licensed installer, with the permit or authority reference.
+- [ ] **The first site** is one or two doors with a fail-secure strike and a lever that always opens from inside. No magnetic lock, no delayed
+      egress, no fire tie-in. A physical key that works, and a named person who can lock up by hand.
+
+**E.** Connor's go-ahead for that deploy.
 
 Then a pilot site in PA, OH or WV with a licensed installer (ARCHITECTURE §7.7). Deploys follow OPERATIONS.md Part 2.

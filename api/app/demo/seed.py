@@ -26,9 +26,9 @@ from app.compiler.wiegand import card_data
 from app.crypto import unseal
 from app.deps import Ctx, Who
 from app.document import Card, Rule
-from app.models import (AccessGroup, AuditLog, CallMatch, Cardholder, CardholderGroup, Commissioning, ConsoleFeedToken, Controller,
-                        Credential, Door, DoorAlarm, DoorEvent, GuardCursor, GuardLink, HolidayCalendar, Intercom, License, LinkCommand, Lockdown,
-                        Schedule, SettingsVersion, Site, SitePublication, Tenant, VisitorPass, VoxLink)
+from app.models import (AccessGroup, AlertCursor, AuditLog, CallMatch, Cardholder, CardholderGroup, Commissioning, ConsoleFeedToken, Controller,
+                        Credential, Door, DoorAlarm, DoorEvent, DoorEventPerson, DoorState, GuardCursor, GuardLink, HolidayCalendar, Intercom, License, LinkCommand, Lockdown,
+                        Schedule, SettingsVersion, Site, SiteAlert, SitePublication, Tenant, VisitorPass, VoxLink)
 from app.routes import cardholders as holders_route
 from app.routes import commissioning as commissioning_route
 from app.routes import config as config_route
@@ -37,7 +37,7 @@ from app.routes import intercoms as intercoms_route
 from app.routes import passes as passes_route
 
 # Every table with the organization's PhotonEntry rows, children first. Not the directory's: tenant, site, access, person.
-OWNED = (DoorEvent, DoorAlarm, CallMatch, GuardCursor, LinkCommand, SettingsVersion, SitePublication, Commissioning, VisitorPass, Intercom,
+OWNED = (DoorEventPerson, DoorEvent, DoorState, DoorAlarm, SiteAlert, AlertCursor, CallMatch, GuardCursor, LinkCommand, SettingsVersion, SitePublication, Commissioning, VisitorPass, Intercom,
          Credential, CardholderGroup, Cardholder, AccessGroup, Door, Schedule, HolidayCalendar, Lockdown, License, GuardLink, VoxLink,
          ConsoleFeedToken, Controller, AuditLog)
 
@@ -194,7 +194,8 @@ def seed(db: Session, claims: Dict[str, str], now: datetime, timeout_s: float = 
             commissioning_route.sign(s.id, doors[d.slot], commissioning_route.CommissioningIn(
                 jurisdiction=s.state, lock_type=d.lock_type, failure_state="fail_secure", egress=d.egress, special_locking="none",
                 exit_path="mechanical" if d.egress in (demo.EXIT, demo.LEVER) else "",
-                fire_release="none_present", rex_checked=True, contact_checked=True, ahj_reference="Demo permit (fictional)",
+                fire_release="none_present", rex_checked=True, contact_checked=True, exit_power_off=True, exit_controller_off=True, exit_lockdown=True,
+                ahj_reference="Demo permit (fictional)",
                 installer=demo.INSTALLER, license_id=uuid.UUID(lic) if lic else None, notes="The demo organization's simulated door."), ctx, db)
 
         # 6. Two visitors' passes, never emailed.

@@ -547,3 +547,20 @@ docs/DEMO.md. **Nothing is in production:** Entry's demo rides with GATE P and C
 **Found and fixed on the way:**
 - **Tokens in logs:** the API's access log wrote intercoms' provisioning tokens and visitors' pass tokens in clear. They are cut out now (`obs.redact`; OPERATIONS §7). The simulators logged request addresses too; not any more.
 - **Duplicates after a crash:** after an unclean stop, rows logged since the last snapshot would be numbered again, and entry-link would read the log again as new events. New rows are now numbered far past the snapshot's.
+
+## December 2026 audit: the cloud side (2026-12-22/23, branch `audit/entry-api`, not merged, nothing deployed)
+
+The findings are photon-suite's `audit-2026-12-22/ENT.md`, and PID-12 of `PID.md`. The controller's side (ENT-1 to ENT-5, 7, 13, 14 and the clock) is on
+`audit/entry-door`.
+
+- **ENT-6:** taking access away in a site's setup goes out at once (`app/cuts.py`); every page says what is not published.
+- **ENT-8:** the sign-off refuses doors that should not pass. The rules are a draft until an installer or the authority has reviewed them.
+- **ENT-9:** the site's admins are mailed about what needs them (`app/alerts.py`).
+- **ENT-10:** new PINs have 6 to 8 digits (`app/pins.py`).
+- **ENT-11:** the deploy checks its server and says how to go back; going back over a migration works (`app/migrate.py`); GATE P is the audit's list.
+- **ENT-12, ENT-B-2:** an intercom address that someone saw stops at once; the installer confirms the intercom's own network.
+- **ENT-15, ENT-16:** the app says things when they are so; names are kept with events, with an export and "who can open it".
+- **PID-12:** cards follow the organization somebody belongs to, not their app access (`app/standing.py`; needs the directory's `GET /v1/standing`).
+
+Migrations 0020 to 0024, all additive. Tested on a local Postgres and against the simulator and fakes; no controller, intercom, mail service, PhotonID or
+server was involved.

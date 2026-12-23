@@ -7,6 +7,8 @@ admin's other drafts never go out with them, and nothing that was taken away com
 - a cardholder that no longer exists, or is in none of the site's published groups any more, is dropped;
 - groups shrink to those the cardholder is still in; `suspended` only turns on; the validity window only narrows;
 - a card or PIN that no longer exists is dropped; `enabled` only turns off; its window only narrows.
+What the site's setup takes away (a group, a door, a schedule's hours, an intercom) goes out the same way (audit 2026-12-22, ENT-6;
+app/cuts.py says what counts), unless `CUTS_AT_ONCE` is off: then it waits for a publish, and the app says so.
 
 The snapshot itself is updated (the removal counts as published), then the site's controllers get it with today's passes and commissioned doors
 (`passes.republish`). This runs in the system's session: the person was checked by the route. When a controller cannot take new settings now
@@ -20,17 +22,21 @@ published site, so a removal is never lost if the API stops between its commit a
 from __future__ import annotations
 
 import copy
+import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import crypto, publishing
-from app.models import (Cardholder, CardholderGroup, Controller, Credential, PendingRepublish, SettingsVersion, Site, SitePublication,
+from app import crypto, cuts, publishing, sitedoc
+from app.config import settings
+from app.models import (Cardholder, CardholderGroup, Controller, Credential, Door, PendingRepublish, SettingsVersion, Site, SitePublication,
                         VisitorPass)
 from app.passes import republish_or_wait as _republish
+
+log = logging.getLogger("photonentry.removals")
 
 
 def _time(v: Any) -> Optional[datetime]:
@@ -80,8 +86,10 @@ def _reduced(entry: Dict[str, Any], holder: Optional[Cardholder], groups: Set[st
 
 
 def reduce_document(db: Session, site_id: uuid.UUID, document: Dict[str, Any], holder_ids: Optional[Set[uuid.UUID]] = None) -> Dict[str, Any]:
-    """`document` (a published site document) with the removals of `holder_ids` (every cardholder in it when None) applied. Visitors' passes
-    are left to app/passes.py."""
+    """`document` (a published site document) with the removals of `holder_ids` applied; when None, those of every cardholder in it and of the
+    site's setup. Visitors' passes are left to app/passes.py."""
+    if holder_ids is None and settings.cuts_at_once:
+        document = cuts.cut(document, sitedoc.structure(db, site_id))
     entries = document.get("cardholders", [])
     ids = {uuid.UUID(e["id"]) for e in entries}
     ids -= set(db.execute(select(VisitorPass.cardholder_id).where(VisitorPass.site_id == site_id)).scalars())
@@ -143,6 +151,13 @@ def new_intercom_key(db: Session, site_id: uuid.UUID, intercom_id: str, secret_s
     return _republish(db, site, by, now)
 
 
+def take_away_setup(db: Session, site_id: uuid.UUID, by: Optional[uuid.UUID], now: datetime) -> Optional[str]:
+    """After a change to a site's setup is committed: whatever it took away reaches the doors now (ENT-6). Commits. None: nothing to take away."""
+    state = apply_site(db, site_id, None, by, now)
+    db.commit()
+    return state
+
+
 def sites_carrying(db: Session, tenant_id: uuid.UUID, holder_ids: Iterable[uuid.UUID]) -> List[uuid.UUID]:
     """The sites whose published settings name one of these cardholders."""
     wanted = {str(h) for h in holder_ids}
@@ -178,12 +193,17 @@ def retry_pending(db: Session, now: datetime) -> int:
 
 
 def sweep(db: Session, now: datetime) -> int:
-    """The worker's backstop: every published site, with every removal applied. Returns how many sites changed."""
+    """The worker's backstop: every published site, with every removal applied. Returns how many sites changed. A site that cannot be worked out
+    is logged and does not hold up the others'."""
     changed = 0
     for site_id in list(db.execute(select(SitePublication.site_id)).scalars()):
-        if apply_site(db, site_id, None, None, now) is not None:
-            changed += 1
-        db.commit()
+        try:
+            if apply_site(db, site_id, None, None, now) is not None:
+                changed += 1
+            db.commit()
+        except Exception:  # noqa: BLE001 - one site's data must not keep another customer's removals from the doors
+            log.exception("removal sweep: site %s failed", site_id)
+            db.rollback()
     return changed
 
 
@@ -200,6 +220,34 @@ def site_state(db: Session, site_ids: Iterable[uuid.UUID]) -> Dict[uuid.UUID, st
             out[c.site_id] = "updating"
     for s in db.execute(select(PendingRepublish.site_id).where(PendingRepublish.site_id.in_(ids))).scalars():
         out[s] = "waiting"
+    return out
+
+
+def published_credentials(db: Session, site_ids: Iterable[uuid.UUID]) -> Set[str]:
+    """The cards and PINs that are on in the published settings of every one of these sites (system session): only those are known to the doors
+    (audit 2026-12-22, ENT-15: a new card is no working card before the publish that sends it)."""
+    ids = set(site_ids)
+    known = [{k["id"] for c in crypto.open_json(p.document).get("cardholders", []) if not c.get("suspended") for k in c.get("credentials", []) if k.get("enabled", True)}
+             for p in db.execute(select(SitePublication).where(SitePublication.site_id.in_(ids))).scalars()]
+    return set.intersection(*known) if known and len(known) == len(ids) else set()
+
+
+OFFLINE_AFTER = timedelta(minutes=2)          # as the app shows it (web controllerState, app/consolefeed.py)
+
+
+def doors_behind(db: Session, site_ids: Iterable[uuid.UUID], now: datetime) -> List[Dict[str, Any]]:
+    """The doors whose controller has not applied the newest settings, by name, with since when it is offline (null: it is not): "Back door: not
+    applied, offline since 14:02" (ARCHITECTURE §5)."""
+    ids = set(site_ids)
+    newest = dict(db.execute(select(SettingsVersion.controller_id, func.max(SettingsVersion.version))
+                             .where(SettingsVersion.site_id.in_(ids)).group_by(SettingsVersion.controller_id)).all())
+    late = {c.id: c for c in db.execute(select(Controller).where(Controller.site_id.in_(ids), Controller.state.notin_(("pending", "disabled")))).scalars()
+            if c.applied_version < newest.get(c.id, 0)}
+    out = []
+    for d in db.execute(select(Door).where(Door.controller_id.in_(late)).order_by(Door.name)).scalars():
+        seen = late[d.controller_id].last_seen
+        offline = seen is not None and now - seen > OFFLINE_AFTER
+        out.append({"door_id": str(d.id), "door": d.name, "site_id": str(d.site_id), "offline_since": seen.isoformat() if offline else None})
     return out
 
 

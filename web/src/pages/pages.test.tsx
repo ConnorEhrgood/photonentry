@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { Controller, Door, DoorEvent, SiteTemplate } from '../api/types'
 import { App } from '../App'
 import { ME, meWith, OPERATOR, OWNER, renderApp, TECH_A, TECH_B, VIEWER } from '../test/helpers'
+import { siteTime } from '../lib/format'
 import { describe as describeEvent, days, windows } from '../lib/words'
 import { controllerState } from './Doors'
 
@@ -65,7 +66,7 @@ describe('setting up an office, start to finish', () => {
       options: { unlock_main: true } })
     // 4. People: check, then import.
     await user.click(screen.getByLabelText('Cardholders as CSV'))
-    await user.paste('name,pin,groups\nAnn,4821,Staff\nBen,1357,Staff\n')
+    await user.paste('name,pin,groups\nAnn,482190,Staff\nBen,135792,Staff\n')
     await user.click(screen.getByRole('button', { name: 'Check' }))
     expect(await screen.findByText(/Ready to import: 2 new/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Import' }))
@@ -153,16 +154,24 @@ describe('the daily pages', () => {
       doors: [{ door_id: 'd1', door: 'Main entrance', state: 'done', error: '' }],
       skipped: [{ door_id: 'd2', door: 'Side door', why: 'exit_unknown', detail: 'Its sign-off does not say how people leave' }], ...o })
     let lockdowns: unknown[] = []
+    const soon = new Date(Date.now() + 15_000).toISOString()
+    const answers = [{ done: false, ok: null, error: '', expires_at: soon }, { done: true, ok: true, error: '', expires_at: soon },
+      { done: true, ok: false, error: 'the door is blocked', expires_at: soon }, { done: false, ok: null, error: '', expires_at: '2026-01-01T00:00:00Z' }]
     const { calls } = renderApp(<Routes><Route path="*" element={<App />} /></Routes>, {
       route: '/doors', me: meWith(OPERATOR), routes: {
         [`GET ${T}/sites`]: SITES, [`GET ${T}/sites/s1/doors`]: DOORS, [`GET ${T}/sites/s1/schedules`]: [{ id: 'sc1', name: 'Business hours', windows: [], on_holidays: 'off' }],
-        [`POST ${T}/doors/d1/action`]: { id: 'cmd1' }, [`GET ${T}/sites/s1/lockdowns`]: () => lockdowns,
+        [`POST ${T}/doors/d1/action`]: { id: 'cmd1' }, [`GET ${T}/commands/cmd1`]: () => answers.shift(), [`GET ${T}/sites/s1/lockdowns`]: () => lockdowns,
         [`POST ${T}/sites/s1/lockdown`]: (b) => { lockdowns = (b as { on: boolean }).on ? [lk()] : [lk({ active: false })]; return { lockdown: lockdowns[0], commands: [] } },
       },
     })
     expect(await screen.findByText('Business hours')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open now' }))
-    expect(await screen.findByText('Main entrance: opening for 7 seconds.')).toBeInTheDocument()
+    expect(await screen.findByText('Main entrance: asking its controller to open…')).toBeInTheDocument()   // not "open" before it says so (ENT-15)
+    expect(await screen.findByText('Main entrance: open for 7 seconds.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Open now' }))
+    expect(await screen.findByText('Main entrance did not open: the door is blocked.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Open now' }))
+    expect(await screen.findByText('Main entrance did not open: its controller did not answer in time.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Lock down' }))
     const dialog = screen.getByRole('dialog', { name: 'Lock down Main office' })
     const go = within(dialog).getByRole('button', { name: 'Lock down now' })
@@ -183,7 +192,7 @@ describe('the daily pages', () => {
     await user.type(within(ending).getByLabelText('Why it can end'), 'All clear')
     await user.click(within(ending).getByRole('button', { name: 'End the lockdown' }))
     expect(await screen.findByRole('button', { name: 'Lock down' })).toBeInTheDocument()
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ action: 'access' },
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ action: 'access' }, { action: 'access' }, { action: 'access' },
       { on: true, reason: 'Threat reported', door_ids: ['d1'] }, { on: false, reason: 'All clear' }])
   })
 
@@ -237,11 +246,16 @@ describe('the daily pages', () => {
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByRole('heading', { name: 'Cards and PINs' })).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Add'), 'pin')
-    await user.type(screen.getByLabelText('PIN (4 to 8 digits)'), '4821')
+    await user.type(screen.getByLabelText('PIN (6 to 8 digits)'), '4821')
+    expect(screen.getByRole('button', { name: 'Add the PIN' })).toBeDisabled()                 // too short (audit ENT-10)
+    await user.click(screen.getByRole('button', { name: 'Suggest one' }))
+    expect((screen.getByLabelText('PIN (6 to 8 digits)') as HTMLInputElement).value).toMatch(/^\d{6}$/)
+    await user.clear(screen.getByLabelText('PIN (6 to 8 digits)'))
+    await user.type(screen.getByLabelText('PIN (6 to 8 digits)'), '482190')
     await user.click(screen.getByRole('button', { name: 'Add the PIN' }))
     await waitFor(() => expect(calls.some((c) => c.path === `${T}/cardholders/h1/credentials` && c.method === 'POST')).toBe(true))
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ group_ids: ['g1'] })
-    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/credentials'))?.body).toEqual({ kind: 'pin', pin: '4821' })
+    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/credentials'))?.body).toEqual({ kind: 'pin', pin: '482190' })
   })
 
   it('people: link a cardholder to their PhotonID account, so the app opens their doors', async () => {
@@ -293,6 +307,7 @@ describe('the daily pages', () => {
       ev({ seq: 7, topic: 'PhotonEntry/Intercom/CallStarted', label: 'Intercom call', severity: 'info' }),
     ] })
     expect(await screen.findByText('Opened from the intercom')).toBeInTheDocument()
+    expect(screen.getAllByText(siteTime(now, SITES[0].timezone, true)).length).toBeGreaterThan(0)         // the site's time, not the reader's (ENT-15)
     expect(screen.getByText('Answered by Ann Lee (101)')).toBeInTheDocument()
     expect(screen.getByText('Intercom tampered with')).toBeInTheDocument()
     expect(screen.getByText('Access granted')).toBeInTheDocument()

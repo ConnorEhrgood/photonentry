@@ -3,7 +3,7 @@ staff only; the viewer linked only when asked; the history kept 45 days."""
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List
 
 import pytest
@@ -20,7 +20,9 @@ from app.models import (Access, AuditLog, Cardholder, Commissioning, Controller,
                         Tenant)
 from tests.db.conftest import auth, pull
 
-NOW = datetime(2026, 11, 16, 15, 0, tzinfo=timezone.utc)                 # a Monday, 10:00 in Pittsburgh
+# The next Monday, 10:00 in Pittsburgh: the seed makes visitors' passes, and a pass that would be over already is refused.
+_TODAY = datetime.now(timezone.utc)
+NOW = datetime(_TODAY.year, _TODAY.month, _TODAY.day, 15, 0, tzinfo=timezone.utc) + timedelta(days=(7 - _TODAY.weekday()) % 7 or 7)
 
 
 def owner_session():
@@ -97,7 +99,9 @@ def test_seed_sets_the_demo_up_and_a_second_seed_gives_the_same(client, demo_org
     hq = roster["sites"][0]
     assert hq["doors"]["main_entrance"]["name"] == "Main entrance" and hq["controllers"]["hq-lobby"]["local_port"] == 18701
     assert all(p["card"] and len(p["card"]) == 8 for p in hq["people"])                       # 26 bits as the reader's hex (padded)
-    assert "2026-11-26" in hq["holidays"]                                                     # Thanksgiving, from the template
+    november = date(datetime.now(timezone.utc).year, 11, 1)
+    thanksgiving = november + timedelta(days=(3 - november.weekday()) % 7 + 21)                # the fourth Thursday, from the template
+    assert thanksgiving.isoformat() in hq["holidays"]
     [front] = hq["intercoms"]
     # The intercom's settings file holds the web relay on the simulators' loopback, to its controller's endpoint.
     cfg = client.get(f"{front['provision_path']}{front['mac']}.cfg")
@@ -232,3 +236,9 @@ def test_the_command_line(demo_org, capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO('{"hq-lobby": "AAAA-1111"}'))
     assert main(["seed", "--timeout", "1"]) == 1 and "no claim code for" in capsys.readouterr().err
     assert main(["remove"]) == 0 and "demo removed" in capsys.readouterr().err
+
+
+def test_removing_the_demo_knows_every_table_of_ours():
+    from app.models import Base
+    ours = {t.name for t in Base.metadata.sorted_tables if "tenant_id" in t.c} - {"site", "access"}        # the directory's stay
+    assert ours - {"pending_republish"} == {m.__tablename__ for m in demo_seed.OWNED}                       # that one goes by itself (app/revocation.py)

@@ -139,6 +139,8 @@ def copy_sip(i: Intercom, s: Station, now: datetime) -> bool:
     i.sip_synced_at = now
     if old == new:
         return False
+    if old[-1] != new[-1]:
+        i.sip_seen_at = None                    # a password nobody has seen yet (audit 2026-12-22, ENT-12)
     i.vox_station_id, i.sip_server, i.sip_port, i.sip_transport, i.sip_user, i.sip_outbound_proxy = new[:6]
     i.sip_password_sealed = crypto.seal(s.sip.password)
     return True

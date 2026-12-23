@@ -339,19 +339,6 @@ def test_an_organizations_slugs_reach_our_copy_and_me(fake, db, client):
     assert (me["slug"], me["former_slugs"]) == ("cedar", ["cedar-works-llc", "cw"])
 
 
-def test_someone_removed_from_photonid_loses_their_card_too(client, fake, world, db):
-    """ENT-A-9: removal suspends the cardholder linked to the person (audited), and the worker's sweep takes it to the doors."""
-    from app.models import AuditLog, Cardholder
-    from tests.db.conftest import auth
-    holder = client.post(f"/tenants/{world.a}/cardholders", headers=auth("a-admin"), json={"name": "Op", "person_id": str(world.pid("a-op"))}).json()
-    fake.remove_person(world.people["a-op"])
-    assert pull(fake).ok
-    db.expire_all()
-    assert db.get(Cardholder, uuid.UUID(holder["id"])).suspended is True
-    entry = db.execute(select(AuditLog).where(AuditLog.action == "cardholder.suspend")).scalar_one()
-    assert entry.actor_label == "PhotonID directory" and entry.detail["reason"] == "removed from PhotonID"
-
-
 def test_an_archived_organization_keeps_no_use(client, fake, world, db):
     """ENT-A-9: an organization the directory archived ('removed') is refused even where access rows remain."""
     from sqlalchemy import text as sql

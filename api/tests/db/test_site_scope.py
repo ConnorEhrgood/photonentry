@@ -50,13 +50,13 @@ def test_a_site_limited_admin_changes_only_cardholders_of_their_own_sites(client
     assert {c["name"] for c in client.get(base, headers=me).json()} == {"at-a1", "at-both", "no-group"}
     for method, path, body in (("GET", "", None), ("PATCH", "", {"person_id": pid}), ("PATCH", "", {"email": "a-admin-s1@example.com"}),
                                ("PATCH", "", {"suspended": True}), ("DELETE", "", None), ("PUT", "/groups", {"group_ids": []}),
-                               ("GET", "/credentials", None), ("POST", "/credentials", {"kind": "pin", "pin": "424242"}),
+                               ("GET", "/credentials", None), ("POST", "/credentials", {"kind": "pin", "pin": "424248"}),
                                ("PATCH", f"/credentials/{cs['at-a2']}", {"enabled": False}), ("DELETE", f"/credentials/{cs['at-a2']}", None)):
         r = client.request(method, f"{base}/{hs['at-a2']}{path}", headers=me, json=body)
         assert r.status_code == 404, (method, path, r.status_code, r.text)
     # Seen (they share a1) but not theirs to change: the cardholder also opens a2's doors.
     for method, path, body in (("PATCH", "", {"person_id": pid}), ("PATCH", "", {"valid_to": "2030-01-01T00:00:00Z"}), ("DELETE", "", None),
-                               ("POST", "/credentials", {"kind": "pin", "pin": "424242"}),
+                               ("POST", "/credentials", {"kind": "pin", "pin": "424248"}),
                                ("PATCH", f"/credentials/{cs['at-both']}", {"enabled": True}), ("DELETE", f"/credentials/{cs['at-both']}", None)):
         r = client.request(method, f"{base}/{hs['at-both']}{path}", headers=me, json=body)
         assert r.status_code == 403, (method, path, r.status_code, r.text)
@@ -129,7 +129,8 @@ def test_feed_tokens_show_who_made_them(client, world, two_sites):
 OK, NO = "allowed", "refused"
 LICENSE = {"owner": "organization", "state": "WV", "kind": "wv_sp_lv", "holder": "Ann Lee", "number": "SPLV-1"}
 RECORD = {"jurisdiction": "WV", "lock_type": "strike_fail_secure", "failure_state": "fail_secure", "egress": "Lever", "special_locking": "none",
-          "fire_release": "none_present", "rex_checked": True, "contact_checked": True, "ahj_reference": "P-1", "installer": "Ann Lee"}
+          "fire_release": "none_present", "rex_checked": True, "contact_checked": True, "ahj_reference": "P-1", "installer": "Ann Lee",
+          "exit_path": "mechanical", "exit_power_off": True, "exit_controller_off": True, "exit_lockdown": True, "state_reason": "On site"}
 WINDOW = {"name": "X", "windows": [{"days": ["mo"], "start": "08:00", "end": "09:00"}]}
 T = "/tenants/{tenant_id}"
 S = T + "/sites/{site_id}"
@@ -137,6 +138,8 @@ S = T + "/sites/{site_id}"
 WALK = {
     ("GET", T): (None, OK),
     ("GET", T + "/sites"): (None, OK),
+    ("GET", T + "/alerts"): (None, OK),                     # filtered: the sites they see
+    ("GET", T + "/changes"): (None, OK),                    # filtered: only the sites they may publish (test_revocation.py)
     ("GET", T + "/members"): (None, OK),                    # filtered: the people of a1 (checked below)
     ("GET", T + "/controllers"): (None, OK),
     ("POST", T + "/controllers/claim"): ({"code": "CCCC-3333", "site_id": "{site_id}"}, NO),
@@ -164,6 +167,7 @@ WALK = {
     ("GET", T + "/cardholders/{holder_id}"): (None, NO),
     ("PATCH", T + "/cardholders/{holder_id}"): ({"name": "X"}, NO),
     ("DELETE", T + "/cardholders/{holder_id}"): (None, NO),
+    ("POST", T + "/cardholders/{holder_id}/keep"): (None, NO),
     ("PUT", T + "/cardholders/{holder_id}/groups"): ({"group_ids": []}, NO),
     ("GET", T + "/cardholders/{holder_id}/credentials"): (None, NO),
     ("POST", T + "/cardholders/{holder_id}/credentials"): ({"kind": "pin", "pin": "975310"}, NO),
@@ -173,6 +177,8 @@ WALK = {
     ("POST", T + "/doors/{door_id}/action"): ({}, NO),
     ("GET", T + "/commands/{command_id}"): (None, OK),
     ("GET", S + "/events"): (None, OK),
+    ("GET", S + "/events.csv"): (None, OK),
+    ("GET", S + "/doors/{door_id}/who"): (None, NO),       # names: operators and up
     ("GET", T + "/audit"): (None, NO),
     ("POST", S + "/lockdown"): ({"on": True, "reason": "Drill"}, NO),
     ("GET", S + "/lockdowns"): (None, OK),
@@ -253,7 +259,8 @@ def test_every_organization_route_with_a_mixed_grant(client, world, link, two_si
 
     wrong = []
     for (method, path), (body, expected) in WALK.items():
-        r = client.request(method, fill(path), headers=auth("a-mixed"), json=fill(body))
+        r = client.request(method, fill(path), headers=auth("a-mixed"), json=fill(body),
+                           params={"from": "2026-12-01", "to": "2026-12-02"} if path.endswith(".csv") else None)
         ok = r.status_code < 300 if expected == OK else r.status_code in (403, 404)
         if not ok:
             wrong.append(f"{method} {path}: {r.status_code} {r.text[:200]}")

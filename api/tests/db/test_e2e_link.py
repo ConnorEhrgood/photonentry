@@ -112,7 +112,8 @@ def test_a_door_from_claim_to_unlock_through_the_api(stack):
     # The installer signs the side door off: the real settings reach the controller by themselves, with no new publish.
     signed = api.post(f"/tenants/{t}/sites/{s}/doors/{side['id']}/commissioning", headers=admin, json={
         "jurisdiction": "ZZ", "lock_type": "strike_fail_secure", "failure_state": "fail_secure", "egress": "Lever", "exit_path": "mechanical", "special_locking": "none",
-        "fire_release": "none_present", "rex_checked": True, "contact_checked": True, "ahj_reference": "Permit 1", "installer": "Ann Lee"})
+        "fire_release": "none_present", "rex_checked": True, "contact_checked": True, "ahj_reference": "Permit 1", "installer": "Ann Lee",
+        "exit_power_off": True, "exit_controller_off": True, "exit_lockdown": True, "state_reason": "A test site"})
     assert signed.status_code == 201 and signed.json()["settings"] == "updated", signed.text
     until(lambda: cred in stack.device.store["Credential"], "Bob's card on the controller after the sign-off")
 

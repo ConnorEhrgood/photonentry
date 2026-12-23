@@ -3,6 +3,9 @@ import { RenewalError } from '../ph-auth/signin'
 /** PhotonID could not be reached to renew the session (`RenewalError`): the session is kept, so this is a request to retry, never "signed out". */
 export const RENEWAL_FAILED = 'Can’t reach PhotonID to renew your session. Check your connection and try again.'
 
+/** Sent on `window` after every change the API accepted: what the layout shows about unpublished changes is then asked again. */
+export const SAVED_EVENT = 'photonentry:saved'
+
 export class ApiError extends Error {
   status: number
   detail: string
@@ -87,6 +90,7 @@ export function createApi(opts: ApiOptions): Api {
       const d = (parsed as { detail?: unknown } | null)?.detail
       throw new ApiError(res.status, describeError(res.status, parsed), d && typeof d === 'object' && !Array.isArray(d) ? (d as Record<string, unknown>) : null)
     }
+    if (method !== 'GET') window.dispatchEvent(new Event(SAVED_EVENT))
     return res
   }
 

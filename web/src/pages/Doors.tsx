@@ -1,14 +1,17 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { Controller, Door, DoorCommissioning, Lockdown, Schedule, SiteCommissioning } from '../api/types'
+import type { Alert, Controller, Door, DoorCommissioning, Lockdown, Schedule, Site, SiteCommissioning, WhoCanOpen } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { SitePicker, useSite, useSites } from '../components/sites'
-import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
-import { ago } from '../lib/format'
+import { ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { ago, siteTime } from '../lib/format'
+import { outcome } from '../lib/command'
 import { useLoad } from '../lib/useLoad'
 import { IntercomsSection } from './Intercoms'
 import { LockdownDialog, LockdownPanel } from '../components/Lockdown'
+import { ControllerDialog } from '../components/ControllerDialog'
+import { EmergencyOpen, MoreDoors } from '../components/LockdownMore'
 import { CommissionDialog, CommissioningBadge, HeldBackBanner, RecordDialog } from './Commissioning'
 
 /** How a controller is doing, in a word: offline, refusing its settings, applying them, or fine. Never colour alone (DESIGN.md). */
@@ -33,8 +36,11 @@ export function OverviewPage() {
   const [site, pick] = useSite(sites.data)
   const controllers = useLoad(() => api.get<Controller[]>(`/tenants/${current!.id}/controllers`), [api, current?.id])
   const doors = useLoad(() => (site ? api.get<Door[]>(`/tenants/${current!.id}/sites/${site.id}/doors`) : Promise.resolve([])), [api, current?.id, site?.id])
+  const [managing, setManaging] = useState<Controller | null>(null)
+  const alerts = useLoad(() => api.get<Alert[]>(`/tenants/${current!.id}/alerts`), [api, current?.id])
   if (sites.error || controllers.error) return <ErrorText>{sites.error || controllers.error}</ErrorText>
   if (!sites.data || !controllers.data) return <Loading what="the overview" />
+  const needs = (alerts.data ?? []).filter((a) => a.site_id === site?.id)
   const here = controllers.data.filter((c) => c.site_id === site?.id)
   const trouble = here.filter((c) => controllerState(c).tone === 'error').length
   return (
@@ -48,6 +54,21 @@ export function OverviewPage() {
         <div className="ph-stat ph-edge"><b>{doors.data?.length ?? '…'}</b><span>Doors</span></div>
         <div className={`ph-stat ph-edge ph-edge-${trouble ? 'error' : 'ok'}`}><b>{trouble}</b><span>Need attention</span></div>
       </div>
+      <ErrorText>{alerts.error}</ErrorText>
+      {managing && <ControllerDialog tenant={current!.id} controller={managing} others={here.filter((c) => c.id !== managing.id && c.state === 'claimed')}
+        onClose={() => setManaging(null)} onChanged={controllers.reload} />}
+      {needs.length > 0 && (
+        <section aria-labelledby="needs-h" className="pe-section">
+          <h2 id="needs-h">Needs someone</h2>
+          <ul className="pe-plain">
+            {needs.map((a) => (
+              <li key={a.id} className="pe-item"><StatusBadge tone={a.severity === 'critical' ? 'error' : 'warning'}>{a.severity === 'critical' ? 'Critical' : 'Warning'}</StatusBadge>
+                <span><strong>{a.title}</strong> <span className="ph-hint">since {siteTime(a.since, site?.timezone)}</span><br />{a.detail}</span></li>
+            ))}
+          </ul>
+          <p className="ph-hint">The admins of this site are told by email.</p>
+        </section>
+      )}
       {here.length === 0 ? (
         <div className="ph-empty"><p>No controllers at {site?.name} yet.</p>
           {can('entry.config.manage') && site && <Link className="ph-btn" to={path(`/setup?site=${site.id}`)}>Set up {site.name}</Link>}</div>
@@ -60,7 +81,7 @@ export function OverviewPage() {
                 const st = controllerState(c)
                 return (
                   <tr key={c.id} className={`ph-edge ph-edge-${st.tone}`}>
-                    <td className="pe-who" data-label="Controller"><strong>{c.name || c.device.model}</strong>{c.simulated && <> <StatusBadge tone="info">Simulated</StatusBadge></>}<br /><span className="ph-hint">{c.device.model} {c.device.serial}</span></td>
+                    <td className="pe-who" data-label="Controller">{can('entry.controller.manage') ? <button className="ph-link-button" onClick={() => setManaging(c)}>{c.name || c.device.model}</button> : <strong>{c.name || c.device.model}</strong>}{c.simulated && <> <StatusBadge tone="info">Simulated</StatusBadge></>}<br /><span className="ph-hint">{c.device.model} {c.device.serial}</span></td>
                     <td data-label="State"><StatusBadge tone={st.tone}>{st.text}</StatusBadge></td>
                     <td data-label="Doors">{c.inventory?.doors.length ?? 0}</td>
                     <td data-label="Settings">{c.settings.latest ? `version ${c.settings.applied} of ${c.settings.latest}` : 'none yet'}{[c.settings.error, c.clock?.text, c.warning].filter(Boolean).map((x) => <span key={x} className="ph-error"><br />{x}</span>)}</td>
@@ -88,6 +109,7 @@ export function DoorsPage() {
   const commissioning = useLoad(() => (site ? api.get<SiteCommissioning>(`/tenants/${t}/sites/${site.id}/commissioning`) : Promise.resolve(null)), [api, t, site?.id])
   const [dialog, setDialog] = useState<'start' | 'end' | null>(null)
   const [opened, setOpened] = useState<{ d: DoorCommissioning; sign: boolean } | null>(null)
+  const [whoOf, setWhoOf] = useState<Door | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   if (sites.error || doors.error) return <ErrorText>{sites.error || doors.error}</ErrorText>
@@ -96,9 +118,15 @@ export function DoorsPage() {
   const active = lockdowns.data?.find((l) => l.active) ?? null
   // The controller ignores remote opens on a locked-down door: no button that would seem to work.
   const lockedDown = new Set(active?.doors.map((d) => d.door_id) ?? [])
-  const act = async (what: () => Promise<unknown>, done: string) => {
+  const open = async (d: Door, override = false) => {
     setError(null)
-    try { await what(); setNote(done) } catch (e) { setNote(null); setError(e instanceof Error ? e.message : String(e)) }
+    setNote(`${d.name}: asking its controller to open…`)
+    try {
+      const { id } = await api.post<{ id: string }>(`/tenants/${t}/doors/${d.id}/action`, { action: 'access', ...(override ? { override_lockdown: true } : {}) })
+      const r = await outcome(api, `/tenants/${t}/commands/${id}`)
+      setNote(r.ok ? `${d.name}: open for ${d.access_time_s} seconds.` : null)
+      if (!r.ok) setError(`${d.name} did not open: ${r.why || 'its controller refused'}.`)
+    } catch (e) { setNote(null); setError(e instanceof Error ? e.message : String(e)) }
   }
   return (
     <>
@@ -112,6 +140,7 @@ export function DoorsPage() {
       <ErrorText>{error}</ErrorText>
       {commissioning.data && <HeldBackBanner doors={commissioning.data.doors} />}
       {active && <LockdownPanel lockdown={active} canEnd={can('entry.lockdown')} onEnd={() => setDialog('end')} />}
+      {active && site && can('entry.lockdown') && <MoreDoors base={`/tenants/${t}/sites/${site.id}`} siteName={site.name} lockdown={active} doors={doors.data} onDone={lockdowns.reload} />}
       {opened && site && commissioning.data && (opened.sign
         ? <CommissionDialog base={`/tenants/${t}/sites/${site.id}`} d={opened.d} choices={commissioning.data} onClose={() => setOpened(null)}
             onSaved={async (settings) => {
@@ -122,6 +151,7 @@ export function DoorsPage() {
             }} />
         : <RecordDialog base={`/tenants/${t}/sites/${site.id}`} d={opened.d} choices={commissioning.data} canVoid={can('entry.config.manage')}
             onClose={() => setOpened(null)} onChanged={commissioning.reload} />)}
+      {whoOf && site && <WhoDialog base={`/tenants/${t}/sites/${site.id}`} site={site} door={whoOf} onClose={() => setWhoOf(null)} />}
       {dialog && site && <LockdownDialog base={`/tenants/${t}/sites/${site.id}`} siteName={site.name} doors={doors.data} ending={dialog === 'end'}
         onClose={() => setDialog(null)} onDone={lockdowns.reload} />}
       {doors.data.length === 0 ? (
@@ -148,8 +178,9 @@ export function DoorsPage() {
                         onClick={() => setOpened({ d: c, sign })}><CommissioningBadge d={c} /></button>
                     )
                   })()}</td>
-                  <td data-label="">{lockedDown.has(d.id) ? <span className="ph-hint">Locked down</span> : can('entry.door.unlock') && (
-                    <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void act(() => api.post(`/tenants/${t}/doors/${d.id}/action`, { action: 'access' }), `${d.name}: opening for ${d.access_time_s} seconds.`)}>
+                  <td data-label="">{can('entry.cardholders.view') && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => setWhoOf(d)}>Who can open it</button>}{' '}{lockedDown.has(d.id) ? (active?.skipped !== undefined && can('entry.emergency.open') ? <EmergencyOpen door={d} onConfirm={() => open(d, true)} />
+                    : <span className="ph-hint">Locked down</span>) : can('entry.door.unlock') && (
+                    <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void open(d)}>
                       Open now
                     </button>
                   )}</td>
@@ -161,5 +192,35 @@ export function DoorsPage() {
       )}
       {can('entry.config.manage') && site && doors.data.length > 0 && <IntercomsSection base={`/tenants/${t}/sites/${site.id}`} doors={doors.data} />}
     </>
+  )
+}
+
+/** Who can open the door at this moment, from what its controller was sent (audit ENT-16). */
+function WhoDialog({ base, site, door, onClose }: { base: string; site: Site; door: Door; onClose: () => void }) {
+  const { api } = useAuth()
+  const who = useLoad(() => api.get<WhoCanOpen>(`${base}/doors/${door.id}/who`), [api, base, door.id])
+  const w = who.data
+  return (
+    <Modal title={`Who can open ${door.name} now`} onClose={onClose} wide>
+      <ErrorText>{who.error}</ErrorText>
+      {!w ? !who.error && <Loading what="the list" /> : (
+        <>
+          <p className="ph-hint">At {siteTime(w.at, site.timezone)}, by card or PIN. {w.people.length} {w.people.length === 1 ? 'person' : 'people'}. Whoever may open doors from this app is not listed.</p>
+          {w.unlocked && <p className="ph-banner ph-banner-warning" role="status">Its schedule holds this door unlocked now: anybody can open it.</p>}
+          {w.locked_down && <p className="ph-banner ph-banner-error" role="status">This door is locked down: no card or PIN opens it until the lockdown ends.</p>}
+          {w.behind && <p className="ph-banner ph-banner-warning" role="status">Its controller has not taken the newest settings yet: somebody who is not listed may still get in.</p>}
+          {w.people.length > 0 && (
+            <div className="ph-table-wrap"><table className="ph-table pe-table">
+              <thead><tr><th>Name</th><th>Through</th><th>With</th></tr></thead>
+              <tbody>{w.people.map((p) => (
+                <tr key={p.id}><td className="pe-who" data-label="Name">{p.name}</td><td data-label="Through">{p.groups.join(', ')}</td>
+                  <td data-label="With">{[p.cards ? `${p.cards} card${p.cards === 1 ? '' : 's'}` : '', p.pins ? 'PIN' : ''].filter(Boolean).join(', ')}</td></tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </>
+      )}
+      <div className="ph-modal-footer"><button className="ph-btn" onClick={onClose}>Close</button></div>
+    </Modal>
   )
 }

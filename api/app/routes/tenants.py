@@ -3,14 +3,16 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import access
+from app import access, alerts, crypto, cuts, revocation, sitedoc
 from app.access import Grant
+from app.config import settings
 from app.db import get_db
 from app.deps import Ctx, Who, current_person, require_somewhere, tenant_ctx
-from app.models import Access, Person, Site, Tenant
+from app.models import Access, Person, Site, SitePublication, Tenant, VisitorPass
 from app.roles import ROLES
 from app.routes.me import scope_json
 
@@ -37,6 +39,36 @@ def get_tenant(ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) ->
 @router.get("/sites")
 def list_sites(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     return [{"id": str(s.id), "slug": s.slug, "name": s.name, "address": s.address, "timezone": s.timezone} for s in visible_sites(db, ctx)]
+
+
+def _unpublished(db: Session, site: Site, published: Any) -> List[str]:
+    try:
+        now = sitedoc.build(db, site, values=False).model_dump(mode="json")
+    except ValidationError:
+        return ["settings"]                                       # it cannot be published as it is; publishing says why
+    if published is None:                                         # nothing was ever published: worth saying once there is a door
+        return ["doors"] if now["doors"] else []
+    passes = {str(h) for h in db.execute(select(VisitorPass.cardholder_id).where(VisitorPass.site_id == site.id)).scalars()}
+    return cuts.differences(crypto.open_json(published.document), now, passes)
+
+
+@router.get("/changes")
+def changes(ctx: Ctx = Depends(require_somewhere("entry.config.manage")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """The sites whose setup or people were changed since the last publish, so the app can keep saying so (audit 2026-12-22, ENT-6): only sites the
+    person may publish. `unpublished` names what a publish would change at the doors (app/cuts.py PARTS, or "settings" when the site cannot be
+    published as it is). `cuts_at_once`: taking access away does not wait for a publish (app/cuts.py). `doors`: app/revocation.py `site_state`."""
+    sites = visible_sites(db, ctx, "entry.config.manage")
+    published = {p.site_id: p for p in db.execute(select(SitePublication).where(SitePublication.tenant_id == ctx.tenant_id)).scalars()}
+    states = revocation.site_state(db, [s.id for s in sites])
+    return {"cuts_at_once": settings.cuts_at_once, "sites": [
+        {"site_id": str(s.id), "site": s.name, "slug": s.slug, "unpublished": _unpublished(db, s, published.get(s.id)), "doors": states[s.id],
+         "published_at": published[s.id].published_at.isoformat() if s.id in published else None} for s in sites]}
+
+
+@router.get("/alerts")
+def list_alerts(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    """What needs someone now, at the sites this person sees, oldest first (app/alerts.py: the worker finds it and mails the site's admins)."""
+    return [alerts.view(a) for a in alerts.open_alerts(db, ctx.tenant_id) if ctx.can("entry.view", a.site_id)]
 
 
 @router.get("/members")

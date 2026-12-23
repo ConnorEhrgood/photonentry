@@ -146,6 +146,10 @@ class CommissioningIn(BaseModel):
     fire_tested_by: str = Field(default="", max_length=128)
     rex_checked: bool
     contact_checked: bool
+    exit_power_off: bool = False            # the installer tried it: people can leave with the power off, with the controller off,
+    exit_controller_off: bool = False       # and during a lockdown (audit 2026-12-22, ENT-8)
+    exit_lockdown: bool = False
+    state_reason: str = Field(default="", max_length=300)
     reader_ul_verified: bool = False
     ahj_reference: str = Field(max_length=128)
     installer: str = Field(max_length=128)
@@ -167,7 +171,9 @@ def record_view(c: Commissioning) -> Dict[str, Any]:
             "exit_path": c.exit_path, "exit_path_label": rules.EXIT_PATHS.get(c.exit_path, ""),
             "special_locking": c.special_locking, "fire_release": c.fire_release,
             "fire_tested_on": c.fire_tested_on.isoformat() if c.fire_tested_on else None, "fire_tested_by": c.fire_tested_by,
-            "rex_checked": c.rex_checked, "contact_checked": c.contact_checked, "reader_ul_verified": c.reader_ul_verified,
+            "rex_checked": c.rex_checked, "contact_checked": c.contact_checked, "state_reason": c.state_reason,
+            # None: signed before these were asked.
+            "exit_power_off": c.exit_power_off, "exit_controller_off": c.exit_controller_off, "exit_lockdown": c.exit_lockdown, "reader_ul_verified": c.reader_ul_verified,
             "ahj_reference": c.ahj_reference, "installer": c.installer, "license": c.license_text or None, "notes": c.notes,
             "signed_by": _signer(c.signed_by_label, c.signed_by_source), "signed_at": c.signed_at.isoformat(),
             "voided_at": c.voided_at.isoformat() if c.voided_at else None, "voided_by": c.voided_by_label or None, "void_reason": c.void_reason or None}
@@ -209,7 +215,9 @@ def site_commissioning(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: S
     site = site_of(db, ctx, site_id, "entry.view")
     doors = db.execute(select(Door).where(Door.site_id == site.id).order_by(Door.name)).scalars().all()
     newest = _newest(db, [d.id for d in doors])
-    return {"jurisdiction": rules.state_of(site.address) or "ZZ", "required_license": rules.REQUIRED,
+    # `state_from_address`: what the address says (null: nothing); another state needs a written reason. `fire_license`: see app/commissioning.py.
+    return {"jurisdiction": rules.state_of(site.address) or "ZZ", "state_from_address": rules.place_of(site.address),
+            "required_license": rules.REQUIRED, "fire_license": rules.FIRE_LICENSE, "fire_test_days": rules.FIRE_TEST_DAYS,
             "lock_types": rules.LOCK_TYPES, "special_locking": rules.SPECIAL, "exit_paths": rules.EXIT_PATHS,
             "doors": [door_status(d, newest.get(d.id)) for d in doors]}
 
@@ -238,8 +246,9 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
     facts = rules.LicenseFacts(lic.state, lic.kind, lic.expires_on, lic.removed_at is not None) if lic else None
     record = rules.Record(body.jurisdiction, body.lock_type, body.failure_state, body.special_locking, body.fire_release, body.fire_tested_on,
                           body.fire_tested_by, body.rex_checked, body.contact_checked, body.reader_ul_verified, body.ahj_reference, body.installer,
-                          body.egress, body.exit_path)
-    found = rules.problems(record, facts, today)
+                          body.egress, exit_path=body.exit_path, exit_power_off=body.exit_power_off, exit_controller_off=body.exit_controller_off,
+                          exit_lockdown=body.exit_lockdown, state_reason=body.state_reason)
+    found = rules.problems(record, facts, today, site.address)
     if found:
         raise problem({"code": "incomplete", "detail": found[0], "problems": found})
     c = Commissioning(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, door_id=d.id, controller_door=d.controller_door,
@@ -248,14 +257,15 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
                       special_locking=body.special_locking, fire_release=body.fire_release,
                       fire_tested_on=body.fire_tested_on if body.fire_release == "tested" else None,
                       fire_tested_by=body.fire_tested_by.strip() if body.fire_release == "tested" else "",
-                      rex_checked=True, contact_checked=True, reader_ul_verified=body.reader_ul_verified, ahj_reference=body.ahj_reference.strip(),
+                      rex_checked=True, contact_checked=True, exit_power_off=True, exit_controller_off=True, exit_lockdown=True,
+                      state_reason=body.state_reason.strip(), reader_ul_verified=body.reader_ul_verified, ahj_reference=body.ahj_reference.strip(),
                       installer=body.installer.strip(), license_id=lic.id if lic else None, license_text=license_text(lic) if lic else "",
                       notes=body.notes.strip(), signed_by=ctx.who.id, signed_by_label=ctx.who.label[:200], signed_by_source=ctx.source,
                       signed_at=utcnow())
     db.add(c)
     db.flush()
     log(db, ctx, "door.commission", site_id=site.id, target_type="door", target_id=d.id, record=str(c.id), installer=c.installer,
-        license=c.license_text)
+        license=c.license_text, **({"state": c.jurisdiction, "state_reason": c.state_reason} if c.state_reason else {}))
     db.commit()
     return {**door_status(d, c), **_flow(ctx, site)}
 

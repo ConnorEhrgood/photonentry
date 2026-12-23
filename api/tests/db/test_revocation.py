@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select, text
 
 from app import crypto, publishing, revocation
+from app.config import settings
 from app.db import SystemSession
 from app.link.protocol import Inventory, InventoryDoor
 from app.models import AuditLog, Cardholder, Controller, PendingRepublish, SitePublication
@@ -52,11 +53,18 @@ def test_a_suspension_reaches_the_doors_at_once_and_the_app_says_when(client, wo
     r = client.patch(f"{base}/{site['alice']}", headers=h, json={"suspended": True})
     assert r.status_code == 200 and r.json()["doors"] == "updating"                     # stored, not applied yet
     assert version(link, site) == v + 1
+    assert [(d["door"], d["offline_since"]) for d in r.json()["behind"]] == [("Front door", None), ("Side door", None)]       # which doors (ENT-9)
+    with SystemSession() as s:
+        s.execute(text("UPDATE controller SET last_seen = :t"), {"t": NOW - timedelta(minutes=5)})
+        s.commit()
+    behind = client.get(f"{base}/{site['alice']}", headers=h).json()["behind"]
+    assert datetime.fromisoformat(behind[0]["offline_since"]) == NOW - timedelta(minutes=5) and behind[0]["site_id"] == world.a1
     assert not creds(link, site)[site["card"]]["Enabled"] and not creds(link, site)[site["pin"]]["Enabled"]
     assert creds(link, site)[site["bob_card"]]["Enabled"]
     assert {c["name"]: c["doors"] for c in client.get(base, headers=h).json()}["Alice Smith"] == "updating"
     applied(site, v + 1)
-    assert client.get(f"{base}/{site['alice']}", headers=h).json()["doors"] == "current"
+    got = client.get(f"{base}/{site['alice']}", headers=h).json()
+    assert got["doors"] == "current" and got["behind"] == []
     # Lifting the suspension is a change like any other: it waits for a publish.
     client.patch(f"{base}/{site['alice']}", headers=h, json={"suspended": False})
     assert version(link, site) == v + 1 and not creds(link, site)[site["card"]]["Enabled"]
@@ -76,6 +84,25 @@ def test_revoked_and_turned_off_cards_and_pins_go_and_drafts_stay_behind(client,
     client.patch(f"{base}/{site['alice']}/credentials/{site['card']}", headers=h, json={"enabled": True})
     assert not creds(link, site)[site["card"]]["Enabled"]                               # turning it back on waits for a publish
     assert draft not in creds(link, site)
+
+
+def test_a_card_is_not_said_to_work_before_the_publish_that_sends_it(client, world, link, site):
+    """Audit 2026-12-22, ENT-15."""
+    base, h = f"/tenants/{world.a}/cardholders/{site['alice']}", auth("a-admin")
+    shown = lambda: {c["id"]: (c["enabled"], c["published"]) for c in client.get(f"{base}/credentials", headers=h).json()}      # noqa: E731
+    assert shown() == {site["card"]: (True, True), site["pin"]: (True, True)}
+    new = client.post(f"{base}/credentials", headers=h, json={"kind": "pin", "pin": "771234"}).json()
+    assert new["published"] is False and shown()[new["id"]] == (True, False)
+    client.patch(f"{base}/credentials/{site['card']}", headers=h, json={"enabled": False})
+    client.patch(f"{base}/credentials/{site['card']}", headers=h, json={"enabled": True})
+    assert shown()[site["card"]] == (True, False)                                       # turned on again: that waits for a publish
+    client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h)
+    assert set(shown().values()) == {(True, True)}
+    annex = setup_site(client, world, link, site=world.a2, code="WXYZ-2345")             # a second site, never published
+    client.put(f"{base}/groups", headers=h, json={"group_ids": [site["staff"], annex["staff"]]})
+    assert set(shown().values()) == {(True, False)}
+    client.put(f"{base}/groups", headers=h, json={"group_ids": []})
+    assert set(shown().values()) == {(True, False)}                                      # no group: it opens nothing
 
 
 def test_shorter_validity_goes_out_and_longer_does_not(client, world, link, site):
@@ -152,7 +179,7 @@ def test_the_sweep_finds_a_removal_that_never_went_out(client, world, link, site
 def test_passes_are_left_to_their_own_rules_and_a_site_that_does_not_carry_the_person_is_untouched(client, world, link, site):
     with SystemSession() as s:
         snap = s.get(SitePublication, uuid.UUID(world.a1))
-        doc = dict(snap.document)
+        doc = crypto.open_json(snap.document)
         assert revocation.reduce_document(s, uuid.UUID(world.a1), doc, {uuid.uuid4()}) == doc
         assert revocation.take_away(s, uuid.UUID(world.a), [uuid.uuid4()], None, NOW) == {}
         assert revocation.apply_site(s, uuid.uuid4(), None, None, NOW) is None
@@ -209,6 +236,131 @@ def test_the_controllers_that_count(world, client, link, site, db):
         s.commit()
         assert revocation.site_state(s, [uuid.UUID(world.a1)]) == {uuid.UUID(world.a1): "updating"}  # on its way out: it still opens doors (ENT-5)
         assert s.get(Controller, uuid.UUID(site["controller"])).applied_version == 0
+
+
+# ---- the site's setup (audit 2026-12-22, ENT-6) ----
+
+
+def changes(client, world, who="a-admin"):
+    """What still waits for a publish at site a1."""
+    r = client.get(f"/tenants/{world.a}/changes", headers=auth(who))
+    return next(x for x in r.json()["sites"] if x["site_id"] == world.a1) if r.status_code == 200 else r.status_code
+
+
+def doors_of(link, ids, group="staff"):
+    """The access points the controller opens for a group."""
+    profiles = {p["token"]: p for p in link.store.latest(ids["controller"])[1]["access_profiles"]}
+    return sorted(a["AccessPoint"] for a in profiles.get(f"pe-g-{ids[group]}", {"AccessPolicy": []})["AccessPolicy"])
+
+
+def test_removing_a_group_takes_its_people_off_the_doors_without_a_publish(client, world, link, site):
+    base, h, v = f"/tenants/{world.a}/sites/{world.a1}", auth("a-admin"), version(link, site)
+    assert changes(client, world)["unpublished"] == [] and changes(client, world)["doors"] == "updating" and changes(client, world)["published_at"]
+    # A draft that adds something waits, and does not go out with the removal.
+    client.patch(f"{base}/doors/{site['side']}", headers=h, json={"unlock_schedule_id": site["office"]})
+    assert version(link, site) == v and changes(client, world)["unpublished"] == ["doors"]
+    assert client.delete(f"{base}/groups/{site['staff']}", headers=h).status_code == 204
+    got = link.store.latest(site["controller"])[1]
+    assert version(link, site) == v + 1 and got["credentials"] == got["users"] == got["access_profiles"] == []
+    assert [d["DoorScheduleConfiguration"] for d in got["doors"]] == [f"pe-d-{site['front']}", ""]
+    assert changes(client, world)["unpublished"] == ["doors"]            # the group is not waiting any more, the unlock schedule is
+
+
+def test_fewer_doors_and_shorter_hours_go_out_and_more_wait(client, world, link, site):
+    base, h, v = f"/tenants/{world.a}/sites/{world.a1}", auth("a-admin"), version(link, site)
+    client.put(f"{base}/groups/{site['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [site["front"]], "schedule_id": site["office"]}]})
+    assert version(link, site) == v + 1 and doors_of(link, site) == ["ap1in", "ap1out"]
+    client.put(f"{base}/groups/{site['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [site["front"], site["side"]], "schedule_id": site["office"]}]})
+    assert version(link, site) == v + 1 and changes(client, world)["unpublished"] == ["access"]
+    office = {"name": "Office hours", "windows": [{"days": ["mo"], "start": "07:00", "end": "12:00"}]}
+    client.put(f"{base}/schedules/{site['office']}", headers=h, json=office)
+    got = link.store.latest(site["controller"])[1]["schedules"]
+    assert version(link, site) == v + 2 and len(got) == 1 and "T080000" in got[0]["ScheduleDefinition"] and "T070000" not in got[0]["ScheduleDefinition"]
+    client.put(f"{base}/holidays", headers=h, json={"days": [{"day": "2026-11-26", "name": "Thanksgiving"}]})
+    got = link.store.latest(site["controller"])[1]["schedules"][0]["ExceptionScheduleDefinition"]
+    assert version(link, site) == v + 3 and "20261126" in got and "20261225" in got          # the new holiday at once; the removed one waits
+    client.patch(f"{base}/doors/{site['front']}", headers=h, json={"clear_unlock_schedule": True})
+    assert version(link, site) == v + 4 and link.store.latest(site["controller"])[1]["door_schedules"] == []
+    assert client.post(f"{base}/publish", headers=h).status_code == 200
+    assert changes(client, world)["unpublished"] == [] and doors_of(link, site) == ["ap1in", "ap1out", "ap2in"]
+
+
+def test_a_removed_door_stops_opening_and_a_removed_or_moved_intercom_too(client, world, link, site):
+    base, h = f"/tenants/{world.a}/sites/{world.a1}", auth("a-admin")
+    cams = [client.post(f"{base}/intercoms", headers=h, json={"name": n, "door_id": site["side"], "model": "R29", "mac": m}).json()["id"]
+            for n, m in (("Lobby", "0C11050A0001"), ("Dock", "0C11050A0002"))]
+    assert changes(client, world)["unpublished"] == ["intercoms"]
+    client.post(f"{base}/publish", headers=h)
+    held = lambda: [i["id"] for i in link.store.latest(site["controller"])[1]["intercoms"]]      # noqa: E731
+    assert sorted(held()) == sorted(cams)
+    client.patch(f"{base}/intercoms/{cams[0]}", headers=h, json={"name": "Front lobby"})
+    assert sorted(held()) == sorted(cams)
+    client.patch(f"{base}/intercoms/{cams[0]}", headers=h, json={"door_id": site["front"]})
+    assert held() == [cams[1]]
+    client.delete(f"{base}/intercoms/{cams[1]}", headers=h)
+    assert held() == []
+    client.put(f"{base}/groups/{site['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [site["front"]], "schedule_id": site["office"]}]})
+    client.patch(f"{base}/doors/{site['side']}", headers=h, json={"unlock_schedule_id": site["office"]})
+    client.post(f"{base}/publish", headers=h)
+    assert len(link.store.latest(site["controller"])[1]["door_schedules"]) == 2
+    assert client.delete(f"{base}/doors/{site['side']}", headers=h).status_code == 204
+    got = link.store.latest(site["controller"])[1]
+    assert [d["DoorScheduleConfiguration"] for d in got["doors"]] == [f"pe-d-{site['front']}", ""] and len(got["door_schedules"]) == 1
+
+
+def test_the_sweep_does_not_stop_at_a_site_that_cannot_be_worked_out(client, world, link, site, monkeypatch, caplog):
+    """The backstop for every customer's removals: one site's broken data keeps nobody else's cards working."""
+    other = setup_site(client, world, link, site=world.a2, code="WXYZ-2345")
+    client.post(f"/tenants/{world.a}/sites/{world.a2}/publish", headers=auth("a-admin"))
+    real, asked = revocation.apply_site, []
+
+    def broken_at_first(db, site_id, *rest):
+        asked.append(site_id)
+        if len(asked) == 1:
+            raise KeyError("a schedule nobody has")
+        return real(db, site_id, *rest)
+    monkeypatch.setattr(revocation, "apply_site", broken_at_first)
+    with SystemSession() as s:
+        s.execute(text("DELETE FROM access_group"))
+        s.commit()
+        assert revocation.sweep(s, NOW) == 1
+    assert len(set(asked)) == 2 and "removal sweep: site" in caplog.text and other
+
+
+def test_a_templates_holidays_reach_the_doors_at_once_too(client, world, link, site):
+    base, h = f"/tenants/{world.a}/sites/{world.a1}", auth("a-admin")
+    client.put(f"{base}/groups/{site['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [site["front"]], "schedule_id": site["office"]}]})
+    client.delete(f"{base}/doors/{site['side']}", headers=h)                                      # the template's main entrance is wired there
+    v = version(link, site)
+    r = client.post(f"{base}/templates/office/apply", headers=h, json={
+        "doors": {"main_entrance": {"controller_id": site["controller"], "controller_door": "door2"}}, "years": [2027]})
+    assert r.status_code == 201, r.text
+    got = link.store.latest(site["controller"])[1]
+    assert version(link, site) == v + 1 and "20270101" in got["schedules"][0]["ExceptionScheduleDefinition"] and len(got["door_schedules"]) == 1
+
+
+def test_cuts_can_be_set_to_wait_for_a_publish(client, world, link, site, monkeypatch):
+    monkeypatch.setattr(settings, "cuts_at_once", False)
+    base, h, v = f"/tenants/{world.a}/sites/{world.a1}", auth("a-admin"), version(link, site)
+    client.put(f"{base}/groups/{site['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [site["front"]], "schedule_id": site["office"]}]})
+    with SystemSession() as s:
+        assert revocation.sweep(s, NOW) == 0
+    assert version(link, site) == v and changes(client, world)["unpublished"] == ["access"]
+    assert client.get(f"/tenants/{world.a}/changes", headers=h).json()["cuts_at_once"] is False
+
+
+def test_the_changes_of_a_site_never_published_or_not_publishable(client, world, link):
+    assert changes(client, world)["unpublished"] == []
+    ids = setup_site(client, world, link)
+    got = changes(client, world)
+    assert got["unpublished"] == ["doors"] and got["published_at"] is None and got["doors"] == "current"
+    assert client.delete(f"/tenants/{world.a}/sites/{world.a1}/groups/{ids['staff']}", headers=auth("a-admin")).status_code == 204
+    assert changes(client, world, "a-op") == 403
+    assert [x["site_id"] for x in client.get(f"/tenants/{world.a}/changes", headers=auth("a-admin-s1")).json()["sites"]] == [world.a1]
+    with SystemSession() as s:                                                  # a schedule that says nothing cannot be published
+        s.execute(text("UPDATE schedule SET windows = '[]'"))
+        s.commit()
+    assert changes(client, world)["unpublished"] == ["settings"]
 
 
 def second_controller(client, world, link, ids, code="WXYZ-2345", door="door1", name="Back door"):

@@ -58,6 +58,18 @@ class Settings(BaseSettings):
     postmark_token: str = ""
     mail_from: str = "PhotonEntry <entry@photonind.com>"
 
+    # Whether a change that only takes access away (a group or door removed, a schedule shortened) reaches the doors at once, as removing a person
+    # does. Off: it waits for a publish like any other change (app/cuts.py; the app's words follow this setting).
+    cuts_at_once: bool = True
+
+    # Somebody who lost only their access to the PhotonEntry app, and is still in the organization: "ask" the admin about their card, or "suspend" it.
+    # Whoever left the organization or was disabled is suspended either way (app/standing.py).
+    lost_access: str = "ask"
+
+    # The shortest PIN anyone may be given, and the longest the readers take (4 to 8; app/pins.py).
+    pin_min_digits: int = 6
+    pin_max_digits: int = 8
+
     # Lock down doors with a magnetic lock too, where the sign-off says that a button or sensor cuts the lock's power directly (audit ENT-1).
     # Off: a lockdown leaves every magnetic lock alone.
     lockdown_maglocks: bool = False
@@ -79,6 +91,10 @@ class Settings(BaseSettings):
 
     def production_safe(self) -> Optional[str]:
         """A reason this configuration is unsafe in production, or None."""
+        if not 4 <= self.pin_min_digits <= self.pin_max_digits <= 8:
+            return "PIN_MIN_DIGITS and PIN_MAX_DIGITS must be 4 to 8, the first no more than the second"
+        if self.lost_access not in ("ask", "suspend"):
+            return "LOST_ACCESS is ask or suspend"
         if self.environment != "production":
             return None
         if not self.oidc_issuer or not self.oidc_audience:

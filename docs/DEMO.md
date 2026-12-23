@@ -136,16 +136,16 @@ Each is a link an admin turns on in Entry's Integrations page.
 1. **id1:** the organization and sites already have their fixed IDs. With the GATE P deploy, `entry` is switched on for `demo` and the flag reaches PhotonEntry in the next sync. Check: `tenant.demo` is true for `3560c835…`.
 2. **The PhotonEntry deploy itself** (GATE P, `scripts/deploy.sh prod`). It carries migration 0014 (`tenant.demo`, `controller.simulated`, `intercom.simulated`).
 3. **Build the demo image:** `scripts/demo.sh build <sim>` builds the `photonentry-demo` image on the demo host from the deployed commit.
-4. **Seed:** `scripts/demo.sh seed <sim> prod`. The simulated controllers dial `link.entry.photonind.com` and the intercoms fetch from `prov.entry.photonind.com`, as a site's would. Check:
+4. **Seed:** `scripts/demo.sh seed <sim> prod-entry`. The simulated controllers dial `link.entry.photonind.com` and the intercoms fetch from `prov.entry.photonind.com`, as a site's would. Check:
    - the six controllers show online with their settings applied;
    - the event list fills with 30 days of history;
    - a card, a forced door and an intercom unlock appear within the hour.
 
 **Rollback:**
 
-- `scripts/demo.sh remove <sim> prod` stops the demo container, deletes its volumes and deletes every PhotonEntry row of the demo organization. Nothing of any other organization is touched, since everything is scoped to its tenant ID.
+- `scripts/demo.sh remove <sim> prod-entry` stops the demo container, deletes its volumes and deletes every PhotonEntry row of the demo organization. Nothing of any other organization is touched, since everything is scoped to its tenant ID.
 - The migration is additive (three columns with defaults), so it stays in place.
-- If a step goes wrong after step 4, `demo.sh reset <sim> prod` brings the demo back to a clean state.
+- If a step goes wrong after step 4, `demo.sh reset <sim> prod-entry` brings the demo back to a clean state.
 
 ## 5. Monthly cost
 

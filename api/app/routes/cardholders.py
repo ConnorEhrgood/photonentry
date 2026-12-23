@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import crypto, revocation
+from app import crypto, pins, revocation, standing
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere
 from app.document import Card
@@ -78,7 +78,7 @@ class GroupsIn(BaseModel):
 class CredentialIn(BaseModel):
     kind: Literal["card", "pin"]
     card: Optional[Card] = None
-    pin: Optional[str] = Field(default=None, pattern=r"^\d{4,8}$")
+    pin: Optional[str] = Field(default=None, max_length=8)        # which are allowed: app/pins.py
     enabled: bool = True
     valid_from: Optional[datetime] = None
     valid_to: Optional[datetime] = None
@@ -87,6 +87,9 @@ class CredentialIn(BaseModel):
     def _shape(self) -> "CredentialIn":
         if (self.kind == "card") != (self.card is not None) or (self.kind == "pin") != (self.pin is not None):
             raise ValueError("a card credential has a card, a PIN credential a PIN, and nothing else")
+        found = pins.problem(self.pin) if self.pin is not None else None
+        if found:
+            raise ValueError(found)
         return self
 
 
@@ -101,15 +104,20 @@ def holder_view(h: Cardholder, groups: List[uuid.UUID], doors: str = "current") 
     `updating` (sent, not applied yet) or `waiting` (not sent yet: the worker retries). A suspension or a revoked card works at the doors only once
     this is `current`."""
     return {"id": str(h.id), "name": h.name, "ref": h.ref, "email": h.email, "person_id": str(h.person_id) if h.person_id else None,
-            "suspended": h.suspended, "valid_from": h.valid_from.isoformat() if h.valid_from else None,
+            "suspended": h.suspended, "suspended_why": h.suspended_why or None,
+            # Their PhotonID access ended; whether their card should go on is asked (app/standing.py): "unknown" or "app_only".
+            "access_lost_at": h.access_lost_at.isoformat() if h.access_lost_at else None, "access_lost_why": h.access_lost_why or None, "valid_from": h.valid_from.isoformat() if h.valid_from else None,
             "valid_to": h.valid_to.isoformat() if h.valid_to else None, "groups": sorted(str(g) for g in groups), "doors": doors}
 
 
 def _view(db: Session, h: Cardholder, left: Set[uuid.UUID] = frozenset()) -> Dict[str, Any]:
     """`left`: sites the cardholder has just left, whose doors are still to hear of it."""
     members = _memberships(db, [h.id])[h.id]
-    states = revocation.site_state(db, {m.site_id for m in members} | set(left))
-    return holder_view(h, [m.group_id for m in members], revocation.worst(states.values()))
+    sites = {m.site_id for m in members} | set(left)
+    states = revocation.site_state(db, sites)
+    # `behind`: which doors, when some have not applied the newest settings (audit 2026-12-22, ENT-9).
+    return {**holder_view(h, [m.group_id for m in members], revocation.worst(states.values())), "behind": revocation.doors_behind(db, sites, utcnow())}
+
 
 
 def _take_away(ctx: Ctx, holder_ids: List[uuid.UUID]) -> None:
@@ -118,8 +126,9 @@ def _take_away(ctx: Ctx, holder_ids: List[uuid.UUID]) -> None:
         revocation.take_away(s, ctx.tenant_id, holder_ids, ctx.who.id, utcnow())
 
 
-def credential_view(c: Credential) -> Dict[str, Any]:
-    return {"id": str(c.id), "kind": c.kind, "card_format": c.card_format, "card_facility": c.card_facility, "hint": c.hint, "enabled": c.enabled,
+def credential_view(c: Credential, published: Set[str] = frozenset()) -> Dict[str, Any]:
+    """`published`: it is on in the settings last published at every site of the cardholder: the doors know it (or are about to)."""
+    return {"id": str(c.id), "published": str(c.id) in published, "kind": c.kind, "card_format": c.card_format, "card_facility": c.card_facility, "hint": c.hint, "enabled": c.enabled,
             "valid_from": c.valid_from.isoformat() if c.valid_from else None, "valid_to": c.valid_to.isoformat() if c.valid_to else None}
 
 
@@ -221,8 +230,12 @@ def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Dep
                      db: Session = Depends(get_db)) -> Dict[str, Any]:
     h = _holder(db, ctx, holder_id, "entry.cardholders.manage", change=True)
     changes = body.model_dump(exclude_unset=True)
-    if "person_id" in changes:
+    if changes.get("person_id", h.person_id) != h.person_id:      # the same link again is no new link: it may have lost its access since
         _check_person(db, ctx, changes["person_id"], h.id)
+        standing.clear(h)
+        h.suspended_why = ""                                       # it was about the person before
+    if changes.get("suspended", h.suspended) != h.suspended:
+        standing.decided(db, h, changes["suspended"])
     for k, v in changes.items():
         setattr(h, k, v)
     _check_validity(h.valid_from, h.valid_to)
@@ -233,6 +246,17 @@ def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Dep
     log(db, ctx, "cardholder.change", target_type="cardholder", target_id=h.id, fields=sorted(changes))
     db.commit()
     _take_away(ctx, [h.id])
+    return _view(db, h)
+
+
+@router.post("/cardholders/{holder_id}/keep")
+def keep_cards(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Their access to the app ended, and an admin decides that their cards go on working (audit 2026-12-22, PID-12)."""
+    h = _holder(db, ctx, holder_id, "entry.cardholders.manage", change=True)
+    if h.access_lost_at is not None:
+        standing.clear(h)
+        log(db, ctx, "cardholder.keep", target_type="cardholder", target_id=h.id, name=h.name)
+        db.commit()
     return _view(db, h)
 
 
@@ -296,7 +320,9 @@ def _seal(body: CredentialIn) -> Tuple[str, str, str]:
 def list_credentials(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.credential.issue")),
                      db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     h = _holder(db, ctx, holder_id, "entry.credential.issue")
-    return [credential_view(c) for c in db.execute(select(Credential).where(Credential.cardholder_id == h.id).order_by(Credential.created_at)).scalars()]
+    with SystemSession() as s:
+        published = revocation.published_credentials(s, sites_of(db, h.id))
+    return [credential_view(c, published) for c in db.execute(select(Credential).where(Credential.cardholder_id == h.id).order_by(Credential.created_at)).scalars()]
 
 
 @router.post("/cardholders/{holder_id}/credentials", status_code=201)

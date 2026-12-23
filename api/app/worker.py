@@ -1,7 +1,7 @@
 """Background jobs. `python -m app.worker` runs them; keep it a single process.
 
 Now: keep the directory copy current (a periodic pull, so a lost notice delays a change and never loses it) and publish our role catalog to the
-directory; send the doors' events to PhotonGuard (app/guard.py); name who answered a door's call and keep the intercoms' SIP accounts as
+directory; find out about the door cards of people whose access ended (app/standing.py); tell the people at a site what needs them (app/notify.py lockdowns, app/alerts.py the rest); send the doors' events to PhotonGuard (app/guard.py); name who answered a door's call and keep the intercoms' SIP accounts as
 PhotonVox has them (app/vox.py, hourly); keep the demo organization's events to 45 days (app/demo/keep.py, daily).
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 
-from app import guard, mail, notify, obs, publishing, revocation, sync, vox
+from app import alerts, guard, mail, notify, obs, publishing, revocation, standing, sync, vox
 from app.demo import keep
 from app.link.pgstore import forget_commands, forget_pending
 from app.routes import lockdown as lockdown_route
@@ -32,6 +32,7 @@ VOX_SYNC_S = 3600
 DEMO_TRIM_S = 86400
 SWEEP_S = 300
 PRUNE_S = 3600
+STANDING_S = 86400
 STUCK_S = 300
 HEARTBEAT_FILE = os.environ.get("WORKER_HEARTBEAT_FILE", "/tmp/worker.ok")   # the container healthcheck reads its age
 
@@ -67,6 +68,12 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
     notified = run_job("lockdown mail", lambda db: notify.notify_lockdowns(db, mail.send, utcnow()))
     if notified:
         log.info("lockdown mail: %d notice(s)", notified)
+    opened = run_job("alerts", lambda db: alerts.check(db, utcnow()))
+    if opened:
+        log.warning("alerts: %d opened", opened)
+    mailed = run_job("alert mail", lambda db: alerts.send_mail(db, mail.send, utcnow()))
+    if mailed:
+        log.info("alert mail: %d sent", mailed)
     if now - state.get("prune", float("-inf")) >= PRUNE_S:
         state["prune"] = now
         pruned = run_job("settings prune", publishing.prune)
@@ -75,6 +82,7 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
         old = run_job("old commands", lambda db: forget_commands(db, utcnow()))
         if old:
             log.info("link: removed %d old command(s)", old)
+        run_job("old alerts", lambda db: alerts.prune(db, utcnow()))
         forgotten = run_job("pending controllers", lambda db: forget_pending(db, utcnow()))
         if forgotten:
             log.info("link: forgot %d controller(s) never claimed", forgotten)
@@ -97,6 +105,12 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
         result = run_job("directory pull", lambda db: sync.pull(db, directory, utcnow()))
         if result is not None and result.applied:
             log.info("directory: applied %d change(s)", result.applied)
+    gone = run_job("lost access", lambda db: standing.settle(db, directory, utcnow()))
+    if now - state.get("standing", float("-inf")) >= STANDING_S:
+        state["standing"] = now
+        gone = (gone or 0) + (run_job("who still belongs", lambda db: standing.daily(db, directory, utcnow())) or 0)
+    if gone:
+        log.warning("directory: suspended the cards of %d cardholder(s)", gone)
     if now >= state.get("publish", float("-inf")):
         sent = run_job("role catalog", lambda db: sync.publish_roles(db, directory))
         # Until the directory has accepted the catalog, try again in ten minutes; after that the hash makes an hourly check free.

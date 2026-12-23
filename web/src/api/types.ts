@@ -21,6 +21,8 @@ export interface Me {
   email: string
   is_platform_admin: boolean
   tenants: TenantAccess[]
+  /** How long a new PIN may be (api/app/pins.py). */
+  pin_digits?: { min: number; max: number }
 }
 
 export interface Site {
@@ -80,6 +82,13 @@ export interface Cardholder {
   groups: string[]
   /** Whether the doors of the cardholder's sites have the newest settings: a suspension or a removed card works there only once `current`. */
   doors?: 'current' | 'updating' | 'waiting'
+  /** Suspended by PhotonEntry itself: they left the organization in PhotonID, or lost the app access (the server's LOST_ACCESS). */
+  suspended_why?: 'left' | 'app_access' | null
+  /** Their access to the app ended, and an admin is asked about their cards: `app_only`: they are still in the organization; `unknown`: not known yet. */
+  access_lost_at?: string | null
+  access_lost_why?: 'unknown' | 'app_only' | null
+  /** Which doors do not have them yet, and since when their controller is offline (null: it is not). Only on a person of their own. */
+  behind?: { door: string; site_id: string; offline_since: string | null }[]
 }
 
 export interface Credential {
@@ -89,6 +98,8 @@ export interface Credential {
   card_facility: number | null
   hint: string
   enabled: boolean
+  /** On in the settings last published at every site of its holder: before that the doors do not know it. */
+  published?: boolean
   valid_from: string | null
   valid_to: string | null
 }
@@ -133,6 +144,28 @@ export interface Applied {
   holidays_added: number
 }
 
+/** Who can open a door at this moment (api/app/who.py): from what the doors were sent, never from drafts. */
+export interface WhoCanOpen {
+  door: string
+  at: string
+  people: { id: string; name: string; groups: string[]; cards: number; pins: number }[]
+  /** Its schedule holds it unlocked: anybody can open it. */
+  unlocked: boolean
+  locked_down: boolean
+  /** Its controller has not taken the newest settings: somebody who is not listed may still get in. */
+  behind: boolean
+}
+
+/** Something at a site that needs a person (api/app/alerts.py); the site's admins are mailed about it too. */
+export interface Alert { id: string; site_id: string; kind: string; severity: 'warning' | 'critical'; title: string; detail: string; since: string }
+
+/** The sites the person may publish, and what a publish would change at their doors (api/app/routes/tenants.py `changes`). */
+export interface Changes {
+  /** Taking access away does not wait for a publish; what is added does. */
+  cuts_at_once: boolean
+  sites: { site_id: string; site: string; slug: string; unpublished: string[]; doors: 'current' | 'updating' | 'waiting'; published_at: string | null }[]
+}
+
 export interface Published { controllers: { controller_id: string; version: number; changed: boolean }[] }
 
 export interface Member {
@@ -168,6 +201,12 @@ export interface Intercom {
   rotated_at?: string | null
   /** Its secrets were made new and it has not fetched from its new address yet. */
   awaiting_new_settings?: boolean
+  /** Its old address serves it no more: somebody types the new one into it (audit ENT-12). */
+  address_to_type?: boolean
+  /** Somebody saw its phone password, and it is still in use. */
+  sip_seen_at?: string | null
+  /** The installer says that it is on a network of its own. */
+  own_network?: boolean
   /** The demo's simulated intercoms (docs/DEMO.md); sent to Photon staff only. */
   simulated?: boolean
 }
@@ -177,6 +216,8 @@ export interface IntercomSetup {
   unlock_code: string
   admin_user: string
   admin_password: string
+  /** What its web page still takes, until it has fetched the new settings. */
+  admin_password_before?: string | null
 }
 
 /** A PhotonVox door station, to choose for an intercom (never its SIP password). */
@@ -246,6 +287,15 @@ export interface CommissioningRecord {
   fire_tested_by: string
   rex_checked: boolean
   contact_checked: boolean
+  /** The installer tried it: people can leave with the power off, with the controller off, during a lockdown. Null: signed before this was asked. */
+  exit_power_off?: boolean | null
+  exit_controller_off?: boolean | null
+  exit_lockdown?: boolean | null
+  /** How people leave: `exit_paths` of the site's choices. A lockdown leaves a door alone whose record does not say it (audit ENT-1). */
+  exit_path?: string
+  exit_path_label?: string
+  /** Why the record names another state than the site's address. */
+  state_reason?: string
   reader_ul_verified: boolean
   ahj_reference: string
   installer: string
@@ -262,7 +312,14 @@ export interface DoorCommissioning { door_id: string; door: string; in_service: 
 
 export interface SiteCommissioning {
   jurisdiction: 'PA' | 'OH' | 'WV' | 'ZZ'
+  /** What the site's address says ('ZZ': another state; null: nothing). Recording another state needs a written reason. */
+  state_from_address?: 'PA' | 'OH' | 'WV' | 'ZZ' | null
   required_license: Record<string, string>
+  /** The license a record with a fire release must name, by state. */
+  fire_license?: Record<string, string>
+  fire_test_days?: number
+  /** How people can leave through a door (mechanical, power_cut, controller), in words. */
+  exit_paths?: Record<string, string>
   lock_types: Record<string, string>
   special_locking: Record<string, string>
   doors: DoorCommissioning[]

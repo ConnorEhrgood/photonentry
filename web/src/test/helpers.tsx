@@ -84,8 +84,11 @@ function Ready({ children, bare }: { children: ReactElement; bare?: boolean }) {
 }
 
 export function renderApp(ui: ReactElement, opts: { routes: Record<string, Handler | unknown>; route?: string; me?: Me; source?: FakeSource; bare?: boolean } = { routes: {} }) {
-  // Every page's banner asks for active lockdowns; none unless a test says otherwise.
-  const { fn, calls } = fakeFetch({ 'GET /me': opts.me ?? ME, 'GET /tenants/t1/lockdowns/active': [], 'GET /tenants/t2/lockdowns/active': [], ...opts.routes })
+  // Every page's banner asks for active lockdowns and unpublished changes, the overview for alerts; none unless a test says otherwise.
+  const none = { cuts_at_once: true, sites: [] }
+  const { fn, calls } = fakeFetch({ 'GET /me': opts.me ?? ME, 'GET /tenants/t1/lockdowns/active': [], 'GET /tenants/t2/lockdowns/active': [],
+    'GET /tenants/t1/changes': none, 'GET /tenants/t2/changes': none,
+    'GET /tenants/t1/alerts': [], 'GET /tenants/t2/alerts': [], ...opts.routes })
   const source = opts.source ?? new FakeSource()
   vi.stubGlobal('fetch', fn)
   const utils = render(

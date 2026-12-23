@@ -25,16 +25,30 @@ class FakeDirectory:
         self.access: Dict[str, Dict[str, Any]] = {}
         self.down = False                       # True: nothing answers (a connect error)
         self.role_puts = 0                      # role catalogs the directory accepted
+        # GET /v1/standing (photonid contract/standing.schema.json; the reference fake has it from client 1.2.0): by person id, what the directory
+        # says beyond the access given here. None: a directory from before it (404).
+        self.belongs: Optional[Dict[str, Dict[str, Any]]] = {}
+        self.standing_asked: List[List[str]] = []
         real_handle = self.ref.handle
 
         def handle(request):
             if self.down:
                 raise httpx.ConnectError("the fake directory is down", request=request)
+            if request.url.path == "/v1/standing":
+                return self._standing(request.url.params.get_list("person_id"))
             response = real_handle(request)
             if request.method == "PUT" and response.status_code == 200:
                 self.role_puts += 1
             return response
         self.ref.handle = handle                # the reference fake builds its transport from this at `client()` time
+
+    def _standing(self, ids: List[str]) -> httpx.Response:
+        self.standing_asked.append(ids)
+        if self.belongs is None or self.fail_with or len(ids) > 100:
+            return httpx.Response(self.fail_with or 404, json={"detail": "Not Found"})
+        return httpx.Response(200, json={"people": [
+            {"person_id": p, "status": "active" if p in self.people else "unknown",
+             "organizations": sorted(k.split(":")[1] for k in self.access if k.startswith(p)), **self.belongs.get(p, {})} for p in ids]})
 
     # ---- building the world ----
 

@@ -26,14 +26,16 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app import crypto
+from app import crypto, doorindex
 from app.link.protocol import Command, Event, Inventory
 from app.link.store import CLAIM_TTL_S, COMMAND_TTL_S, MAX_PENDING, REDELIVER_S, Ambiguous, Controller, Full, NotFound, StoredCommand
 from app.models import Controller as ControllerRow
-from app.models import DoorEvent, LinkCommand, SettingsVersion
+from app.models import Cardholder, DoorEvent, DoorEventPerson, DoorState, LinkCommand, SettingsVersion
 
 log = logging.getLogger("photonentry.link")
 CHANNEL = "entry_link"
+BEAT_S = 15.0                            # how often the running link says so (app/alerts.py: a silent link is our outage, not the controllers')
+DOOR_STATES = {"Door/State/DoorMode", "Door/State/DoorPhysicalState", "Door/State/DoorAlarm", "Door/State/DoorTamper"}
 
 
 def notify(db: Session, controller_id: Any) -> None:
@@ -41,8 +43,12 @@ def notify(db: Session, controller_id: Any) -> None:
     db.execute(text("SELECT pg_notify(:c, :p)"), {"c": CHANNEL, "p": str(controller_id)})
 
 
+BEAT = ("INSERT INTO link_heartbeat (id, at, since) VALUES (1, now(), now()) ON CONFLICT (id) DO UPDATE SET at = now(), "
+        "since = CASE WHEN %s THEN now() ELSE link_heartbeat.since END")
+
+
 class Listener:
-    """LISTEN entry_link on its own connection, in a thread; counts notices per controller."""
+    """LISTEN entry_link on its own connection, in a thread; counts notices per controller, and keeps the link's heartbeat."""
 
     def __init__(self, conninfo: str) -> None:
         self.conninfo = conninfo
@@ -73,8 +79,13 @@ class Listener:
                     conn.execute(f"LISTEN {CHANNEL}")
                     with self.lock:
                         self.epoch += 1          # (re)connected: anything may have been missed, so every held sync looks again
+                    conn.execute(BEAT, (True,))
+                    beat = time.monotonic()
                     self.ready.set()
                     while not self.stopping.is_set():
+                        if time.monotonic() - beat >= BEAT_S:
+                            conn.execute(BEAT, (False,))
+                            beat = time.monotonic()
                         for n in conn.notifies(timeout=1.0, stop_after=100):
                             with self.lock:
                                 self.marks[n.payload] = self.marks.get(n.payload, 0) + 1
@@ -213,14 +224,29 @@ class PgStore:
         with self.sessions() as db:
             row = self._row(db, controller_id, lock=True)
             ack = row.ack_seq
+            states: Dict[Tuple[str, str], Event] = {}
+            # Names as they are now, kept with the event: the log is evidence (audit 2026-12-22, ENT-16).
+            index = doorindex.for_controllers(db, [row]) if events else None
+            who = {h for h in (doorindex.cardholder_id(e.data) for e in events) if h is not None}
+            names = {h.id: h.name for h in db.execute(select(Cardholder).where(Cardholder.id.in_(who), Cardholder.tenant_id == row.tenant_id)).scalars()} if who else {}
             for e in sorted(events, key=lambda e: e.seq):
                 if e.seq <= ack:
                     continue
                 if e.seq != ack + 1:
                     break
+                door = index.door_of(row.id, e.source)
                 db.add(DoorEvent(controller_id=row.id, seq=e.seq, tenant_id=row.tenant_id, site_id=row.site_id, occurred_at=e.occurred_at,
-                                 received_at=now, topic=e.topic, source=e.source, data=e.data, ref=e.ref))
+                                 received_at=now, topic=e.topic, source=e.source, data=e.data, ref=e.ref, door_name=door.name if door is not None else ""))
+                person = doorindex.cardholder_id(e.data)
+                if person in names:
+                    db.add(DoorEventPerson(controller_id=row.id, seq=e.seq, tenant_id=row.tenant_id, site_id=row.site_id, cardholder_id=person, name=names[person]))
+                if e.topic in DOOR_STATES and e.source.get("DoorToken"):
+                    states[(e.source["DoorToken"][:64], e.topic)] = e           # in order: the last one stands
                 ack = e.seq
+            for (token, topic), e in states.items():
+                values = {"tenant_id": row.tenant_id, "site_id": row.site_id, "data": e.data, "seq": e.seq, "occurred_at": e.occurred_at}
+                db.execute(insert(DoorState).values(controller_id=row.id, door=token, topic=topic, **values)
+                           .on_conflict_do_update(index_elements=["controller_id", "door", "topic"], set_=values))
             row.ack_seq = ack
             db.commit()
             return ack

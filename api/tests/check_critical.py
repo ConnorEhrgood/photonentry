@@ -11,6 +11,7 @@ CRITICAL = [
     "api/app/rls.py",                   # who the database thinks it is talking to
     "api/app/sync.py",                  # keeping the directory copy; resolving a first sign-in
     "api/app/directory/projection.py",  # applying the directory's documents to our copy
+    "api/app/standing.py",              # whose door cards stop when their PhotonID access changes
     "api/app/crypto.py",                # card numbers and PINs at rest, and their fingerprints
     "api/app/document.py",              # what a site's settings may say
     "api/app/sitedoc.py",               # which people and credentials go into a site's settings
@@ -32,13 +33,17 @@ CRITICAL = [
     "api/app/routes/commissioning.py",
     "api/app/clocks.py",                # whether a controller's schedules run at the right time
     "api/app/publishing.py",            # what a publish sends each controller
+    "api/app/pins.py",                  # which PINs may be given out
     "api/app/passes.py",                # giving a stranger a way in
     "api/app/routes/passes.py",
     "api/app/notify.py",                # who is told of a lockdown, once
+    "api/app/alerts.py",                # who is told that a door or controller needs someone
+    "api/app/who.py",                   # who can open a door right now, for an investigation
     "api/app/unlock.py",                # which doors a person may open from the app
     "api/app/routes/unlock.py",
     "api/app/consolefeed.py",           # what a PhotonConsole feed sees: one organization, never people
     "api/app/revocation.py",            # taking access away at the doors without a publish
+    "api/app/cuts.py",                  # which part of a changed setup only takes access away
 ]
 
 data = json.load(open(sys.argv[1]))["files"]
