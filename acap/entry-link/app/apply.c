@@ -45,7 +45,6 @@ static const managed KINDS[] = {
 typedef struct {
     char text[sizeof ((vapix *)0)->fault];
     int count;
-    int unreachable;
 } refusals;
 
 /* Note the refusal in `v->fault`. Returns -1 when there is no point in going on: the controller did not answer. */
@@ -56,7 +55,6 @@ static int refused(refusals *r, const vapix *v) {
         if (used) { memcpy(r->text + used, "; ", 3); used += 2; }
         copy_text(r->text + used, sizeof r->text - used, v->fault);
     }
-    if (!v->answered) r->unreachable = 1;
     return v->answered ? 0 : -1;
 }
 
@@ -286,7 +284,7 @@ int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
             return -1;
         }
     }
-    refusals r = {"", 0, 0};
+    refusals r = {"", 0};
     cJSON *current[NKINDS] = {0};
     /* A kind that cannot be listed is left alone in this run (`current` NULL), and the others still change. */
     for (size_t n = 0; n < NKINDS; n++) {
