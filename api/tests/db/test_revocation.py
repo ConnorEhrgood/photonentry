@@ -299,6 +299,37 @@ def test_a_removed_door_stops_opening_and_a_removed_or_moved_intercom_too(client
     assert [d["DoorScheduleConfiguration"] for d in got["doors"]] == [f"pe-d-{site['front']}", ""] and len(got["door_schedules"]) == 1
 
 
+def test_the_sweep_does_not_stop_at_a_site_that_cannot_be_worked_out(client, world, link, site, monkeypatch, caplog):
+    """The backstop for every customer's removals: one site's broken data keeps nobody else's cards working."""
+    other = setup_site(client, world, link, site=world.a2, code="WXYZ-2345")
+    client.post(f"/tenants/{world.a}/sites/{world.a2}/publish", headers=auth("a-admin"))
+    real, asked = revocation.apply_site, []
+
+    def broken_at_first(db, site_id, *rest):
+        asked.append(site_id)
+        if len(asked) == 1:
+            raise KeyError("a schedule nobody has")
+        return real(db, site_id, *rest)
+    monkeypatch.setattr(revocation, "apply_site", broken_at_first)
+    with SystemSession() as s:
+        s.execute(text("DELETE FROM access_group"))
+        s.commit()
+        assert revocation.sweep(s, NOW) == 1
+    assert len(set(asked)) == 2 and "removal sweep: site" in caplog.text and other
+
+
+def test_a_templates_holidays_reach_the_doors_at_once_too(client, world, link, site):
+    base, h = f"/tenants/{world.a}/sites/{world.a1}", auth("a-admin")
+    client.put(f"{base}/groups/{site['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [site["front"]], "schedule_id": site["office"]}]})
+    client.delete(f"{base}/doors/{site['side']}", headers=h)                                      # the template's main entrance is wired there
+    v = version(link, site)
+    r = client.post(f"{base}/templates/office/apply", headers=h, json={
+        "doors": {"main_entrance": {"controller_id": site["controller"], "controller_door": "door2"}}, "years": [2027]})
+    assert r.status_code == 201, r.text
+    got = link.store.latest(site["controller"])[1]
+    assert version(link, site) == v + 1 and "20270101" in got["schedules"][0]["ExceptionScheduleDefinition"] and len(got["door_schedules"]) == 1
+
+
 def test_cuts_can_be_set_to_wait_for_a_publish(client, world, link, site, monkeypatch):
     monkeypatch.setattr(settings, "cuts_at_once", False)
     base, h, v = f"/tenants/{world.a}/sites/{world.a1}", auth("a-admin"), version(link, site)

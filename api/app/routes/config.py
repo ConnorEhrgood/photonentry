@@ -400,5 +400,6 @@ def apply_template(site_id: uuid.UUID, key: str, body: ApplyTemplateIn, ctx: Ctx
     log(db, ctx, "site.template", site_id=site.id, target_type="site", target_id=site.id, template=key, doors=len(door_ids),
         schedules=len(schedule_ids), groups=len(group_ids), holidays=added)
     db.commit()
+    take_away_setup(ctx, site.id)              # its holidays: doors that unlocked on those days do not any more
     return {"template": key, "doors": {k: str(v) for k, v in door_ids.items()}, "schedules": {k: str(v) for k, v in schedule_ids.items()},
             "groups": {k: str(v) for k, v in group_ids.items()}, "holidays_added": added}

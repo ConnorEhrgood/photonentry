@@ -21,6 +21,7 @@ a controller has not applied it), `current`.
 from __future__ import annotations
 
 import copy
+import logging
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Set
@@ -32,6 +33,8 @@ from app import crypto, cuts, passes, publishing, sitedoc
 from app.config import settings
 from app.models import (Cardholder, CardholderGroup, Controller, Credential, Door, PendingRepublish, SettingsVersion, Site, SitePublication,
                         VisitorPass)
+
+log = logging.getLogger("photonentry.removals")
 
 
 def _time(v: Any) -> Optional[datetime]:
@@ -206,12 +209,17 @@ def retry_pending(db: Session, now: datetime) -> int:
 
 
 def sweep(db: Session, now: datetime) -> int:
-    """The worker's backstop: every published site, with every removal applied. Returns how many sites changed."""
+    """The worker's backstop: every published site, with every removal applied. Returns how many sites changed. A site that cannot be worked out
+    is logged and does not hold up the others'."""
     changed = 0
     for site_id in list(db.execute(select(SitePublication.site_id)).scalars()):
-        if apply_site(db, site_id, None, None, now) is not None:
-            changed += 1
-        db.commit()
+        try:
+            if apply_site(db, site_id, None, None, now) is not None:
+                changed += 1
+            db.commit()
+        except Exception:  # noqa: BLE001 - one site's data must not keep another customer's removals from the doors
+            log.exception("removal sweep: site %s failed", site_id)
+            db.rollback()
     return changed
 
 
