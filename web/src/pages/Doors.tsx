@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { Alert, Controller, Door, DoorCommissioning, Lockdown, Schedule, Site, SiteCommissioning, WhoCanOpen } from '../api/types'
+import type { Alert, Controller, Door, DoorCommissioning, Lockdown, LockdownDoor, Schedule, Site, SiteCommissioning, WhoCanOpen } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { SitePicker, useSite, useSites } from '../components/sites'
@@ -9,9 +9,9 @@ import { ago, siteTime } from '../lib/format'
 import { outcome } from '../lib/command'
 import { useLoad } from '../lib/useLoad'
 import { IntercomsSection } from './Intercoms'
-import { LockdownDialog, LockdownPanel } from '../components/Lockdown'
+import { LockdownDialog, LockdownPanel, unreleased } from '../components/Lockdown'
 import { ControllerDialog } from '../components/ControllerDialog'
-import { EmergencyOpen, MoreDoors } from '../components/LockdownMore'
+import { EmergencyOpen, MoreDoors, OneDoorDialog } from '../components/LockdownMore'
 import { CommissionDialog, CommissioningBadge, HeldBackBanner, RecordDialog } from './Commissioning'
 
 /** How a controller is doing, in a word: offline, refusing its settings, applying them, or fine. Never colour alone (DESIGN.md). */
@@ -27,6 +27,9 @@ export function controllerState(c: Controller, now = Date.now()): { tone: 'ok' |
   if (!c.settings.current) return { tone: 'info', text: c.settings.latest === 0 ? 'Not published yet' : 'Applying settings' }
   return { tone: 'ok', text: 'Online' }
 }
+
+/** How often the Doors page asks again while a lockdown, or a release, is under way. */
+export const LOCKDOWN_PAGE_POLL_MS = 5_000
 
 /** The site at a glance: its controllers, how each is doing, and the way to set the site up. */
 export function OverviewPage() {
@@ -110,14 +113,23 @@ export function DoorsPage() {
   const [dialog, setDialog] = useState<'start' | 'end' | null>(null)
   const [opened, setOpened] = useState<{ d: DoorCommissioning; sign: boolean } | null>(null)
   const [whoOf, setWhoOf] = useState<Door | null>(null)
+  const [one, setOne] = useState<{ d: LockdownDoor; back: boolean } | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const underWay = (lockdowns.data ?? []).some((l) => l.active || l.releasing)
+  const again = lockdowns.reload
+  useEffect(() => {
+    if (!underWay) return
+    const timer = setInterval(() => void again(), LOCKDOWN_PAGE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [underWay, again])
   if (sites.error || doors.error) return <ErrorText>{sites.error || doors.error}</ErrorText>
   if (!sites.data || !doors.data) return <Loading what="doors" />
   const unlocking = (d: Door) => schedules.data?.find((s) => s.id === d.unlock_schedule_id)?.name
   const active = lockdowns.data?.find((l) => l.active) ?? null
   // The controller ignores remote opens on a locked-down door: no button that would seem to work.
-  const lockedDown = new Set(active?.doors.map((d) => d.door_id) ?? [])
+  const lockedDown = new Map((active?.doors ?? []).map((d) => [d.door_id, d]))
+  const stuck = new Set((lockdowns.data ?? []).filter((l) => l.active || l.releasing).flatMap((l) => unreleased(l).map((d) => d.door_id)))
   const open = async (d: Door, override = false) => {
     setError(null)
     setNote(`${d.name}: asking its controller to open…`)
@@ -139,7 +151,8 @@ export function DoorsPage() {
       {note && <p className="ph-banner ph-banner-info" role="status">{note}</p>}
       <ErrorText>{error}</ErrorText>
       {commissioning.data && <HeldBackBanner doors={commissioning.data.doors} />}
-      {active && <LockdownPanel lockdown={active} canEnd={can('entry.lockdown')} onEnd={() => setDialog('end')} />}
+      {active && <LockdownPanel lockdown={active} canEnd={can('entry.lockdown')} onEnd={() => setDialog('end')} onDoor={(d, back) => setOne({ d, back })} />}
+      {one && site && <OneDoorDialog base={`/tenants/${t}/sites/${site.id}`} door={one.d} back={one.back} onClose={() => setOne(null)} onDone={lockdowns.reload} />}
       {active && site && can('entry.lockdown') && <MoreDoors base={`/tenants/${t}/sites/${site.id}`} siteName={site.name} lockdown={active} doors={doors.data} onDone={lockdowns.reload} />}
       {opened && site && commissioning.data && (opened.sign
         ? <CommissionDialog base={`/tenants/${t}/sites/${site.id}`} d={opened.d} choices={commissioning.data} onClose={() => setOpened(null)}
@@ -179,7 +192,7 @@ export function DoorsPage() {
                     )
                   })()}</td>
                   <td data-label="">{can('entry.cardholders.view') && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => setWhoOf(d)}>Who can open it</button>}{' '}{lockedDown.has(d.id) ? (active?.skipped !== undefined && can('entry.emergency.open') ? <EmergencyOpen door={d} onConfirm={() => open(d, true)} />
-                    : <span className="ph-hint">Locked down</span>) : can('entry.door.unlock') && (
+                    : <span className="ph-hint">{lockedDown.get(d.id)!.state === 'done' ? 'Locked down' : 'In the lockdown, not confirmed'}</span>) : stuck.has(d.id) ? <span className="ph-hint">Its release is not confirmed: it may still be locked down</span> : can('entry.door.unlock') && (
                     <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void open(d)}>
                       Open now
                     </button>

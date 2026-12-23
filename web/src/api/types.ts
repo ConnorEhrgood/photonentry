@@ -228,6 +228,16 @@ export interface VoxStation {
   extension: string
 }
 
+/** What a door's controller said about its lockdown, or its release. `left`: it was locked down, and is not any more. `offline_since`: the controller
+ *  is away, so what it said is from before then. */
+export interface LockdownDoor {
+  door_id: string
+  door: string
+  state: 'sent' | 'done' | 'failed' | 'expired' | 'not_sent' | 'left'
+  error: string
+  offline_since?: string | null
+}
+
 /** A site's lockdown (api/app/routes/lockdown.py). */
 export interface Lockdown {
   id: string
@@ -244,7 +254,9 @@ export interface Lockdown {
   end_reason: string | null
   /** Ended, but a door has not confirmed its release yet (the worker sends it again): it may still be locked down there. */
   releasing?: boolean
-  doors: { door_id: string; door: string; state: 'sent' | 'done' | 'failed' | 'expired' | 'not_sent'; error: string }[]
+  doors: LockdownDoor[]
+  /** Taken out while the lockdown was on, with who and why. Absent from an API that cannot release one door. */
+  released?: (LockdownDoor & { reason: string; by: string; at: string; was_locked_down: boolean })[]
   /** Doors that were asked for and left alone, because people might not be able to leave through them. */
   skipped?: { door_id: string; door: string; why: string; detail: string }[]
 }

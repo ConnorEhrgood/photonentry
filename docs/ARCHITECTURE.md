@@ -626,6 +626,12 @@ Console offers **no door actions**: an automation must never open a door.
     5 min). Starting it again adds the doors that are not in it. An owner's emergency override opens a locked-down door once: `entry-link`
     releases it, opens it for its access time and locks it down again, also after a restart. A controller that restarts gets its lockdown back
     from `entry-link`. A sign-off that changes meanwhile counts: the command is not sent again to a door that people might not get out of.
+  - **One door out** (2026-12-23): whoever may end a lockdown may release one door of it, with a reason, and put it back the same way; the others stay
+    locked down. The page names who and why, and the audit trail keeps it. A release is never refused, also not for the last door. "Lock down every
+    door" does not put a released door back; naming it does.
+  - **What the app says** is what the controllers said, and when: a door whose controller is offline shows "confirmed, but offline since", a release that
+    is not confirmed shows "still locked down", and a door that its own events show in another mode shows "not locked down any more". That one is
+    reported by mail and not locked down again by itself: somebody there may have needed to get out.
   - **After it,** each door's release is sent again until the door confirms it, for 90 days: a controller that was offline gets it when it is back.
   - **Built (2026-11-14):** the record (scope, reason, who started and ended it and why, each door's confirmation), `tdc:LockDownDoor` per door,
     the banner on every page, and (Connor, 2026-11-14) an email to the site's admins and operators when it starts and when it ends, sent by

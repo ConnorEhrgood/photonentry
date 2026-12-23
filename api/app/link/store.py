@@ -7,7 +7,8 @@ The rules that matter, whatever the storage:
 - **Events are stored exactly once, in order.** A batch is taken from `ack_seq + 1` onwards while the sequence is unbroken; anything at or below
   `ack_seq` is a resend and is skipped; a gap stops the batch (the controller resends from `ack_seq + 1`). Nothing is lost when a reply is.
 - **Commands expire.** One past its `expires_at` is never handed out again; a command handed out but not answered is handed out again after
-  `REDELIVER_S` (the controller ignores an id it has already carried out).
+  `REDELIVER_S` (the controller ignores an id it has already carried out). Of several that wait for one door, only the newest of its kind goes out
+  (`overtaken`): a controller that is back must not open a door for a moment on its way to the lockdown that is wanted now.
 - **Claim codes are single-use and short-lived**: a pending controller can be claimed for `CLAIM_TTL_S` after its last hello. A code that two
   pending controllers show is refused (`Ambiguous`): anyone can say hello with a code they saw (audit 2026-11-17, ENT-B-4).
 - **Strangers cannot fill the table**: a hello from a new key is refused (`Full`) while `MAX_PENDING` controllers are waiting (ENT-B-1).
@@ -27,9 +28,20 @@ CLAIM_TTL_S = 24 * 3600
 REDELIVER_S = 10
 # "lock" and "unlock" live equally long, and so do "lockdown" and its release: entry-link tells the newer of two by when they expire.
 COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300, "override_access": 15}
-
+ORDER_OF = {"lockdown": "lockdown", "lockdown_release": "lockdown", "lock": "lock", "unlock": "lock"}      # each of a group undoes the others
+OVERTAKEN = "a newer command took its place"
 
 MAX_PENDING = 10_000
+
+
+def overtaken(waiting: List[Tuple[str, str]]) -> List[bool]:
+    """Of commands (kind, door) in the order they were asked for: whether a later one for the same door takes its place."""
+    out, newer = [], set()
+    for kind, door in reversed(waiting):
+        key = (ORDER_OF.get(kind), door)
+        out.append(key[0] is not None and key in newer)
+        newer.add(key)
+    return out[::-1]
 
 
 class NotFound(Exception):
@@ -235,11 +247,12 @@ class MemoryStore:
     def due_commands(self, controller_id: str, now: datetime) -> List[Command]:
         """Commands to hand out now: not done, not expired, not handed out in the last REDELIVER_S. Marks them handed out."""
         with self._lock:
+            due = [sc for sc in self._commands.values() if sc.controller_id == controller_id and not sc.done and sc.command.expires_at > now
+                   and (sc.delivered_at is None or sc.delivered_at <= now - timedelta(seconds=REDELIVER_S))]
             out = []
-            for sc in self._commands.values():
-                if sc.controller_id != controller_id or sc.done or sc.command.expires_at <= now:
-                    continue
-                if sc.delivered_at is not None and sc.delivered_at > now - timedelta(seconds=REDELIVER_S):
+            for sc, old in zip(due, overtaken([(sc.command.kind, sc.command.door) for sc in due])):
+                if old:
+                    sc.done, sc.ok, sc.error = True, False, OVERTAKEN
                     continue
                 sc.delivered_at = now
                 out.append(sc.command.model_copy())

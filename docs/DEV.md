@@ -93,7 +93,8 @@ the tests claim through the store (`store.claim`).
   - **After a crash,** duplicates are possible and losses are not. `ref` (the controller's event token) identifies a duplicate.
 - **Commands** carry `expires_at`, by the cloud's clock (`now` in every sync answer). `entry-link` refuses one that arrives late (also
   one that was on its way too long) and remembers the last 64 ids it carried out. The cloud hands a command out again after 10 seconds without an
-  answer, so an old order can arrive after a newer one: of `lockdown` and `lockdown_release`, and of `lock` and `unlock`, the newer one wins.
+  answer, so an old order can arrive after a newer one: of `lockdown` and `lockdown_release`, and of `lock` and `unlock`, the newer one wins. Of
+  several that still wait for one door, the cloud sends only the newest (`app/link/store.py overtaken`).
 
 ## The demo organization (docs/DEMO.md)
 

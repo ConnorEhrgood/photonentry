@@ -28,7 +28,8 @@ from sqlalchemy.orm import Session
 
 from app import crypto, doorindex
 from app.link.protocol import Command, Event, Inventory
-from app.link.store import CLAIM_TTL_S, COMMAND_TTL_S, MAX_PENDING, REDELIVER_S, Ambiguous, Controller, Full, NotFound, StoredCommand
+from app.link.store import (CLAIM_TTL_S, COMMAND_TTL_S, MAX_PENDING, OVERTAKEN, REDELIVER_S, Ambiguous, Controller, Full, NotFound, StoredCommand,
+                            overtaken)
 from app.models import Controller as ControllerRow
 from app.models import Cardholder, DoorEvent, DoorEventPerson, DoorState, LinkCommand, SettingsVersion
 
@@ -277,7 +278,10 @@ class PgStore:
                 (LinkCommand.delivered_at.is_(None)) | (LinkCommand.delivered_at <= now - timedelta(seconds=REDELIVER_S)),
             ).order_by(LinkCommand.created_at).with_for_update(skip_locked=True)).scalars().all()
             out = []
-            for r in rows:
+            for r, old in zip(rows, overtaken([(r.kind, r.door) for r in rows])):
+                if old:
+                    r.done, r.ok, r.error = True, False, OVERTAKEN
+                    continue
                 r.delivered_at = now
                 out.append(Command(id=r.id, kind=r.kind, door=r.door, expires_at=r.expires_at, actor=r.actor))
             db.commit()

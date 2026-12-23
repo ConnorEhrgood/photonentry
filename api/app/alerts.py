@@ -11,7 +11,7 @@ The worker looks every pass (`check`), keeps what it finds in `site_alert` (show
 | `not_sent` | a removal could not even be stored for the controllers for 5 minutes (app/revocation.py `waiting`) | admins |
 | `refused` | a controller refused its settings | admins |
 | `clock` | a controller's clock is off by 30 seconds or more: schedules and remote opens go wrong | admins |
-| `lockdown` | a lockdown, or its release, is not confirmed at a door after a minute | whoever may lock down |
+| `lockdown` | a lockdown, or a release, is not confirmed at a door after a minute; or a door left the lockdown by itself | whoever may lock down |
 | `forced` | a door was forced open | admins |
 | `held_open` | a door has been held open for 5 minutes, or still stands open 5 minutes after it was forced | admins |
 | `wrong_pins` | 5 wrong PINs within 5 minutes at one reader | admins |
@@ -200,21 +200,34 @@ def _clocks(w: _World) -> List[Finding]:
 def _lockdowns(db: Session, w: _World) -> List[Finding]:
     from app.routes.lockdown import RELEASE_FOR, view
     out = []
+
+    def names(doors: List[Dict[str, Any]]) -> str:
+        return ", ".join(d["door"] for d in doors if d["door"] != "(removed)")
+
+    def found(lk: Lockdown, what: str, title: str, detail: str, since: datetime) -> None:
+        out.append(Finding(lk.site_id, "lockdown", f"{lk.id}:{what}", title[:300], detail, since))
     for lk in db.execute(select(Lockdown).where(Lockdown.ended_at.is_(None) | (Lockdown.ended_at > w.now - RELEASE_FOR))).scalars():
-        began = lk.ended_at or lk.started_at
-        if lk.site_id not in w.sites or w.now - began <= UNCONFIRMED_AFTER:
-            continue
         v = view(db, lk)
-        missing = ", ".join(d["door"] for d in v["doors"] if d["state"] != "done" and d["door"] != "(removed)")
-        if not missing or not (v["active"] or v["releasing"]):             # the banner's rule too: nothing that still has to be released
+        if lk.site_id not in w.sites or not (v["active"] or v["releasing"]):   # the banner's rule too: nothing that still has to be released
             continue
-        if lk.ended_at is None:
-            title, detail = f"Not locked down yet: {missing}", (f"The lockdown began {w.at(lk.site_id, began)}, and these doors have not confirmed it. "
-                                                                "Treat them as open to whoever has access, and send someone. It is sent again until they confirm.")
-        else:
-            title, detail = f"Still locked down: {missing}", (f"The lockdown ended {w.at(lk.site_id, began)}, but these doors have not confirmed the release. "
-                                                              "Cards may not work there. It is sent again until they confirm.")
-        out.append(Finding(lk.site_id, "lockdown", f"{lk.id}:{'release' if lk.ended_at else 'start'}", title[:300], detail, began))
+        began = lk.ended_at or lk.started_at
+        late = w.now - began > UNCONFIRMED_AFTER
+        missing = names([d for d in v["doors"] if d["state"] not in ("done", "left")])
+        if missing and late and lk.ended_at is None:
+            found(lk, "start", f"Not locked down yet: {missing}", f"The lockdown began {w.at(lk.site_id, began)}, and these doors have not confirmed it. "
+                  "Treat them as open to whoever has access, and send someone. It is sent again until they confirm.", began)
+        elif missing and late:
+            found(lk, "release", f"Still locked down: {missing}", f"The lockdown ended {w.at(lk.site_id, began)}, but these doors have not confirmed the release. "
+                  "Cards may not work there. It is sent again until they confirm.", began)
+        gone = names([d for d in v["doors"] if d["state"] == "left"])
+        if gone:
+            found(lk, "left", f"Not locked down any more: {gone}", "The controller says that the door left the lockdown, by itself or at the controller's own "
+                  "page. It is not locked down again by itself: somebody there may have needed to get out. Send someone, or lock it down again on the Doors page.", began)
+        for x in v["released"]:
+            at = datetime.fromisoformat(x["at"])
+            if x["state"] != "done" and x["door"] != "(removed)" and w.now - at > UNCONFIRMED_AFTER:
+                found(lk, x["door_id"], f"Not released yet: {x['door']}", f"{x['by']} took it out of the lockdown {w.at(lk.site_id, at)} ({x['reason']}), but the door has "
+                      "not confirmed it: it may still be locked down. If somebody is waiting there, send someone with a key. It is sent again until it confirms.", at)
     return out
 
 

@@ -124,6 +124,18 @@ def test_commands_expire_redeliver_and_finish_once(store):
     assert st.done and st.ok and st.error == ""
 
 
+def test_of_several_orders_that_undo_each_other_only_the_newest_goes_out(store):
+    """A controller that was away gets what is wanted now, not everything that was wanted meanwhile."""
+    c = _claimed(store)
+    ask = lambda kind, door, s: store.command(c.id, kind, door, "Jane", T0 + timedelta(seconds=s))  # noqa: E731
+    release, down = ask("lockdown_release", "d1", 0), ask("lockdown", "d1", 1)
+    other, unlock, access, lock = ask("lockdown", "d2", 2), ask("unlock", "d1", 3), ask("access", "d1", 4), ask("lock", "d1", 5)
+    assert [x.id for x in store.due_commands(c.id, T0 + timedelta(seconds=6))] == [down.id, other.id, access.id, lock.id]
+    for old in (release, unlock):
+        st = store.command_state(old.id)
+        assert (st.done, st.ok, st.error) == (True, False, "a newer command took its place")
+
+
 def test_commands_are_per_controller_and_only_in_service(store):
     c = _claimed(store)
     store.hello("k2", b"q" * 32, "ZZZZ-ZZZZ", DEVICE, T0)

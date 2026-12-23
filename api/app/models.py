@@ -480,13 +480,16 @@ class Lockdown(Base):
     """A site's lockdown (ARCHITECTURE §9.6, decision 17): its scope (the whole site or some doors), why, who started it and how, and who ended it
     and why. At most one is active per site. The doors are locked down by the controller itself (`tdc:LockDownDoor`, one command per door,
     `start_commands`), so it holds with the cloud away; ending it releases the same doors (`end_commands`). Only doors whose sign-off shows
-    that people can always leave are locked down (ARCHITECTURE §7.1): the others are in `skipped`, with why."""
+    that people can always leave are locked down (ARCHITECTURE §7.1): the others are in `skipped`, with why. A door released while the lockdown is
+    on moves from `door_ids` to `released`, and back when somebody puts it back."""
     __tablename__ = "lockdown"
     id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
     site_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
     door_ids: Mapped[List[str]] = mapped_column(JSONB, default=list)              # the doors locked down
     skipped: Mapped[List[Dict[str, str]]] = mapped_column(JSONB, default=list)    # the doors asked for and left alone: {"door_id", "why"}
+    # {"door_id", "start" and "command" (its lockdown's and its release's), "at", "by", "by_label", "by_source", "reason"}
+    released: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, default=list)
     whole_site: Mapped[bool] = mapped_column(Boolean, default=True)
     reason: Mapped[str] = mapped_column(String(200))
     source: Mapped[str] = mapped_column(String(10), default="app")                # app | input

@@ -181,6 +181,7 @@ WALK = {
     ("GET", S + "/doors/{door_id}/who"): (None, NO),       # names: operators and up
     ("GET", T + "/audit"): (None, NO),
     ("POST", S + "/lockdown"): ({"on": True, "reason": "Drill"}, NO),
+    ("POST", S + "/lockdown/release"): ({"door_ids": ["{door_id}"], "reason": "Stuck"}, NO),
     ("GET", S + "/lockdowns"): (None, OK),
     ("GET", T + "/lockdowns/active"): (None, OK),
     ("GET", T + "/licenses"): (None, OK),

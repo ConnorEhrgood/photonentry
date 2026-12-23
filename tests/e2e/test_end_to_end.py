@@ -441,6 +441,29 @@ def test_a_restarted_controller_locks_its_doors_down_again(world):
     assert mode(w, DOOR1) == "Unlocked"
 
 
+def test_one_door_released_from_a_lockdown_stays_released_and_the_others_locked_down(world):
+    """The controller keeps the lockdown by itself while the cloud is away, and gives one door back when it hears of it. A restart changes neither."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert carry_out(w, cid, "lockdown", DOOR1).ok and carry_out(w, cid, "lockdown", DOOR2).ok
+    w.cloud.stop()
+    cmd = w.cloud.store.command(cid, "lockdown_release", DOOR1, "Jane", datetime.now(timezone.utc))
+    time.sleep(1.5)
+    assert (mode(w, DOOR1), mode(w, DOOR2)) == ("LockedDown", "LockedDown")               # asked for, and not so: the app says "not confirmed"
+    w.cloud.start()
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the release once the cloud is back", timeout=40)
+    assert (mode(w, DOOR1), mode(w, DOOR2)) == ("Unlocked", "LockedDown")
+    w.proc.kill()
+    w.proc.wait(5)
+    w.proc = w.start_link()
+    until(lambda: w.log_path.read_text().count("is locked down again") == 1, "the other door's lockdown after the restart")
+    time.sleep(0.5)
+    assert (mode(w, DOOR1), mode(w, DOOR2)) == ("Unlocked", "LockedDown")
+    assert carry_out(w, cid, "lockdown", DOOR1).ok and mode(w, DOOR1) == "LockedDown"      # put back
+
+
 def test_a_door_locks_even_when_its_other_settings_are_refused(world):
     """ENT-3: a door time the controller does not take must not keep the door on the unlock schedule it lost."""
     w = world
