@@ -11,6 +11,7 @@ CRITICAL = [
     "api/app/rls.py",                   # who the database thinks it is talking to
     "api/app/sync.py",                  # keeping the directory copy; resolving a first sign-in
     "api/app/directory/projection.py",  # applying the directory's documents to our copy
+    "api/app/standing.py",              # whose door cards stop when their PhotonID access changes
     "api/app/crypto.py",                # card numbers and PINs at rest, and their fingerprints
     "api/app/document.py",              # what a site's settings may say
     "api/app/sitedoc.py",               # which people and credentials go into a site's settings

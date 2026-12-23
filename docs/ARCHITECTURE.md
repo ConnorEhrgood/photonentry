@@ -524,6 +524,10 @@ directory organization ── site ─< door ─< reader ; door >── controll
 - Organizations and sites come from the directory, and doors belong to sites.
 - **Cardholders** are PhotonEntry's own (decision 10). A linked PhotonID person can sign in to unlock from the app; others **pair a phone by a
   one-time QR code** (as Vox decision 25).
+- **Cards are not tied to app access** (audit 2026-12-22, PID-12; `app/standing.py`). When somebody's access to PhotonEntry ends, the directory
+  is asked whether they still belong to the organization. Whoever left it, or was disabled, has their cards suspended there and taken off the doors
+  at once, also when they still have access in another organization. Whoever only lost the app keeps their card, and the People page asks the
+  admin to suspend it or keep it. **Open (Connor):** ask, or suspend (`LOST_ACCESS`).
 - **Bulk import:** CSV or paste; HR or identity-provider sync (SCIM) later.
 
 | Role | Limitable to sites | Can |

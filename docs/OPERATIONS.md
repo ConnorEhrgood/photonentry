@@ -50,6 +50,7 @@ production configuration (`app/config.py production_safe`).
 | Setting | Default | What it does |
 |---|---|---|
 | `CUTS_AT_ONCE` | `true` | A change to a site's setup that takes access away (a group or door removed, shorter hours) reaches the doors at once; `false`: with the next publish (ARCHITECTURE §5) |
+| `LOST_ACCESS` | `ask` | Somebody lost only their access to the app and is still in the organization: `ask`: the card goes on and the People page asks the admin; `suspend`: it is suspended (`app/standing.py`). Whoever left the organization or was disabled in PhotonID is suspended either way. **Needs the directory's `GET /v1/standing`** (photonid, December 2026): with an older directory nobody is suspended by this and every such person is asked about |
 | `PIN_MIN_DIGITS`, `PIN_MAX_DIGITS` | `6`, `8` | How long a new PIN may be (`app/pins.py`); PINs given out before keep working. The maximum is also **what the readers take**: the controller's readers must be set to at least this (Axis's own setup writes 4), and it is lowered here if the bench shows less. Publishing then names whoever has a longer one |
 
 **A test or staging stack points at the development PhotonID** (`OIDC_ISSUER`, `DIRECTORY_URL`) and at no other product's production address:
@@ -92,6 +93,8 @@ production directory a few times with made-up credentials; the directory refused
 | Controllers "Offline" all at once | `link.` in the host Caddy; `docker logs photonentry-api-1` | the proxy, or the API restarting; controllers keep working and catch up |
 | An intercom never "Set up" | the intercom's Autop address; `prov.` reachable from the site | a mistyped address, or the site's firewall |
 | Sign-in loops or "We couldn't sign you in" | `OIDC_*`, the PhotonID application's redirect URIs | a wrong audience or client id |
+| People show "Whether they are still in this organization is not known yet" for longer than a few minutes | worker logs (`photonentry.standing`) | the directory does not answer `/v1/standing`: it is older than December 2026, or down |
+| "the directory says that N of M people are gone … not believed" | the directory: was it restored? | nothing was suspended; check a few of them in PhotonID, and suspend by hand whoever really left |
 | Directory changes not arriving | worker logs (`photonentry.sync`) | the product credential, or the directory's notice secret |
 
 ## 7. Secrets and rotation

@@ -165,3 +165,36 @@ describe('what needs someone (audit ENT-9)', () => {
     expect(siteTime('2026-12-22T19:05:09Z', 'Mars/Olympus')).toMatch(/^Dec 2/)
   })
 })
+
+describe('somebody whose app access ended (audit PID-12)', () => {
+  const ann = { id: 'h1', name: 'Ann', ref: null, email: '', person_id: null, suspended: false, valid_from: null, valid_to: null, groups: [], doors: 'current' as const }
+  const page = (person: Record<string, unknown>, more: Record<string, unknown> = {}) => app('/people', {
+    [`GET ${T}/cardholders`]: [person], [`GET ${T}/sites/s1/groups`]: [], [`GET ${T}/sites/s2/groups`]: [], [`GET ${T}/cardholders/h1/credentials`]: [], ...more })
+  const lost = { ...ann, access_lost_at: '2026-12-22T10:00:00Z', access_lost_why: 'app_only' }
+
+  it('asks whether their card goes on, and keeps it', async () => {
+    const user = userEvent.setup()
+    const { calls } = page(lost, { [`POST ${T}/cardholders/h1/keep`]: ann })
+    expect(await screen.findByText('Lost app access: keep their card?')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ann' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(/still in this organization in PhotonID/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Keep them working' }))
+    await waitFor(() => expect(within(dialog).queryByText(/their cards and PINs still work/)).not.toBeInTheDocument())
+    expect(calls.some((c) => c.path.endsWith('/keep'))).toBe(true)
+  })
+
+  it('or suspends it, and says why PhotonEntry suspended someone itself', async () => {
+    const user = userEvent.setup()
+    const { calls, unmount } = page({ ...lost, access_lost_why: 'unknown' }, { [`PATCH ${T}/cardholders/h1`]: { ...ann, suspended: true } })
+    await user.click(await screen.findByRole('button', { name: 'Ann' }))
+    expect(screen.getByText(/not known yet: PhotonID is asked/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Suspend their cards' }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /Suspended/ })).toBeChecked())
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ suspended: true })
+    unmount()
+    page({ ...ann, suspended: true, suspended_why: 'left' })
+    await user.click(await screen.findByRole('button', { name: 'Ann' }))
+    expect(screen.getByText('Suspended by PhotonEntry: they left this organization in PhotonID.')).toBeInTheDocument()
+  })
+})

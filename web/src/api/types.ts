@@ -78,6 +78,11 @@ export interface Cardholder {
   groups: string[]
   /** Whether the doors of the cardholder's sites have the newest settings: a suspension or a removed card works there only once `current`. */
   doors?: 'current' | 'updating' | 'waiting'
+  /** Suspended by PhotonEntry itself: they left the organization in PhotonID, or lost the app access (the server's LOST_ACCESS). */
+  suspended_why?: 'left' | 'app_access' | null
+  /** Their access to the app ended, and an admin is asked about their cards: `app_only`: they are still in the organization; `unknown`: not known yet. */
+  access_lost_at?: string | null
+  access_lost_why?: 'unknown' | 'app_only' | null
   /** Which doors do not have them yet, and since when their controller is offline (null: it is not). Only on a person of their own. */
   behind?: { door: string; site_id: string; offline_since: string | null }[]
 }

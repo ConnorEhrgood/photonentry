@@ -65,7 +65,7 @@ export function PeoplePage() {
                   </td>
                   <td data-label="Reference">{p.ref ?? ''}</td>
                   <td data-label="Groups">{p.groups.map((id) => { const g = groupName(id); return g ? (multi ? `${g.name} (${g.site.name})` : g.name) : null }).filter(Boolean).join(', ') || <span className="ph-hint">None</span>}</td>
-                  <td data-label="State">{p.suspended ? <StatusBadge tone="warning">Suspended</StatusBadge> : <StatusBadge tone="ok">Active</StatusBadge>} <DoorsBadge doors={p.doors} /></td>
+                  <td data-label="State">{p.suspended ? <StatusBadge tone="warning">Suspended</StatusBadge> : <StatusBadge tone="ok">Active</StatusBadge>} {p.access_lost_at && <StatusBadge tone="warning">Lost app access: keep their card?</StatusBadge>} <DoorsBadge doors={p.doors} /></td>
                 </tr>
               ))}
             </tbody>
@@ -116,8 +116,31 @@ function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
       setError(e instanceof Error ? e.message : String(e))
     }
   }
+  // Their PhotonID access to the app ended (audit PID-12): suspend their cards, or keep them.
+  const answer = async (keep: boolean) => {
+    setError(null)
+    try {
+      const url = `/tenants/${t}/cardholders/${saved!.id}`
+      const p = await (keep ? api.post<Cardholder>(`${url}/keep`) : api.patch<Cardholder>(url, { suspended: true }))
+      setSaved(p)
+      setSuspended(p.suspended)
+      await onSaved()
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
   return (
     <Modal title={person ? person.name : 'Add a person'} onClose={onClose} wide>
+      {saved?.access_lost_at && (
+        <div className="ph-banner ph-banner-warning" role="status">
+          <p><strong>Their access to PhotonEntry ended on {new Date(saved.access_lost_at).toLocaleDateString()}; their cards and PINs still work.</strong>{' '}
+            {saved.access_lost_why === 'app_only' ? 'They are still in this organization in PhotonID.' : 'Whether they are still in this organization is not known yet: PhotonID is asked.'}</p>
+          <div className="ph-actions">
+            <button className="ph-btn ph-btn-danger ph-btn-sm" onClick={() => void answer(false)}>Suspend their cards</button>
+            <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void answer(true)}>Keep them working</button>
+          </div>
+        </div>
+      )}
+      {saved?.suspended && saved.suspended_why && <p className="ph-banner ph-banner-info" role="status">
+        Suspended by PhotonEntry: they {saved.suspended_why === 'left' ? 'left this organization in PhotonID' : 'lost their access to PhotonEntry'}.</p>}
       <div className="pe-row">
         <div className="ph-field"><label htmlFor="p-name">Name</label><input id="p-name" className="ph-input" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className="ph-field"><label htmlFor="p-ref">Reference</label><input id="p-ref" className="ph-input" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Employee or unit number" /></div>

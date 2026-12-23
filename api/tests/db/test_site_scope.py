@@ -166,6 +166,7 @@ WALK = {
     ("GET", T + "/cardholders/{holder_id}"): (None, NO),
     ("PATCH", T + "/cardholders/{holder_id}"): ({"name": "X"}, NO),
     ("DELETE", T + "/cardholders/{holder_id}"): (None, NO),
+    ("POST", T + "/cardholders/{holder_id}/keep"): (None, NO),
     ("PUT", T + "/cardholders/{holder_id}/groups"): ({"group_ids": []}, NO),
     ("GET", T + "/cardholders/{holder_id}/credentials"): (None, NO),
     ("POST", T + "/cardholders/{holder_id}/credentials"): ({"kind": "pin", "pin": "975310"}, NO),

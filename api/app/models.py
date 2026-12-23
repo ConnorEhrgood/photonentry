@@ -272,6 +272,12 @@ class Cardholder(Base):
     valid_from: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     valid_to: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Their PhotonID person lost the access to PhotonEntry (app/standing.py): when; "unknown" until the directory says whether they left, then
+    # "app_only" (still in the organization: the admin is asked); and when it was asked last.
+    access_lost_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    access_lost_why: Mapped[str] = mapped_column(String(10), default="")
+    access_asked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    suspended_why: Mapped[str] = mapped_column(String(10), default="")          # "left" | "app_access": suspended by PhotonEntry itself; "": by a person
     __table_args__ = (UniqueConstraint("tenant_id", "ref", name="uq_cardholder_ref"),)
 
 

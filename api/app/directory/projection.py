@@ -3,7 +3,7 @@
 Only the system role writes these tables. The copy is eventually consistent and order-tolerant: the four kinds arrive in the order the directory
 changed them, page by page, so no foreign keys tie them together (migration 0002 drops them). Every method is idempotent. Nothing is hard-deleted that
 PhotonEntry's own data will point at: an organization that is no longer entitled is marked `removed` (its access ends, its history stays), as are
-sites; a person who is removed is deactivated and loses all access.
+sites; a person who is removed is deactivated and loses all access. What that means for their door cards is app/standing.py's to find out.
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from app import audit
-from app.models import Access, Cardholder, Person, Site, SyncState, Tenant
+from app import standing
+from app.models import Access, Person, Site, SyncState, Tenant, utcnow
 from app.roles import ROLES
 from photonid_directory_client.projection import Doc, Projection
 
@@ -112,6 +112,8 @@ class DbProjection(Projection):
             self.db.add(row)
         row.sub, row.name, row.email = doc.get("sub") or None, doc.get("name", ""), doc.get("email", "")
         row.active = doc["status"] == "active"
+        if not row.active:
+            standing.note_lost(self.db, pid, None, utcnow())
         # Photon staff: platform administrators and every member of the partner "photon" (photonid projection.py). A document from before
         # 2026-11-13 has neither field: not staff until the next pull says so.
         partners = [{"partner_id": p["partner_id"], "slug": p["slug"], "role": p["role"]} for p in doc.get("partners") or []]
@@ -135,6 +137,7 @@ class DbProjection(Projection):
             self.db.add(row)
         row.role, row.scope_all, row.site_ids = doc["role"], all_, sites
         row.source, row.expires_at, row.others = doc["source"], _when(doc.get("expires_at")), others
+        standing.note_back(self.db, pid, tid)
         self.db.flush()
 
     # -- removals -----------------------------------------------------------------------------------------------------------------------------------
@@ -151,15 +154,12 @@ class DbProjection(Projection):
             pid = _uuid(key)
             self.db.execute(update(Person).where(Person.id == pid).values(active=False))
             self.db.execute(delete(Access).where(Access.person_id == pid))
-            # Someone removed from PhotonID has left: their card and PIN stop too, not only their sign-in (audit ENT-A-9). The cardholder is
-            # suspended and kept (an admin may lift it); the worker's sweep takes it to the doors (app/revocation.py).
-            for h in self.db.execute(select(Cardholder).where(Cardholder.person_id == pid, Cardholder.suspended.is_(False))).scalars().all():
-                h.suspended = True
-                audit.record(self.db, actor_id=None, actor_label="PhotonID directory", actor_source="platform", action="cardholder.suspend",
-                             tenant_id=h.tenant_id, target_type="cardholder", target_id=h.id, name=h.name, reason="removed from PhotonID")
+            standing.note_lost(self.db, pid, None, utcnow())           # no access to the app anywhere: what becomes of their cards is asked next
         else:
             person, _, org = key.partition(":")
-            self.db.execute(delete(Access).where(Access.person_id == _uuid(person), Access.tenant_id == _uuid(org)))
+            pid, tid = _uuid(person), _uuid(org)
+            self.db.execute(delete(Access).where(Access.person_id == pid, Access.tenant_id == tid))
+            standing.note_lost(self.db, pid, tid, utcnow())
         self.db.flush()
 
     def known_keys(self, kind: str) -> Iterable[str]:

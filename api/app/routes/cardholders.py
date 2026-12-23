@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import crypto, pins, revocation
+from app import crypto, pins, revocation, standing
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere
 from app.document import Card
@@ -104,7 +104,9 @@ def holder_view(h: Cardholder, groups: List[uuid.UUID], doors: str = "current") 
     `updating` (sent, not applied yet) or `waiting` (not sent yet: the worker retries). A suspension or a revoked card works at the doors only once
     this is `current`."""
     return {"id": str(h.id), "name": h.name, "ref": h.ref, "email": h.email, "person_id": str(h.person_id) if h.person_id else None,
-            "suspended": h.suspended, "valid_from": h.valid_from.isoformat() if h.valid_from else None,
+            "suspended": h.suspended, "suspended_why": h.suspended_why or None,
+            # Their PhotonID access ended; whether their card should go on is asked (app/standing.py): "unknown" or "app_only".
+            "access_lost_at": h.access_lost_at.isoformat() if h.access_lost_at else None, "access_lost_why": h.access_lost_why or None, "valid_from": h.valid_from.isoformat() if h.valid_from else None,
             "valid_to": h.valid_to.isoformat() if h.valid_to else None, "groups": sorted(str(g) for g in groups), "doors": doors}
 
 
@@ -227,8 +229,12 @@ def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Dep
                      db: Session = Depends(get_db)) -> Dict[str, Any]:
     h = _holder(db, ctx, holder_id, "entry.cardholders.manage", change=True)
     changes = body.model_dump(exclude_unset=True)
-    if "person_id" in changes:
+    if changes.get("person_id", h.person_id) != h.person_id:      # the same link again is no new link: it may have lost its access since
         _check_person(db, ctx, changes["person_id"], h.id)
+        standing.clear(h)
+    if changes.get("suspended", h.suspended) != h.suspended:
+        standing.clear(h)                                          # an admin decided
+        h.suspended_why = ""
     for k, v in changes.items():
         setattr(h, k, v)
     _check_validity(h.valid_from, h.valid_to)
@@ -239,6 +245,17 @@ def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Dep
     log(db, ctx, "cardholder.change", target_type="cardholder", target_id=h.id, fields=sorted(changes))
     db.commit()
     _take_away(ctx, [h.id])
+    return _view(db, h)
+
+
+@router.post("/cardholders/{holder_id}/keep")
+def keep_cards(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Their access to the app ended, and an admin decides that their cards go on working (audit 2026-12-22, PID-12)."""
+    h = _holder(db, ctx, holder_id, "entry.cardholders.manage", change=True)
+    if h.access_lost_at is not None:
+        standing.clear(h)
+        log(db, ctx, "cardholder.keep", target_type="cardholder", target_id=h.id, name=h.name)
+        db.commit()
     return _view(db, h)
 
 
