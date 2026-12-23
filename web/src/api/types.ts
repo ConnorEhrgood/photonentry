@@ -39,12 +39,16 @@ export interface Controller {
   id: string
   site_id: string
   name: string
-  state: 'claimed' | 'disabled'
+  /** retiring: going out of service, and it has not confirmed yet that its cards are gone (`warning` says what to do). */
+  state: 'claimed' | 'retiring' | 'disabled'
+  warning?: string | null
   device: { model?: string; serial?: string; firmware?: string; app_version?: string }
   inventory: { doors: InventoryDoor[] } | null
   settings: { latest: number; applied: number; error: string; current: boolean }
   last_seen: string | null
-  health: { uptime_s?: number; queued_events?: number; clock?: string }
+  health: { uptime_s?: number; queued_events?: number; clock?: string; timezone?: string; time_servers?: string; time_synced?: boolean | null; clock_refused_at?: string }
+  /** The controller's clock is off (app/clocks.py): its schedules, removals and lockdowns depend on it. */
+  clock?: { severity: 'warning' | 'critical'; text: string } | null
   /** The demo's simulated controllers (docs/DEMO.md); sent to Photon staff only. */
   simulated?: boolean
 }
@@ -241,6 +245,8 @@ export interface Lockdown {
   /** Ended, but a door has not confirmed its release yet (the worker sends it again): it may still be locked down there. */
   releasing?: boolean
   doors: { door_id: string; door: string; state: 'sent' | 'done' | 'failed' | 'expired' | 'not_sent'; error: string }[]
+  /** Doors that were asked for and left alone, because people might not be able to leave through them. */
+  skipped?: { door_id: string; door: string; why: string; detail: string }[]
 }
 
 /** An installer's or firm's license (api/app/routes/commissioning.py). */
@@ -285,6 +291,9 @@ export interface CommissioningRecord {
   exit_power_off?: boolean | null
   exit_controller_off?: boolean | null
   exit_lockdown?: boolean | null
+  /** How people leave: `exit_paths` of the site's choices. A lockdown leaves a door alone whose record does not say it (audit ENT-1). */
+  exit_path?: string
+  exit_path_label?: string
   /** Why the record names another state than the site's address. */
   state_reason?: string
   reader_ul_verified: boolean
@@ -309,6 +318,8 @@ export interface SiteCommissioning {
   /** The license a record with a fire release must name, by state. */
   fire_license?: Record<string, string>
   fire_test_days?: number
+  /** How people can leave through a door (mechanical, power_cut, controller), in words. */
+  exit_paths?: Record<string, string>
   lock_types: Record<string, string>
   special_locking: Record<string, string>
   doors: DoorCommissioning[]

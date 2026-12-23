@@ -3,6 +3,7 @@ import type { CommissioningRecord, DoorCommissioning, Licenses, SiteCommissionin
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { ConfirmButton, ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { blockers } from '../lib/signoff'
 import { useLoad } from '../lib/useLoad'
 
 const STATES: Record<string, string> = { PA: 'Pennsylvania', OH: 'Ohio', WV: 'West Virginia', ZZ: 'Elsewhere' }
@@ -53,6 +54,7 @@ export function RecordDialog({ base, d, choices, canVoid, onClose, onChanged }: 
           <dt>Special locking</dt><dd>{choices.special_locking[r.special_locking] ?? r.special_locking}{r.reader_ul_verified ? ' · UL-verified reader' : ''}</dd>
           <dt>Fire release</dt><dd>{r.fire_release === 'tested' ? `Tested ${day(r.fire_tested_on!)} by ${r.fire_tested_by}` : 'None at this door'}</dd>
           <dt>Checked</dt><dd>Request-to-exit and door contact</dd>
+          {r.exit_path !== undefined && <><dt>How people leave</dt><dd>{r.exit_path_label || 'Not recorded: a lockdown leaves this door alone. Sign it off again to record it'}</dd></>}
           <dt>Leaving</dt><dd>{r.exit_power_off && r.exit_controller_off && r.exit_lockdown ? 'Tried with the power off, with the controller off, and during a lockdown'
             : 'Not recorded (signed before this was asked)'}</dd>
           {r.notes && <><dt>Notes</dt><dd>{r.notes}</dd></>}
@@ -91,7 +93,7 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
   const [f, setF] = useState({
     jurisdiction: (choices.state_from_address ?? '') as string, state_reason: '', lock_type: '', failure_state: '', egress: '', special_locking: 'none', reader_ul_verified: false,
     fire_release: '', fire_tested_on: '', fire_tested_by: '', rex_checked: false, contact_checked: false,
-    exit_power_off: false, exit_controller_off: false, exit_lockdown: false, ahj_reference: '', installer: '',
+    exit_path: '', exit_power_off: false, exit_controller_off: false, exit_lockdown: false, ahj_reference: '', installer: '',
     license_id: '', notes: '',
   })
   const [problems, setProblems] = useState<string[]>([])
@@ -100,9 +102,13 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
   const needed = choices.required_license[f.jurisdiction] ?? (f.fire_release === 'tested' ? choices.fire_license?.[f.jurisdiction] : undefined)
   const special = f.lock_type === 'maglock' || f.special_locking !== 'none'
   const usable = (licenses.data?.licenses ?? []).filter((l) => l.state === f.jurisdiction && !l.expired)
+  const paths = Object.entries(choices.exit_paths ?? {})
+  const no = blockers(f, choices)
   const save = async () => {
+    if (paths.length > 0 && !f.exit_path) return setProblems(['Say how people leave through this door: without it, no lockdown can lock it'])
     setProblems([])
-    const body = { ...f, license_id: f.license_id || null, fire_tested_on: f.fire_release === 'tested' ? f.fire_tested_on || null : null }
+    const { exit_path, ...rest } = f
+    const body = { ...rest, ...(paths.length > 0 ? { exit_path } : {}), license_id: f.license_id || null, fire_tested_on: f.fire_release === 'tested' ? f.fire_tested_on || null : null }
     try {
       const r = await api.post<{ settings: string; settings_problem?: string }>(`${base}/doors/${d.door_id}/commissioning`, body)
       await onSaved(r.settings)
@@ -158,6 +164,11 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
         <label className="ph-check"><input type="checkbox" checked={f.contact_checked} onChange={tick('contact_checked')} /> Door contact checked</label>
       </fieldset>
       <fieldset className="pe-fieldset"><legend>Leaving through this door</legend>
+        {paths.length > 0 && (
+          <div role="radiogroup" aria-label="How people leave">
+            {paths.map(([k, v]) => <label key={k} className="ph-check"><input type="radio" name="c-exit-path" value={k} checked={f.exit_path === k} onChange={set('exit_path')} /> {v}</label>)}
+          </div>
+        )}
         <p className="ph-hint">Try each one from the inside. A door people cannot leave through may not go into service.</p>
         <label className="ph-check"><input type="checkbox" checked={f.exit_power_off} onChange={tick('exit_power_off')} /> People can leave with the power off</label>
         <label className="ph-check"><input type="checkbox" checked={f.exit_controller_off} onChange={tick('exit_controller_off')} /> People can leave with the controller off</label>
@@ -174,9 +185,10 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
         </div>
       </fieldset>
       <div className="ph-field"><label htmlFor="c-notes">Notes</label><textarea id="c-notes" className="ph-input" rows={2} value={f.notes} onChange={set('notes')} /></div>
+      {no.length > 0 && <div className="ph-banner ph-banner-error" role="alert"><strong>This door may not go into service:</strong><ul>{no.map((p) => <li key={p}>{p}</li>)}</ul></div>}
       {problems.length > 0 && <ul className="ph-error" role="alert">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
       <div className="ph-modal-footer">
-        <button className="ph-btn" onClick={() => void save()}>Sign and put in service</button>
+        <button className="ph-btn" disabled={no.length > 0} onClick={() => void save()}>Sign and put in service</button>
         <button className="ph-btn ph-btn-ghost" onClick={onClose}>Cancel</button>
       </div>
     </Modal>

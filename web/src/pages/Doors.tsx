@@ -10,6 +10,8 @@ import { outcome } from '../lib/command'
 import { useLoad } from '../lib/useLoad'
 import { IntercomsSection } from './Intercoms'
 import { LockdownDialog, LockdownPanel } from '../components/Lockdown'
+import { ControllerDialog } from '../components/ControllerDialog'
+import { EmergencyOpen, MoreDoors } from '../components/LockdownMore'
 import { CommissionDialog, CommissioningBadge, HeldBackBanner, RecordDialog } from './Commissioning'
 
 /** How a controller is doing, in a word: offline, refusing its settings, applying them, or fine. Never colour alone (DESIGN.md). */
@@ -29,6 +31,7 @@ export function OverviewPage() {
   const [site, pick] = useSite(sites.data)
   const controllers = useLoad(() => api.get<Controller[]>(`/tenants/${current!.id}/controllers`), [api, current?.id])
   const doors = useLoad(() => (site ? api.get<Door[]>(`/tenants/${current!.id}/sites/${site.id}/doors`) : Promise.resolve([])), [api, current?.id, site?.id])
+  const [managing, setManaging] = useState<Controller | null>(null)
   const alerts = useLoad(() => api.get<Alert[]>(`/tenants/${current!.id}/alerts`), [api, current?.id])
   if (sites.error || controllers.error) return <ErrorText>{sites.error || controllers.error}</ErrorText>
   if (!sites.data || !controllers.data) return <Loading what="the overview" />
@@ -47,6 +50,8 @@ export function OverviewPage() {
         <div className={`ph-stat ph-edge ph-edge-${trouble ? 'error' : 'ok'}`}><b>{trouble}</b><span>Need attention</span></div>
       </div>
       <ErrorText>{alerts.error}</ErrorText>
+      {managing && <ControllerDialog tenant={current!.id} controller={managing} others={here.filter((c) => c.id !== managing.id && c.state === 'claimed')}
+        onClose={() => setManaging(null)} onChanged={controllers.reload} />}
       {needs.length > 0 && (
         <section aria-labelledby="needs-h" className="pe-section">
           <h2 id="needs-h">Needs someone</h2>
@@ -71,7 +76,7 @@ export function OverviewPage() {
                 const st = controllerState(c)
                 return (
                   <tr key={c.id} className={`ph-edge ph-edge-${st.tone}`}>
-                    <td className="pe-who" data-label="Controller"><strong>{c.name || c.device.model}</strong>{c.simulated && <> <StatusBadge tone="info">Simulated</StatusBadge></>}<br /><span className="ph-hint">{c.device.model} {c.device.serial}</span></td>
+                    <td className="pe-who" data-label="Controller">{can('entry.controller.manage') ? <button className="ph-link-button" onClick={() => setManaging(c)}>{c.name || c.device.model}</button> : <strong>{c.name || c.device.model}</strong>}{c.simulated && <> <StatusBadge tone="info">Simulated</StatusBadge></>}<br /><span className="ph-hint">{c.device.model} {c.device.serial}</span></td>
                     <td data-label="State"><StatusBadge tone={st.tone}>{st.text}</StatusBadge></td>
                     <td data-label="Doors">{c.inventory?.doors.length ?? 0}</td>
                     <td data-label="Settings">{c.settings.latest ? `version ${c.settings.applied} of ${c.settings.latest}` : 'none yet'}{c.settings.error && <><br /><span className="ph-error">{c.settings.error}</span></>}</td>
@@ -108,11 +113,11 @@ export function DoorsPage() {
   const active = lockdowns.data?.find((l) => l.active) ?? null
   // The controller ignores remote opens on a locked-down door: no button that would seem to work.
   const lockedDown = new Set(active?.doors.map((d) => d.door_id) ?? [])
-  const open = async (d: Door) => {
+  const open = async (d: Door, override = false) => {
     setError(null)
     setNote(`${d.name}: asking its controller to open…`)
     try {
-      const { id } = await api.post<{ id: string }>(`/tenants/${t}/doors/${d.id}/action`, { action: 'access' })
+      const { id } = await api.post<{ id: string }>(`/tenants/${t}/doors/${d.id}/action`, { action: 'access', ...(override ? { override_lockdown: true } : {}) })
       const r = await outcome(api, `/tenants/${t}/commands/${id}`)
       setNote(r.ok ? `${d.name}: open for ${d.access_time_s} seconds.` : null)
       if (!r.ok) setError(`${d.name} did not open: ${r.why || 'its controller refused'}.`)
@@ -130,6 +135,7 @@ export function DoorsPage() {
       <ErrorText>{error}</ErrorText>
       {commissioning.data && <HeldBackBanner doors={commissioning.data.doors} />}
       {active && <LockdownPanel lockdown={active} canEnd={can('entry.lockdown')} onEnd={() => setDialog('end')} />}
+      {active && site && can('entry.lockdown') && <MoreDoors base={`/tenants/${t}/sites/${site.id}`} siteName={site.name} lockdown={active} doors={doors.data} onDone={lockdowns.reload} />}
       {opened && site && commissioning.data && (opened.sign
         ? <CommissionDialog base={`/tenants/${t}/sites/${site.id}`} d={opened.d} choices={commissioning.data} onClose={() => setOpened(null)}
             onSaved={async (settings) => {
@@ -167,7 +173,8 @@ export function DoorsPage() {
                         onClick={() => setOpened({ d: c, sign })}><CommissioningBadge d={c} /></button>
                     )
                   })()}</td>
-                  <td data-label="">{can('entry.cardholders.view') && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => setWhoOf(d)}>Who can open it</button>}{' '}{lockedDown.has(d.id) ? <span className="ph-hint">Locked down</span> : can('entry.door.unlock') && (
+                  <td data-label="">{can('entry.cardholders.view') && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => setWhoOf(d)}>Who can open it</button>}{' '}{lockedDown.has(d.id) ? (active?.skipped !== undefined && can('entry.emergency.open') ? <EmergencyOpen door={d} onConfirm={() => open(d, true)} />
+                    : <span className="ph-hint">Locked down</span>) : can('entry.door.unlock') && (
                     <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void open(d)}>
                       Open now
                     </button>

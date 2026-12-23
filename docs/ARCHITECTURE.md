@@ -443,7 +443,9 @@ not reviewed these rules yet (Connor arranges it), and the attorney's answer on 
 - A state other than the one in the site's address, or an address that names no state, without a **written reason** (kept with the record and
   in the audit trail): a West Virginia site signed as "Elsewhere" used to skip the SP-LV license.
 - In Ohio, a fire release without the installer's **State Fire Marshal fire protection certification**.
-- A door people cannot leave **with the power off, with the controller off, or during a lockdown**: the installer tries each and says so.
+- A door people cannot leave **with the power off, with the controller off, or during a lockdown**: the installer tries each and says so. The form
+  also asks **how** people leave (ENT-1) and does not let a door be signed whose only way out is a button or sensor that works through the
+  controller.
 
 A record does not expire; records signed before the three exit questions show "Not recorded".
 
