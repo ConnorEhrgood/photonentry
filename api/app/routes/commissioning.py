@@ -172,7 +172,7 @@ def record_view(c: Commissioning) -> Dict[str, Any]:
             "special_locking": c.special_locking, "fire_release": c.fire_release,
             "fire_tested_on": c.fire_tested_on.isoformat() if c.fire_tested_on else None, "fire_tested_by": c.fire_tested_by,
             "rex_checked": c.rex_checked, "contact_checked": c.contact_checked, "state_reason": c.state_reason,
-            # None: signed before these were asked.
+            # None: signed before these were asked, or a vehicle gate that nobody leaves through.
             "exit_power_off": c.exit_power_off, "exit_controller_off": c.exit_controller_off, "exit_lockdown": c.exit_lockdown, "reader_ul_verified": c.reader_ul_verified,
             "ahj_reference": c.ahj_reference, "installer": c.installer, "license": c.license_text or None, "notes": c.notes,
             "signed_by": _signer(c.signed_by_label, c.signed_by_source), "signed_at": c.signed_at.isoformat(),
@@ -251,13 +251,14 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
     found = rules.problems(record, facts, today, site.address)
     if found:
         raise problem({"code": "incomplete", "detail": found[0], "problems": found})
+    tried = None if rules.no_way_out(body.lock_type, body.exit_path) else True
     c = Commissioning(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, door_id=d.id, controller_door=d.controller_door,
                       jurisdiction=body.jurisdiction, lock_type=body.lock_type, failure_state=body.failure_state, egress=body.egress.strip(),
                       exit_path=body.exit_path,
                       special_locking=body.special_locking, fire_release=body.fire_release,
                       fire_tested_on=body.fire_tested_on if body.fire_release == "tested" else None,
                       fire_tested_by=body.fire_tested_by.strip() if body.fire_release == "tested" else "",
-                      rex_checked=True, contact_checked=True, exit_power_off=True, exit_controller_off=True, exit_lockdown=True,
+                      rex_checked=True, contact_checked=True, exit_power_off=tried, exit_controller_off=tried, exit_lockdown=tried,
                       state_reason=body.state_reason.strip(), reader_ul_verified=body.reader_ul_verified, ahj_reference=body.ahj_reference.strip(),
                       installer=body.installer.strip(), license_id=lic.id if lic else None, license_text=license_text(lic) if lic else "",
                       notes=body.notes.strip(), signed_by=ctx.who.id, signed_by_label=ctx.who.label[:200], signed_by_source=ctx.source,

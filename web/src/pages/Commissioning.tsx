@@ -54,9 +54,10 @@ export function RecordDialog({ base, d, choices, canVoid, onClose, onChanged }: 
           <dt>Special locking</dt><dd>{choices.special_locking[r.special_locking] ?? r.special_locking}{r.reader_ul_verified ? ' · UL-verified reader' : ''}</dd>
           <dt>Fire release</dt><dd>{r.fire_release === 'tested' ? `Tested ${day(r.fire_tested_on!)} by ${r.fire_tested_by}` : 'None at this door'}</dd>
           <dt>Checked</dt><dd>Request-to-exit and door contact</dd>
-          {r.exit_path !== undefined && <><dt>How people leave</dt><dd>{r.exit_path_label || 'Not recorded: a lockdown leaves this door alone. Sign it off again to record it'}</dd></>}
-          <dt>Leaving</dt><dd>{r.exit_power_off && r.exit_controller_off && r.exit_lockdown ? 'Tried with the power off, with the controller off, and during a lockdown'
-            : 'Not recorded (signed before this was asked)'}</dd>
+          {r.exit_path !== undefined && <><dt>How people leave</dt><dd>{r.exit_path_label || (r.lock_type === 'gate_operator' ? 'Nobody leaves through it: a vehicle gate. A lockdown leaves it alone'
+            : 'Not recorded: a lockdown leaves this door alone. Sign it off again to record it')}</dd></>}
+          {!(r.lock_type === 'gate_operator' && r.exit_path === '') && <><dt>Leaving</dt><dd>{r.exit_power_off && r.exit_controller_off && r.exit_lockdown
+            ? 'Tried with the power off, with the controller off, and during a lockdown' : 'Not recorded (signed before this was asked)'}</dd></>}
           {r.notes && <><dt>Notes</dt><dd>{r.notes}</dd></>}
         </dl>
       )}
@@ -106,6 +107,7 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
   const usable = (licenses.data?.licenses ?? []).filter((l) => l.state === f.jurisdiction && !l.expired)
   // A vehicle gate is no way out for people: then nothing is recorded, and a lockdown leaves it alone.
   const paths = Object.entries({ ...(choices.exit_paths ?? {}), ...(choices.exit_paths && f.lock_type === 'gate_operator' ? { [NOBODY]: 'Nobody leaves through it: a vehicle gate with another way out beside it. A lockdown leaves it alone' } : {}) })
+  const nobody = f.lock_type === 'gate_operator' && f.exit_path === NOBODY
   const no = blockers(f, choices)
   const save = async () => {
     if (paths.length > 0 && !paths.some(([k]) => k === f.exit_path)) return setProblems(['Say how people leave through this door: without it, no lockdown can lock it'])
@@ -172,10 +174,16 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
             {paths.map(([k, v]) => <label key={k} className="ph-check"><input type="radio" name="c-exit-path" value={k} checked={f.exit_path === k} onChange={set('exit_path')} /> {v}</label>)}
           </div>
         )}
-        <p className="ph-hint">Try each one from the inside. A door people cannot leave through may not go into service.</p>
-        <label className="ph-check"><input type="checkbox" checked={f.exit_power_off} onChange={tick('exit_power_off')} /> People can leave with the power off</label>
-        <label className="ph-check"><input type="checkbox" checked={f.exit_controller_off} onChange={tick('exit_controller_off')} /> People can leave with the controller off</label>
-        <label className="ph-check"><input type="checkbox" checked={f.exit_lockdown} onChange={tick('exit_lockdown')} /> People can leave during a lockdown</label>
+        {!nobody && (
+          <>
+            <p className="ph-hint">Try each one from the inside. A door people cannot leave through may not go into service.</p>
+            <label className="ph-check"><input type="checkbox" checked={f.exit_power_off} onChange={tick('exit_power_off')} /> People can leave with the power off</label>
+            <label className="ph-check"><input type="checkbox" checked={f.exit_controller_off} onChange={tick('exit_controller_off')} /> People can leave with the controller off</label>
+            <label className="ph-check"><input type="checkbox" checked={f.exit_lockdown} onChange={tick('exit_lockdown')} /> People can leave during a lockdown</label>
+            {paths.length > 0 && <p className="ph-hint">This app locks a door down only after it is signed off. To try it before that: a lockdown keeps the lock locked and ignores
+              every button and sensor on the controller, so unplug them from the controller, and leave.</p>}
+          </>
+        )}
       </fieldset>
       <fieldset className="pe-fieldset"><legend>The installer</legend>
         <div className="pe-row">

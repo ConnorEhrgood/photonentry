@@ -275,6 +275,7 @@ ROUTES = [
     ("GET", "/tenants/{t}/sites/{s}/events"), ("GET", "/tenants/{t}/audit"), ("POST", "/tenants/{t}/sites/{s}/templates/office/apply"),
     ("GET", "/tenants/{t}/changes"), ("GET", "/tenants/{t}/alerts"), ("GET", "/tenants/{t}/sites/{s}/events.csv?from=2026-12-01&to=2026-12-02"),
     ("GET", "/tenants/{t}/sites/{s}/doors/{d}/who"), ("POST", "/tenants/{t}/cardholders/{h}/keep"),
+    ("POST", "/tenants/{t}/controllers/{c}/replace"),
 ]
 BODIES = {
     "/tenants/{t}/controllers/claim": {"code": "ABCD-EFGH", "site_id": "{s}"},
@@ -287,6 +288,7 @@ BODIES = {
     "/tenants/{t}/cardholders/import": {"site_id": "{s}", "csv": "name\nX\n"}, "/tenants/{t}/sites/{s}/lockdown": {"on": True, "reason": "Drill"},
     "/tenants/{t}/doors/{d}/action": {}, "/tenants/{t}/sites/{s}/templates/office/apply": {"doors": {"main_entrance": {"controller_id": "{c}", "controller_door": "door1"}}}, "/tenants/{t}/controllers/{c}": {}, "/tenants/{t}/sites/{s}/doors/{d}": {},
     "/tenants/{t}/cardholders/{h}": {}, "/tenants/{t}/cardholders/{h}/credentials/{k}": {},
+    "/tenants/{t}/controllers/{c}/replace": {"by": "{c}", "doors": {}},
 }
 
 

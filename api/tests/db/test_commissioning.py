@@ -208,3 +208,14 @@ def test_doors_that_should_not_pass_are_refused_and_what_was_tried_is_kept(clien
     assert r.status_code == 201 and r.json()["record"]["state_reason"] == "The gate stands in Maryland"
     entry = db.execute(select(AuditLog).where(AuditLog.action == "door.commission").order_by(AuditLog.id.desc())).scalars().first()
     assert entry.detail["state"] == "ZZ" and entry.detail["state_reason"] == "The gate stands in Maryland"
+
+
+def test_a_vehicle_gate_nobody_leaves_through_does_not_say_that_leaving_was_tried(client, world, link):
+    ids = setup_site(client, world, link, commissioned=False)
+    gate = {**RECORD, "jurisdiction": "PA", "fire_release": "none_present", "fire_tested_on": None, "lock_type": "gate_operator", "exit_path": "",
+            "exit_power_off": False, "exit_controller_off": False, "exit_lockdown": False}
+    r = client.post(f"/tenants/{world.a}/sites/{world.a1}/doors/{ids['front']}/commissioning", headers=auth("a-admin"), json=gate)
+    assert r.status_code == 201 and r.json()["in_service"] is True, r.text
+    assert [r.json()["record"][k] for k in ("exit_path", "exit_power_off", "exit_controller_off", "exit_lockdown")] == ["", None, None, None]
+    lock = client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("a-op"), json={"on": True, "reason": "Drill"})
+    assert lock.status_code == 409 and lock.json()["detail"]["code"] == "cannot_lock_down"

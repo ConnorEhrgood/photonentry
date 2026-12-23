@@ -151,7 +151,7 @@ def problems(r: Record, lic: Optional[LicenseFacts], today: date, address: str) 
         out.append("Check the door contact")
     for can, when in ((r.exit_power_off, "with the power off"), (r.exit_controller_off, "with the controller off"),
                       (r.exit_lockdown, "during a lockdown")):
-        if not can:
+        if not can and not no_way_out(r.lock_type, r.exit_path):
             out.append(f"Try leaving through the door {when}: a door people cannot leave through may not go into service")
     for value, what in ((r.egress, "the egress hardware"), (r.ahj_reference, "the AHJ reference or permit number"), (r.installer, "the installer")):
         if not value.strip():
@@ -174,6 +174,11 @@ def problems(r: Record, lic: Optional[LicenseFacts], today: date, address: str) 
     if lic.expires_on is not None and lic.expires_on < today:
         out.append(f"That license expired on {lic.expires_on.isoformat()}")
     return out
+
+
+def no_way_out(lock_type: str, exit_path: str) -> bool:
+    """A vehicle gate that nobody leaves through (there is another way out beside it): there is no leaving to try, and a lockdown leaves it alone."""
+    return lock_type == "gate_operator" and exit_path == ""
 
 
 def _where(state: Optional[str]) -> str:

@@ -841,8 +841,9 @@ static void local_handle(void *arg, const local_request *req, local_response *re
     cJSON_AddStringToObject(src, "IntercomId", id);
     if (remote && remote[0]) cJSON_AddStringToObject(data, "Caller", remote);
     if (relay && s->cfg->call_window_s > 0) {
-        /* Only during a call the intercom placed, and from the address that reported it (ENT-B-2, ENT-B-3): a relay key read off the wire
-         * does not open the door at any hour, and a call made *to* the intercom does not let the caller open it. Bench item (GATE H). */
+        /* Only during a call the intercom placed, and from the address that reported it (ENT-B-3): a call made *to* the intercom does not
+         * let the caller open it. No protection against somebody who read the key off the wire (ENT-B-2): they can report a call with it too.
+         * That needs HTTPS here, or a network that only the intercoms are on. Bench item (GATE H). */
         intercom_call *call = call_slot(c, id, 0);
         if (!call || !call->at || now - call->at > s->cfg->call_window_s || strcmp(call->peer, req->peer) != 0) {
             LOG_WARN("intercom %s: unlock from %s refused: no call it placed from there in the last %d s", id, req->peer, s->cfg->call_window_s);

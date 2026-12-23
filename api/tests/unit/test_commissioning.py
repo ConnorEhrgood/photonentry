@@ -151,6 +151,13 @@ def test_how_people_leave_is_recorded(over):
     assert c.problems(replace(GOOD, **over), None, TODAY, PA) == []
 
 
+def test_nobody_signs_that_they_left_through_a_vehicle_gate():
+    untried = dict(exit_power_off=False, exit_controller_off=False, exit_lockdown=False)
+    assert c.problems(replace(GOOD, lock_type="gate_operator", exit_path="", **untried), None, TODAY, PA) == []
+    assert len(c.problems(replace(GOOD, lock_type="gate_operator", exit_path="mechanical", **untried), None, TODAY, PA)) == 3
+    assert len(c.problems(replace(GOOD, exit_path="", **untried), None, TODAY, PA)) == 4             # any other door: people leave through it
+
+
 @pytest.mark.parametrize("in_service,exit_path,lock_type,special,maglocks,why", [
     (True, "mechanical", "strike_fail_secure", "none", False, ""),
     (True, "power_cut", "strike_fail_safe", "none", False, ""),

@@ -151,8 +151,12 @@ describe('how people leave, on the sign-off (ENT-1, ENT-8)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Commission Lobby' })
     expect(within(dialog).queryByLabelText(/Nobody leaves through it/)).not.toBeInTheDocument()          // only for a gate
     await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'gate_operator')
+    expect(within(dialog).getAllByLabelText(/People can leave/)).toHaveLength(3)
+    expect(within(dialog).getByText(/only after it is signed off. To try it before that/)).toBeInTheDocument()
     await user.click(within(dialog).getByLabelText(/Nobody leaves through it/))
+    expect(within(dialog).queryByLabelText(/People can leave/)).not.toBeInTheDocument()                  // nothing to have tried
     await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'strike_fail_secure')
+    expect(within(dialog).getAllByLabelText(/People can leave/)).toHaveLength(3)
     await user.click(within(dialog).getByRole('button', { name: 'Sign and put in service' }))
     expect(within(dialog).getByText(/Say how people leave through this door/)).toBeInTheDocument()        // it is no gate after all
     await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'gate_operator')
@@ -182,8 +186,14 @@ describe('how people leave, on the sign-off (ENT-1, ENT-8)', () => {
       special_locking: 'none', fire_release: 'none_present', fire_tested_on: null, fire_tested_by: '', rex_checked: true, contact_checked: true, reader_ul_verified: false, ahj_reference: 'P', installer: 'Ann',
       license: null, notes: '', signed_by: 'Ann', signed_at: '2026-11-14T15:00:00Z', voided_at: null, voided_by: null, void_reason: null }
     const shown = { ...choices, doors: [{ ...d, in_service: true, why: '', record }] }
-    app('/doors', { [`GET ${S}/doors`]: [door('d1', 'Lobby')], [`GET ${S}/commissioning`]: shown, [`GET ${S}/doors/d1/commissioning`]: [record] })
+    const first = app('/doors', { [`GET ${S}/doors`]: [door('d1', 'Lobby')], [`GET ${S}/commissioning`]: shown, [`GET ${S}/doors/d1/commissioning`]: [record] })
     await user.click(await screen.findByRole('button', { name: 'Lobby: commissioning record' }))
     expect(within(screen.getByRole('dialog')).getByText(/Not recorded: a lockdown leaves this door alone/)).toBeInTheDocument()
+    first.unmount()
+    const gate = { ...record, lock_type: 'gate_operator', lock_type_label: 'Gate operator' }
+    app('/doors', { [`GET ${S}/doors`]: [door('d1', 'Lobby')], [`GET ${S}/commissioning`]: { ...choices, doors: [{ ...d, in_service: true, why: '', record: gate }] }, [`GET ${S}/doors/d1/commissioning`]: [gate] })
+    await user.click(await screen.findByRole('button', { name: 'Lobby: commissioning record' }))
+    expect(within(screen.getByRole('dialog')).getByText(/Nobody leaves through it: a vehicle gate/)).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).queryByText(/signed before this was asked/)).not.toBeInTheDocument()
   })
 })
