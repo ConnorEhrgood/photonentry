@@ -151,6 +151,34 @@ def compile_controller(doc: SiteDocument, controller_id: str, inventory: Optiona
             "doors": door_settings, "door_schedules": door_schedules, "intercoms": intercoms}
 
 
+def empty(controller_id: str, site_id: str, timezone: str) -> Dict[str, Any]:
+    """The settings of a controller that must hold nobody's access any more: its last door left, or it is taken out of service. entry-link
+    removes everything PhotonEntry put on it and locks the doors that an unlock schedule held open."""
+    return {"format": FORMAT, "controller_id": controller_id, "site_id": site_id, "timezone": timezone, "schedules": [], "users": [],
+            "access_profiles": [], "credentials": [], "doors": [], "door_schedules": [], "intercoms": []}
+
+
+def only_less(settings: Dict[str, Any], doc: SiteDocument) -> Dict[str, Any]:
+    """`settings` (the last ones stored for a controller whose new ones cannot be compiled) with only access taken away, as `doc` has it now:
+    cards and PINs that are gone, turned off or shortened, groups the cardholder left, and old intercom keys. Nothing is added or widened."""
+    now = {f"{PREFIX}c-{k.id}": _credential(ch, k, [f"{PREFIX}g-{g}" for g in ch.groups]) for ch in doc.cardholders for k in ch.credentials}
+    credentials = []
+    for c in settings["credentials"]:
+        n = now.get(c["token"])
+        groups = {p["AccessProfile"] for p in n["CredentialAccessProfile"]} if n else set()
+        kept = [p for p in c["CredentialAccessProfile"] if p["AccessProfile"] in groups]
+        if n is None or not kept:
+            continue
+        enabled = c["Enabled"] and n["Enabled"]
+        credentials.append({**c, "Enabled": enabled, "Status": "Enabled" if enabled else "Disabled", "CredentialAccessProfile": kept,
+                            "ValidFrom": max(c["ValidFrom"], n["ValidFrom"]),                                # one format, so text order is time order
+                            "ValidTo": min((t for t in (c["ValidTo"], n["ValidTo"]) if t), default="")})
+    people = {f"{PREFIX}u-{ch.id}" for ch in doc.cardholders}
+    keys = {i.id: i.secret_sha256 for i in doc.intercoms}
+    return {**settings, "credentials": credentials, "users": [u for u in settings["users"] if u["token"] in people],
+            "intercoms": [{**i, "secret_sha256": keys[i["id"]]} for i in settings["intercoms"] if i["id"] in keys]}
+
+
 def _credential(ch: Cardholder, k: Credential, groups: List[str]) -> Dict[str, Any]:
     enabled = k.enabled and not ch.suspended
     id_data = [{"Name": "Card", "Value": card_data(k.card)}] if k.card is not None else [{"Name": "PIN", "Value": k.pin}]

@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.compiler import ical
-from app.compiler.axis import FORMAT, CompileError, compile_controller
+from app.compiler.axis import FORMAT, CompileError, compile_controller, empty, only_less
 from app.compiler.wiegand import card_data
 from app.document import Card, SiteDocument
 from tests.fixtures.site import INVENTORY_A, INVENTORY_B, site
@@ -214,3 +214,54 @@ def test_once_signed_off_the_real_settings_flow_and_the_test_setup_stays():
     assert done["door_schedules"][0]["token"] == "pe-d-front" and {p["token"] for p in done["access_profiles"]} >= {"pe-g-staff", "pe-g-installer"}
     # No list at all (a document from before decision 27): nothing held back.
     assert compile_controller(site(), "ctl-a", INVENTORY_A)["door_schedules"][0]["token"] == "pe-d-front"
+
+
+def _people(change):
+    """The fixture's cardholders as dictionaries, changed."""
+    people = {h.id: h.model_dump(mode="json") for h in site().cardholders}
+    change(people)
+    return site(cardholders=list(people.values()))
+
+
+def test_the_last_settings_with_only_access_taken_away():
+    """ENT-4: for a controller whose new settings cannot be compiled. Nothing is added or widened, whatever else changed."""
+    last = compile_controller(site(), "ctl-a", INVENTORY_A)
+    assert only_less(last, site()) == last
+
+    def change(p):
+        del p["carol"]                                                                        # removed
+        p["alice"]["groups"] = [g for g in p["alice"]["groups"] if g != "it"]                 # left a group
+        p["alice"]["credentials"] = [c for c in p["alice"]["credentials"] if c["id"] != "alice-pin"]      # a PIN revoked
+        p["alice"]["valid_to"] = "2026-12-01T00:00:00Z"                                        # shortened
+        p["bob"]["suspended"] = True
+        p["dave"]["groups"] = ["staff"]                                                       # added: waits for the controller's own settings
+    doc = _people(change)
+    got = only_less(last, doc)
+    assert {k: v for k, v in got.items() if k not in ("credentials", "users", "intercoms")} == \
+        {k: v for k, v in last.items() if k not in ("credentials", "users", "intercoms")}
+    creds = {c["token"]: c for c in got["credentials"]}
+    assert set(creds) == {"pe-c-alice-card", "pe-c-bob-card"}
+    assert (creds["pe-c-bob-card"]["Enabled"], creds["pe-c-bob-card"]["Status"]) == (False, "Disabled")
+    alice = creds["pe-c-alice-card"]
+    assert "pe-g-it" not in [p["AccessProfile"] for p in alice["CredentialAccessProfile"]] and alice["ValidTo"] == "2026-12-01T00:00:00Z"
+    assert [u["token"] for u in got["users"]] == ["pe-u-alice", "pe-u-bob"]
+    # Applied again to its own result it changes nothing; and what was taken away does not come back.
+    assert only_less(got, doc) == got
+    assert [c["token"] for c in only_less(got, site())["credentials"]] == ["pe-c-alice-card", "pe-c-bob-card"]
+    assert only_less(got, site())["credentials"][1]["Enabled"] is False and only_less(got, site())["credentials"][0]["ValidTo"] == alice["ValidTo"]
+
+
+def test_someone_in_no_group_any_more_and_a_new_intercom_key():
+    last = compile_controller(site(), "ctl-a", INVENTORY_A)
+    assert [i["id"] for i in last["intercoms"]] == ["ic-front"]
+    doc = _people(lambda p: p["bob"].update(groups=[]))
+    ic = [{**i.model_dump(mode="json"), "secret_sha256": "0" * 64} for i in doc.intercoms]
+    got = only_less(last, doc.model_copy(update={"intercoms": site(intercoms=ic).intercoms}))
+    assert "pe-c-bob-card" not in {c["token"] for c in got["credentials"]} and got["intercoms"][0]["secret_sha256"] == "0" * 64
+    assert only_less(last, doc.model_copy(update={"intercoms": []}))["intercoms"] == []
+
+
+def test_empty_settings_follow_the_contract():
+    out = empty("ctl-a", "site-1", "America/New_York")
+    jsonschema.validate(out, _schema())
+    assert set(out) == set(compile_controller(site(), "ctl-a", INVENTORY_A)) and not any(v for k, v in out.items() if isinstance(v, list))

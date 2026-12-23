@@ -18,7 +18,7 @@ import httpx
 import pytest
 import uvicorn
 
-from app.compiler.axis import compile_controller
+from app.compiler.axis import compile_controller, empty
 from app.compiler.wiegand import card_data
 from app.document import Card
 from app.link.service import Link
@@ -462,6 +462,22 @@ def test_a_disabled_controller_stops_syncing(world):
     time.sleep(2.0)
     assert w.cloud.store.get(cid).last_seen == seen                    # no more syncs, only hellos (which do not count as syncs)
     assert "disabled" in w.log_path.read_text()
+
+
+def test_a_controller_leaving_service_gives_up_its_cards_and_locks_its_doors_first(world):
+    """ENT-5: only cut off, it would go on opening doors for every card it has, for good."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert present(w, BOB)[0] is True and mode(w, DOOR1) == "Unlocked"
+    w.device.store["User"]["installer-test"] = {"token": "installer-test", "Name": "Test", "Attribute": []}
+    w.cloud.store.retire(cid)
+    w.cloud.store.publish(cid, empty(cid, "site-1", "America/New_York"))
+    until(lambda: w.cloud.store.get(cid).state == "disabled", "the controller to be out of service")
+    assert present(w, BOB) == (False, "InvalidCredential") and mode(w, DOOR1) == "Locked"
+    assert {t for store in w.device.store.values() for t in store if t.startswith("pe-")} == set()
+    assert "installer-test" in w.device.store["User"]                                 # not ours
 
 
 # ---- the intercoms' endpoint (BUILD-GUIDE §5): unlock from a call, action URLs ----

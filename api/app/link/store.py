@@ -76,6 +76,7 @@ class Store(Protocol):
     def hello(self, key_id: str, public_key: bytes, claim_code: str, device: Dict[str, str], now: datetime) -> Controller: ...
     def claim(self, claim_code: str, tenant_id: str, site_id: str, now: datetime) -> Controller: ...
     def disable(self, controller_id: str) -> None: ...
+    def retire(self, controller_id: str) -> None: ...
     def by_key(self, key_id: str) -> Optional[Controller]: ...
     def get(self, controller_id: str) -> Controller: ...
     def seen(self, controller_id: str, now: datetime, health: Dict[str, Any]) -> None: ...
@@ -137,6 +138,11 @@ class MemoryStore:
             self._get(controller_id).state = "disabled"
             self._bump(controller_id)
 
+    def retire(self, controller_id: str) -> None:
+        with self._lock:
+            self._get(controller_id).state = "retiring"
+            self._bump(controller_id)
+
     def by_key(self, key_id: str) -> Optional[Controller]:
         with self._lock:
             for c in self._controllers.values():
@@ -167,6 +173,9 @@ class MemoryStore:
         with self._lock:
             c = self._get(controller_id)
             c.applied_version, c.apply_error, c.failed_version = version, error, failed_version
+            if c.state == "retiring" and version == len(self._settings.get(controller_id) or []):
+                c.state = "disabled"          # it has taken its last, empty settings: nothing of ours is on it any more
+                self._bump(controller_id)
 
     # -- settings ----------------------------------------------------------------------------------------------------------------------------------
 

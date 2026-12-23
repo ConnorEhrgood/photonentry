@@ -181,3 +181,24 @@ def test_an_events_source_and_data_are_kept_within_bounds():
     assert len(e.source) == protocol.EVENT_KEYS and all(len(k) <= protocol.EVENT_KEY_LEN and len(v) == protocol.EVENT_VALUE_LEN
                                                            for k, v in e.source.items())
     assert e.data == {"Reason": "x"}
+
+
+def test_a_controller_leaves_service_once_it_has_its_last_settings(store):
+    """ENT-5: cut off at once, it would go on opening doors for the cards it has."""
+    cid = _claimed(store).id
+    assert store.publish(cid, {"credentials": ["x"]}) == 1
+    store.set_applied(cid, 1, "")
+    m = store.mark(cid)
+    store.retire(cid)
+    _changes(store, cid, m)
+    assert store.publish(cid, {"credentials": []}) == 2
+    store.set_applied(cid, 1, "")                                    # it still has its cards
+    assert store.get(cid).state == "retiring"
+    with pytest.raises(NotFound):
+        store.command(cid, "access", "d1", "x", T0)                  # and takes no commands
+    store.set_applied(cid, 1, "capacity", 2)                         # it could not apply them
+    assert store.get(cid).state == "retiring"
+    store.set_applied(cid, 2, "")
+    assert store.get(cid).state == "disabled"
+
+

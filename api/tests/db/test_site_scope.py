@@ -142,6 +142,7 @@ WALK = {
     ("POST", T + "/controllers/claim"): ({"code": "CCCC-3333", "site_id": "{site_id}"}, NO),
     ("GET", T + "/controllers/{controller_id}"): (None, OK),
     ("PATCH", T + "/controllers/{controller_id}"): ({"name": "X"}, NO),
+    ("POST", T + "/controllers/{controller_id}/replace"): ({"by": str(uuid.uuid4()), "doors": {}}, NO),
     ("GET", S + "/doors"): (None, OK),
     ("POST", S + "/doors"): ({"controller_id": "{controller_id}", "controller_door": "door1", "name": "X"}, NO),
     ("PATCH", S + "/doors/{door_id}"): ({"name": "X"}, NO),

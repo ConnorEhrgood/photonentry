@@ -18,9 +18,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import commissioning as rules
-from app.db import get_db
+from app.db import SystemSession, get_db
 from app.deps import Ctx, require, require_somewhere, tenant_ctx
-from app.models import Commissioning, Door, License, Site, Tenant, utcnow
+from app.models import Commissioning, Door, License, PendingRepublish, Site, SitePublication, Tenant, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.routes.tenants import PARTNER_LABEL
 
@@ -181,19 +181,21 @@ def _newest(db: Session, door_ids: List[uuid.UUID]) -> Dict[uuid.UUID, Commissio
     return out
 
 
-def _flow(db: Session, ctx: Ctx, site: Site) -> Dict[str, Any]:
+def _flow(ctx: Ctx, site: Site) -> Dict[str, Any]:
     """Decision 27: signing (or voiding) a record changes what the door's controller gets, at once, from the site as last published (never an
-    admin's drafts). A site never published has nothing to update yet; its first publish carries it."""
-    from app import passes
-    try:
-        passes.republish(db, site, ctx.who.id, utcnow())
-    except passes.PassError as e:
-        if e.code == "not_published":
+    admin's drafts). A site never published has nothing to update yet; its first publish carries it. A controller that cannot take it now does
+    not hold up the others, and the worker tries it again (audit 2026-12-22, ENT-4). In the system's session: it keeps what waits."""
+    from app import passes, publishing
+    with SystemSession() as s:
+        publishing.lock_site(s, site.id)
+        if s.get(SitePublication, site.id) is None:
             return {"settings": "not_published"}
-        db.rollback()
-        return {"settings": "not_updated", "settings_problem": e.detail}
-    db.commit()
-    return {"settings": "updated"}
+        state = passes.republish_or_wait(s, s.get(Site, site.id), ctx.who.id, utcnow())
+        s.flush()
+        waiting = s.get(PendingRepublish, site.id)
+        said = waiting.error if waiting else ""
+        s.commit()
+    return {"settings": "updated"} if state == "sent" else {"settings": "not_updated", "settings_problem": said}
 
 
 def door_status(d: Door, c: Optional[Commissioning]) -> Dict[str, Any]:
@@ -255,7 +257,7 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
     log(db, ctx, "door.commission", site_id=site.id, target_type="door", target_id=d.id, record=str(c.id), installer=c.installer,
         license=c.license_text)
     db.commit()
-    return {**door_status(d, c), **_flow(db, ctx, site)}
+    return {**door_status(d, c), **_flow(ctx, site)}
 
 
 @router.post("/sites/{site_id}/doors/{door_id}/commissioning/void")
@@ -272,4 +274,4 @@ def void(site_id: uuid.UUID, door_id: uuid.UUID, body: VoidIn, ctx: Ctx = Depend
     c.voided_at, c.voided_by_label, c.void_reason = utcnow(), _signer(ctx.who.label, ctx.source)[:200], reason
     log(db, ctx, "door.commission_void", site_id=site.id, target_type="door", target_id=d.id, record=str(c.id), reason=reason)
     db.commit()
-    return {**door_status(d, c), **_flow(db, ctx, site)}
+    return {**door_status(d, c), **_flow(ctx, site)}

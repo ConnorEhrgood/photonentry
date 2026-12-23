@@ -9,11 +9,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select, text
 
-from app import publishing, revocation
+from app import crypto, publishing, revocation
 from app.db import SystemSession
-from app.models import Cardholder, Controller, PendingRepublish, SitePublication
-from tests.db.conftest import auth
-from tests.db.test_routes import INVENTORY, add_holder, setup_site
+from app.link.protocol import Inventory, InventoryDoor
+from app.models import AuditLog, Cardholder, Controller, PendingRepublish, SitePublication
+from tests.db.conftest import auth, commission_site
+from tests.db.test_routes import INVENTORY, add_holder, hello, setup_site
 
 NOW = datetime.now(timezone.utc)
 
@@ -103,11 +104,16 @@ def test_a_site_that_cannot_take_settings_waits_and_the_worker_sends_them(client
     from app.link.protocol import Inventory, InventoryDoor
     link.store.set_inventory(site["controller"], Inventory(doors=[InventoryDoor(token="door1", access_points=["ap1in"])]))
     v = version(link, site)
+    before = link.store.latest(site["controller"])[1]
     assert client.patch(f"{base}/{site['alice']}", headers=h, json={"suspended": True}).json()["doors"] == "waiting"
-    assert version(link, site) == v
-    assert db.get(PendingRepublish, uuid.UUID(world.a1)).error
+    # Its last settings, with only the removal applied (ENT-4): the rest waits until its new settings can be made.
+    after = link.store.latest(site["controller"])[1]
+    assert version(link, site) == v + 1 and not creds(link, site)[site["card"]]["Enabled"] and creds(link, site)[site["bob_card"]]["Enabled"]
+    assert after["access_profiles"] == before["access_profiles"] and after["doors"] == before["doors"]
+    assert "door2" in db.get(PendingRepublish, uuid.UUID(world.a1)).error
     with SystemSession() as s:
         assert revocation.retry_pending(s, NOW) == 0
+    assert version(link, site) == v + 1                                             # a retry that changes nothing stores nothing
     link.store.set_inventory(site["controller"], INVENTORY)
     with SystemSession() as s:
         assert revocation.retry_pending(s, NOW) == 1
@@ -198,5 +204,164 @@ def test_the_controllers_that_count(world, client, link, site, db):
     with SystemSession() as s:
         s.execute(text("UPDATE controller SET state = 'disabled' WHERE id = :c"), {"c": site["controller"]})
         s.commit()
-        assert revocation.site_state(s, [uuid.UUID(world.a1)]) == {uuid.UUID(world.a1): "current"}   # a disabled controller is not waited for
+        assert revocation.site_state(s, [uuid.UUID(world.a1)]) == {uuid.UUID(world.a1): "current"}   # out of service: it has nothing of ours
+        s.execute(text("UPDATE controller SET state = 'retiring' WHERE id = :c"), {"c": site["controller"]})
+        s.commit()
+        assert revocation.site_state(s, [uuid.UUID(world.a1)]) == {uuid.UUID(world.a1): "updating"}  # on its way out: it still opens doors (ENT-5)
         assert s.get(Controller, uuid.UUID(site["controller"])).applied_version == 0
+
+
+def second_controller(client, world, link, ids, code="WXYZ-2345", door="door1", name="Back door"):
+    """Another controller at the site, with one door that Staff opens, signed off and published. Its id and the door's."""
+    kid = hello(link, code)
+    h = auth("a-admin")
+    cid = client.post(f"/tenants/{world.a}/controllers/claim", json={"code": code, "site_id": world.a1, "name": "Annex"}, headers=h).json()["id"]
+    link.store.set_inventory(link.store.by_key(kid).id, Inventory(doors=[InventoryDoor(token="door1", access_points=["apB1"]),
+                                                                         InventoryDoor(token="door2", access_points=["apB2"])]))
+    base = f"/tenants/{world.a}/sites/{world.a1}"
+    d = client.post(f"{base}/doors", headers=h, json={"controller_id": cid, "controller_door": door, "name": name}).json()["id"]
+    assert client.put(f"{base}/groups/{ids['staff']}", headers=h, json={"name": "Staff", "rules": [
+        {"doors": [ids["front"], ids["side"], d], "schedule_id": ids["office"]}]}).status_code == 200
+    commission_site(world.a1)
+    assert client.post(f"{base}/publish", headers=h).status_code == 200
+    return cid, d
+
+
+def test_a_controller_with_a_problem_does_not_keep_a_removed_card_working_at_the_others(client, world, link, site, db):
+    """ENT-4: before, one controller that could not take new settings stopped every removal at every controller of the site."""
+    h = auth("a-admin")
+    second, _ = second_controller(client, world, link, site)
+    assert site["card"] in creds(link, {"controller": second})
+    link.store.set_inventory(site["controller"], Inventory(doors=[]))                     # the first controller lost its doors (a reset)
+    assert client.patch(f"/tenants/{world.a}/cardholders/{site['alice']}/credentials/{site['card']}", headers=h, json={"enabled": False}).status_code == 200
+    assert not creds(link, {"controller": second})[site["card"]]["Enabled"]
+    assert not creds(link, site)[site["card"]]["Enabled"]                                  # taken away there too, on what it had
+    assert client.get(f"/tenants/{world.a}/cardholders/{site['alice']}", headers=h).json()["doors"] == "waiting"
+    # A new visitor's pass, and an admin's publish, still go out whole or not at all.
+    v = version(link, {"controller": second})
+    assert client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h).status_code == 422
+    assert version(link, {"controller": second}) == v
+
+
+def test_a_controller_that_never_had_settings_and_cannot_take_any(client, world, link, site, db):
+    kid = hello(link, "WXYZ-2345")
+    h = auth("a-admin")
+    cid = client.post(f"/tenants/{world.a}/controllers/claim", json={"code": "WXYZ-2345", "site_id": world.a1}, headers=h).json()["id"]
+    with SystemSession() as s:                                                             # a door on it in the published settings, but no report of its doors
+        snap = s.get(SitePublication, uuid.UUID(world.a1))
+        doc = crypto.open_json(snap.document)
+        doc["doors"][0]["controller_id"] = cid
+        snap.document = crypto.seal_json(doc)
+        s.commit()
+    assert client.patch(f"/tenants/{world.a}/cardholders/{site['bob']}", headers=h, json={"suspended": True}).json()["doors"] == "waiting"
+    assert link.store.latest(link.store.by_key(kid).id) is None and not creds(link, site)[site["bob_card"]]["Enabled"]
+
+
+def test_a_controller_that_loses_its_last_door_is_emptied(client, world, link, site):
+    """ENT-5: before, it was skipped, and kept every card."""
+    h = auth("a-admin")
+    second, door = second_controller(client, world, link, site)
+    assert creds(link, {"controller": second})
+    base = f"/tenants/{world.a}/sites/{world.a1}"
+    client.put(f"{base}/groups/{site['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [site["front"]], "schedule_id": site["office"]}]})
+    assert client.delete(f"{base}/doors/{door}", headers=h).status_code == 204
+    r = client.post(f"{base}/publish", headers=h)
+    assert r.status_code == 200, r.text
+    got = link.store.latest(second)[1]
+    assert (got["credentials"], got["users"], got["doors"], got["door_schedules"]) == ([], [], [], [])
+    assert creds(link, site)                                                               # the other keeps its settings
+
+
+def controller(client, world, cid, **body):
+    return client.patch(f"/tenants/{world.a}/controllers/{cid}", headers=auth("a-admin"), json=body)
+
+
+def test_out_of_service_means_that_its_cards_are_gone(client, world, link, site, db):
+    """ENT-5: before, a controller taken out of service was only cut off, and went on opening doors for every card it had."""
+    cid, sid = site["controller"], uuid.UUID(world.a1)
+    link.store.seen(cid, datetime.now(timezone.utc), {})
+    r = controller(client, world, cid, in_service=False).json()
+    assert r["state"] == "retiring" and "still has its cards" in r["warning"]
+    empty = version(link, site)
+    assert creds(link, site) == {}
+    link.store.seen(cid, datetime.now(timezone.utc) - timedelta(hours=1), {})
+    assert "cannot be reached" in client.get(f"/tenants/{world.a}/controllers/{cid}", headers=auth("a-viewer")).json()["warning"]
+    with SystemSession() as s:
+        assert revocation.site_state(s, [sid]) == {sid: "updating"}
+    # A removal, or a publish, meanwhile never gives it its cards back; asking twice changes nothing.
+    client.patch(f"/tenants/{world.a}/cardholders/{site['alice']}", headers=auth("a-admin"), json={"suspended": True})
+    client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=auth("a-admin"))
+    assert controller(client, world, cid, in_service=False).json()["state"] == "retiring"
+    assert version(link, site) == empty
+    link.store.set_applied(cid, empty, "")
+    got = client.get(f"/tenants/{world.a}/controllers/{cid}", headers=auth("a-viewer")).json()
+    assert (got["state"], got["warning"]) == ("disabled", None)
+    # Back in service: the site as last published, at once.
+    assert controller(client, world, cid, in_service=True).json()["state"] == "claimed"
+    assert creds(link, site)[site["bob_card"]]["Enabled"] and not creds(link, site)[site["card"]]["Enabled"]
+    actions = [a.action for a in db.execute(select(AuditLog).order_by(AuditLog.id)).scalars() if a.action.startswith("controller.")]
+    assert actions[-2:] == ["controller.disable", "controller.enable"]
+
+
+def test_a_controller_that_was_wiped_or_never_had_settings_is_out_at_once(client, world, link, site):
+    cid = site["controller"]
+    assert controller(client, world, cid, in_service=False).json()["state"] == "retiring"
+    assert controller(client, world, cid, in_service=False, wiped=True).json()["state"] == "disabled"
+    assert controller(client, world, cid, in_service=False).json()["state"] == "disabled"
+    hello(link, "WXYZ-2345")
+    new = client.post(f"/tenants/{world.a}/controllers/claim", json={"code": "WXYZ-2345", "site_id": world.a1}, headers=auth("a-admin")).json()["id"]
+    assert controller(client, world, new, in_service=False).json()["state"] == "disabled"
+    assert controller(client, world, new, in_service=True).json()["state"] == "claimed"
+
+
+def test_a_controller_stays_while_a_door_of_it_is_locked_down(client, world, link, site):
+    """Out of service it gets no commands, so nobody could release the door."""
+    from tests.db.test_lockdown import end, lock
+    lock(client, world)
+    assert controller(client, world, site["controller"], in_service=False).json()["detail"]["code"] == "locked_down"
+    end(client, world)
+    assert controller(client, world, site["controller"], in_service=False).status_code == 409           # its release is not confirmed yet
+    for c in link.store.due_commands(site["controller"], datetime.now(timezone.utc)):
+        link.store.finish_command(site["controller"], c.id, True, "")
+    assert controller(client, world, site["controller"], in_service=False).json()["state"] == "retiring"
+
+
+def test_replacing_a_controller_moves_its_doors_and_asks_for_a_new_sign_off(client, world, link, site, db):
+    """ENT-5."""
+    h, old = auth("a-admin"), site["controller"]
+    new, back = second_controller(client, world, link, site, door="door2")
+    link.store.set_inventory(new, Inventory(doors=[InventoryDoor(token=t, access_points=[f"n-{t}"]) for t in ("door1", "door2", "door3")]))
+    url = f"/tenants/{world.a}/controllers/{old}/replace"
+    both = {site["front"]: "door1", site["side"]: "door3"}
+    for body, code, status in (({"by": old, "doors": both}, "no_such_controller", 409), ({"by": str(uuid.uuid4()), "doors": both}, "no_such_controller", 409),
+                               ({"by": new, "doors": {site["front"]: "door1"}}, "doors_missing", 422),
+                               ({"by": new, "doors": {**both, site["side"]: "door2"}}, "no_such_door", 422),          # another door has it
+                               ({"by": new, "doors": {**both, site["side"]: "door9"}}, "no_such_door", 422),
+                               ({"by": new, "doors": {**both, site["side"]: "door1"}}, "no_such_door", 422)):
+        r = client.post(url, headers=h, json=body)
+        assert (r.status_code, r.json()["detail"]["code"]) == (status, code), body
+    assert client.post(url, headers=auth("a-op"), json={"by": new, "doors": both}).status_code == 403
+    r = client.post(url, headers=h, json={"by": new, "doors": both})
+    assert r.status_code == 200, r.text
+    assert r.json()["old"]["state"] == "retiring" and creds(link, site) == {}
+    # The new one has the doors, but nobody's card for them until they are signed off again.
+    got = link.store.latest(new)[1]
+    assert sorted(d["token"] for d in got["doors"]) == ["door1", "door2", "door3"]
+    assert {p["AccessPoint"] for g in got["access_profiles"] for p in g["AccessPolicy"]} == {"n-door2"} and got["door_schedules"] == []
+    state = {d["door"]: d["why"] for d in client.get(f"/tenants/{world.a}/sites/{world.a1}/commissioning", headers=h).json()["doors"]}
+    assert state == {"Front door": "voided", "Side door": "voided", "Back door": ""}
+    commission_site(world.a1)
+    assert client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h).status_code == 200
+    assert {p["AccessPoint"] for g in link.store.latest(new)[1]["access_profiles"] for p in g["AccessPolicy"]} == {"n-door1", "n-door2", "n-door3"}
+    assert creds(link, site) == {}
+
+
+def test_replacing_a_broken_controller_at_a_site_never_published(client, world, link):
+    ids = setup_site(client, world, link, commissioned=False)
+    hello(link, "WXYZ-2345")
+    h = auth("a-admin")
+    new = client.post(f"/tenants/{world.a}/controllers/claim", json={"code": "WXYZ-2345", "site_id": world.a1}, headers=h).json()["id"]
+    link.store.set_inventory(new, INVENTORY)
+    r = client.post(f"/tenants/{world.a}/controllers/{ids['controller']}/replace", headers=h,
+                    json={"by": new, "doors": {ids["front"]: "door1", ids["side"]: "door2"}, "wiped": True})
+    assert r.status_code == 200 and r.json()["old"]["state"] == "disabled"

@@ -106,6 +106,22 @@ def test_a_disabled_controller_is_told_so(client, link):
     assert r.status_code == 403 and r.json() == {"state": "disabled"}
 
 
+def test_a_controller_on_its_way_out_of_service_takes_its_last_settings_and_no_commands(client, link):
+    """ENT-5."""
+    ctl = claimed(client, link)
+    link.store.publish(ctl.id, {"format": "axis-pacs-1", "credentials": ["x"]})
+    cmd = link.store.command(ctl.id, "unlock", "d1", "x", datetime.now(timezone.utc))
+    link.store.retire(ctl.id)
+    link.store.publish(ctl.id, {"format": "axis-pacs-1", "credentials": []})
+    assert ctl.hello().json()["state"] == "claimed"                                  # to the controller nothing has changed yet
+    r = ctl.sync(applied_version=1)
+    assert r.status_code == 200 and r.json()["settings"]["document"]["credentials"] == [] and r.json()["commands"] == []
+    assert not link.store.command_state(cmd.id).done
+    assert ctl.sync(applied_version=2).status_code == 200
+    assert link.store.get(ctl.id).state == "disabled"
+    assert ctl.sync(applied_version=2).json() == {"state": "disabled"} and ctl.hello().json()["state"] == "disabled"
+
+
 def test_settings_until_applied_and_not_resent_when_they_failed(client, link):
     ctl = claimed(client, link)
     link.store.publish(ctl.id, {"users": []})

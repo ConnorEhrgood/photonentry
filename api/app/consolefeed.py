@@ -75,6 +75,8 @@ def controller_alerts(c: Controller, now: datetime) -> List[Dict[str, str]]:
     out = []
     if c.state == "disabled":
         out.append({"code": "out_of_service", "severity": "warning", "text": "Taken out of service"})
+    elif c.state == "retiring":
+        out.append({"code": "out_of_service", "severity": "warning", "text": "Going out of service: it still opens doors for the cards it has"})
     elif c.last_seen is None:
         out.append({"code": "never_connected", "severity": "critical", "text": "Has never connected"})
     elif now - c.last_seen > OFFLINE_AFTER:

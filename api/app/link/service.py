@@ -33,6 +33,7 @@ MAX_BODY = 4 * 1024 * 1024
 # Hellos per source address (audit 2026-11-17, ENT-B-1): a pending controller says hello every few seconds, so a site with a few new ones behind
 # one address stays well under this; a stranger making up keys does not get far.
 hello_throttle = Throttle(limit=120, window_s=60)
+SERVED = ("claimed", "retiring")
 NO_REPLAY_CHECK = signing.NoReplayCheck()
 
 
@@ -91,7 +92,8 @@ def router(link: Link) -> APIRouter:
             c = await run_in_threadpool(link.store.hello, kid, public, msg.claim_code, msg.device.model_dump(), now)
         except Full:
             return _refuse(503, "too many controllers waiting to be claimed")
-        return HelloResponse(state=c.state, controller_id=c.id if c.state == "claimed" else None).model_dump(mode="json")
+        state = "claimed" if c.state in SERVED else c.state
+        return HelloResponse(state=state, controller_id=c.id if state == "claimed" else None).model_dump(mode="json")
 
     @r.post("/sync")
     async def sync(request: Request):
@@ -111,7 +113,7 @@ def router(link: Link) -> APIRouter:
             return _refuse(401, str(e))
         c = await run_in_threadpool(link.store.by_key, kid)
         assert c is not None   # verify() found it a moment ago and controllers are never deleted
-        if c.state != "claimed":
+        if c.state not in SERVED:
             return _refuse(403, f"controller {c.id} is {c.state}", state=c.state)
         try:
             msg = SyncRequest.model_validate(json.loads(body))
@@ -129,7 +131,7 @@ def router(link: Link) -> APIRouter:
             while link.store.mark(c.id) == mark and time.monotonic() < deadline:
                 await asyncio.sleep(link.poll_s)
             state = (await run_in_threadpool(link.store.get, c.id)).state
-            if state != "claimed":
+            if state not in SERVED:
                 return _refuse(403, f"controller {c.id} left service while waiting", state=state)
 
     return r
@@ -151,5 +153,5 @@ def _answer(link: Link, controller_id: str, applied_version: int, failed_version
     settings = None
     if latest and latest[0] not in (applied_version, failed_version):
         settings = Settings(version=latest[0], document=latest[1])
-    commands = link.store.due_commands(controller_id, link.clock())
+    commands = link.store.due_commands(controller_id, link.clock()) if link.store.get(controller_id).state == "claimed" else []
     return SyncResponse(ack_seq=ack, settings=settings, commands=commands, poll_after_ms=link.idle_poll_ms)

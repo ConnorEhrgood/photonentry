@@ -458,7 +458,9 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   - signed;
   - its device key never leaves the controller;
   - each controller can only fetch its own settings;
-  - a controller can be disabled in the cloud with one click.
+  - a controller can be taken out of service in the cloud (API only so far). It decides alone, so it first gets **empty settings** (no cards, no
+    unlock schedules) and is out of service once it has them; until then it shows as going out of service (2026-12-22, ENT-5). One that is
+    gone or was reset is marked as wiped. Replacing a controller moves its doors to the new one, and each door needs a new sign-off.
 
 ### 7.7 Licensing in Pennsylvania, Ohio and West Virginia (research 2026-11-13; not legal advice: confirm with counsel and the boards)
 
