@@ -251,6 +251,24 @@ def test_the_last_settings_with_only_access_taken_away():
     assert only_less(got, site())["credentials"][1]["Enabled"] is False and only_less(got, site())["credentials"][0]["ValidTo"] == alice["ValidTo"]
 
 
+@pytest.mark.parametrize("change", ["no schedule", "gone", "at another controller", "not signed off"])
+def test_a_door_that_loses_its_unlock_schedule_loses_it_in_the_last_settings_too(change):
+    """ENT-3, ENT-4: or it would unlock every morning for as long as the controller cannot take new settings."""
+    last = compile_controller(site(), "ctl-a", INVENTORY_A)
+    front = next(d for d in site().doors if d.controller_id == "ctl-a" and d.unlock_schedule_id)
+    token = front.controller_door
+    assert [s["token"] for s in last["door_schedules"]] == [f"pe-d-{front.id}"]
+    rest = [d for d in site().doors if d.id != front.id]
+    doors = {"no schedule": [*rest, front.model_copy(update={"unlock_schedule_id": None})], "gone": rest,
+             "at another controller": [*rest, front.model_copy(update={"controller_id": "ctl-b"})]}.get(change, site().doors)
+    signed = [d.id for d in rest] if change == "not signed off" else None
+    got = only_less(last, site().model_copy(update={"doors": doors, "commissioned_doors": signed}))
+    assert next(d for d in got["doors"] if d["token"] == token)["DoorScheduleConfiguration"] == "" and got["door_schedules"] == []
+    assert got["credentials"] == last["credentials"] and got["schedules"] == last["schedules"]
+    jsonschema.validate(got, _schema())
+    assert only_less(got, site()) == got                                                      # it does not come back by itself
+
+
 def test_someone_in_no_group_any_more_and_a_new_intercom_key():
     last = compile_controller(site(), "ctl-a", INVENTORY_A)
     assert [i["id"] for i in last["intercoms"]] == ["ic-front"]

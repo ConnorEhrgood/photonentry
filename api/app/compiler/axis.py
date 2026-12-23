@@ -160,7 +160,8 @@ def empty(controller_id: str, site_id: str, timezone: str) -> Dict[str, Any]:
 
 def only_less(settings: Dict[str, Any], doc: SiteDocument) -> Dict[str, Any]:
     """`settings` (the last ones stored for a controller whose new ones cannot be compiled) with only access taken away, as `doc` has it now:
-    cards and PINs that are gone, turned off or shortened, groups the cardholder left, and old intercom keys. Nothing is added or widened."""
+    cards and PINs that are gone, turned off or shortened, groups the cardholder left, old intercom keys, and the unlock schedules of doors that
+    lost theirs, are gone, or are not signed off any more. Nothing is added or widened."""
     now = {f"{PREFIX}c-{k.id}": _credential(ch, k, [f"{PREFIX}g-{g}" for g in ch.groups]) for ch in doc.cardholders for k in ch.credentials}
     credentials = []
     for c in settings["credentials"]:
@@ -175,7 +176,12 @@ def only_less(settings: Dict[str, Any], doc: SiteDocument) -> Dict[str, Any]:
                             "ValidTo": min((t for t in (c["ValidTo"], n["ValidTo"]) if t), default="")})
     people = {f"{PREFIX}u-{ch.id}" for ch in doc.cardholders}
     keys = {i.id: i.secret_sha256 for i in doc.intercoms}
-    return {**settings, "credentials": credentials, "users": [u for u in settings["users"] if u["token"] in people],
+    unlock = {d.controller_door for d in doc.doors if d.controller_id == settings["controller_id"] and d.unlock_schedule_id
+              and (doc.commissioned_doors is None or d.id in doc.commissioned_doors)}
+    doors = [{**d, "DoorScheduleConfiguration": d["DoorScheduleConfiguration"] if d["token"] in unlock else ""} for d in settings["doors"]]
+    linked = {d["DoorScheduleConfiguration"] for d in doors}
+    return {**settings, "doors": doors, "door_schedules": [s for s in settings["door_schedules"] if s["token"] in linked],
+            "credentials": credentials, "users": [u for u in settings["users"] if u["token"] in people],
             "intercoms": [{**i, "secret_sha256": keys[i["id"]]} for i in settings["intercoms"] if i["id"] in keys]}
 
 
