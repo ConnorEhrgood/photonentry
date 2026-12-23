@@ -213,3 +213,44 @@ describe('what a card does at the doors now (audit ENT-15)', () => {
     expect(screen.getByText(text)).toBeInTheDocument()
   })
 })
+
+describe('the event log as evidence (audit ENT-16)', () => {
+  const DOOR = { id: 'd1', name: 'Back door', controller_id: 'c1', controller_door: 'door1', access_time_s: 7, open_too_long_s: 30, pre_alarm_s: 5, unlock_schedule_id: null }
+  it('exports a period, for one door if asked, and says why it cannot', async () => {
+    const user = userEvent.setup()
+    const made = vi.fn(() => 'blob:x')
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: made, revokeObjectURL: vi.fn() }))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let refuse = true
+    const { calls } = app('/events', { [`GET ${T}/sites/s1/events?limit=200`]: [], [`GET ${T}/sites/s1/doors`]: [DOOR],
+      [`GET ${T}/sites/s1/events.csv`]: () => { if (refuse) { refuse = false; return new Response(JSON.stringify({ detail: { code: 'too_many', detail: '60,000 events: choose a shorter period' } }), { status: 422 }) } return new Response('a,b') } })
+    await user.click(await screen.findByRole('button', { name: 'Export' }))
+    const dialog = screen.getByRole('dialog', { name: 'Export events of Main office' })
+    for (const [label, value] of [['From', '2026-12-01'], ['To', '2026-12-21']]) { await user.clear(within(dialog).getByLabelText(label)); await user.type(within(dialog).getByLabelText(label), value) }
+    await within(dialog).findByRole('option', { name: 'Back door' })
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }))
+    expect(await within(dialog).findByText('60,000 events: choose a shorter period')).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Door'), 'd1')
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(calls.pop()?.path).toBe(`${T}/sites/s1/events.csv?from=2026-12-01&to=2026-12-21&door_id=d1`)
+    expect(made).toHaveBeenCalled()
+    expect(click).toHaveBeenCalled()
+    click.mockRestore()
+  })
+
+  it('says who can open a door now, and when that is not the whole story', async () => {
+    const user = userEvent.setup()
+    const who = { door: 'Back door', at: '2026-12-22T19:05:00Z', unlocked: true, locked_down: true, behind: true,
+      people: [{ id: 'h1', name: 'Ann', groups: ['Staff', 'Guards'], cards: 2, pins: 1 }, { id: 'h2', name: 'Bob', groups: ['Staff'], cards: 1, pins: 0 }] }
+    app('/doors', { [`GET ${T}/sites/s1/doors`]: [DOOR], [`GET ${T}/sites/s1/schedules`]: [], [`GET ${T}/sites/s1/lockdowns`]: [], [`GET ${T}/sites/s1/intercoms`]: [],
+      [`GET ${T}/sites/s1/commissioning`]: { jurisdiction: 'ZZ', required_license: {}, lock_types: {}, special_locking: {}, doors: [] }, [`GET ${T}/sites/s1/doors/d1/who`]: who })
+    await user.click(await screen.findByRole('button', { name: 'Who can open it' }))
+    const dialog = screen.getByRole('dialog', { name: 'Who can open Back door now' })
+    expect(await within(dialog).findByText('Staff, Guards')).toBeInTheDocument()
+    expect(within(dialog).getByText('2 cards, PIN')).toBeInTheDocument()
+    expect(within(dialog).getByText('1 card')).toBeInTheDocument()
+    expect(within(dialog).getByText(/2 people/)).toBeInTheDocument()
+    for (const t of [/anybody can open it/, /locked down: no card/, /may still get in/]) expect(within(dialog).getByText(t)).toBeInTheDocument()
+  })
+})

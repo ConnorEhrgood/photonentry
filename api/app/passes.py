@@ -55,9 +55,19 @@ def _holder(h: Cardholder, group: str, creds: List[Credential]) -> Dict[str, Any
 
 
 def republish(db: Session, site: Site, by: uuid.UUID, now: datetime) -> List[Dict[str, Any]]:
-    """The site as last published, with today's passes and today's commissioned doors; stored for each controller whose settings changed.
-    Used by passes and by commissioning (signing or voiding a record). Raises PassError."""
+    """`current_document`, stored for each controller whose settings changed. Used by passes, by commissioning (signing or voiding a record) and by
+    removals. Raises PassError."""
     publishing.lock_site(db, site.id)               # before reading what was published (ENT-A-6)
+    doc = current_document(db, site, now)
+    try:
+        return publishing.store(db, site, SiteDocument.model_validate(doc), by)
+    except publishing.PublishError as e:
+        raise PassError("cannot_publish", f"The site's published settings cannot take the pass: {e.problems[0]}", 409)
+
+
+def current_document(db: Session, site: Site, now: datetime) -> Dict[str, Any]:
+    """What the site's doors are meant to have at this moment: the site as last published, with today's passes and today's commissioned doors.
+    Raises PassError when it was never published."""
     snap = db.get(SitePublication, site.id)
     if snap is None:
         raise PassError("not_published", "This site has never been published: an admin publishes it once, then passes can be issued", 409)
@@ -80,10 +90,7 @@ def republish(db: Session, site: Site, by: uuid.UUID, now: datetime) -> List[Dic
     published_doors = {d["id"] for d in doc.get("doors", [])}
     doc["commissioned_doors"] = [d for d in in_service(db, db.execute(select(Door).where(Door.site_id == site.id)).scalars().all())
                                  if d in published_doors]
-    try:
-        return publishing.store(db, site, SiteDocument.model_validate(doc), by)
-    except publishing.PublishError as e:
-        raise PassError("cannot_publish", f"The site's published settings cannot take the pass: {e.problems[0]}", 409)
+    return doc
 
 
 def _credential(db: Session, tenant_id: uuid.UUID, holder: Cardholder, kind: str, rnd: Random, valid_from: datetime, valid_to: datetime) -> Credential:

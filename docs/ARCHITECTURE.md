@@ -457,7 +457,14 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 - **Kept, append-only:** door events and every configuration change (who changed which cardholder, credential, group, schedule, door or
   lockdown, before and after).
 - The app's database role has INSERT and SELECT only on audit tables; a test fails if it has more.
-- **Exports:** CSV or PDF per door, cardholder or period, and a report of "who can open this door right now".
+- **Built (2026-12-23, audit ENT-16):** the door's and the person's names are stored with each event as it arrives, so renaming or removing somebody
+  does not change what the log says; nobody's login can change an event, the system's included. **Export:** Events, "Export": every event of a
+  period (whole days at the site, at most 366 days and 50,000 events) as CSV, for one door if asked (one person through the API), with each
+  event's number at its controller; recorded in the audit trail. **Report:** Doors, "Who can open it": who can open that door at this moment by
+  card or PIN, from what its controller was sent (`app/who.py`).
+- **Not built:** PDF, and a copy of the log outside the database other than the nightly backup.
+- **Open (Connor, ENT-A-10):** how long events are kept. Until he decides they are kept for good (the demo organization's 45 days), and so are the
+  names in them.
 
 ### 7.5 Privacy
 

@@ -140,6 +140,18 @@ export interface Applied {
   holidays_added: number
 }
 
+/** Who can open a door at this moment (api/app/who.py): from what the doors were sent, never from drafts. */
+export interface WhoCanOpen {
+  door: string
+  at: string
+  people: { id: string; name: string; groups: string[]; cards: number; pins: number }[]
+  /** Its schedule holds it unlocked: anybody can open it. */
+  unlocked: boolean
+  locked_down: boolean
+  /** Its controller has not taken the newest settings: somebody who is not listed may still get in. */
+  behind: boolean
+}
+
 /** Something at a site that needs a person (api/app/alerts.py); the site's admins are mailed about it too. */
 export interface Alert { id: string; site_id: string; kind: string; severity: 'warning' | 'critical'; title: string; detail: string; since: string }
 

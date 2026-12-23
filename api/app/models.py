@@ -186,7 +186,20 @@ class DoorEvent(Base):
     source: Mapped[Dict[str, str]] = mapped_column(JSONB, default=dict)
     data: Mapped[Dict[str, str]] = mapped_column(JSONB, default=dict)
     ref: Mapped[str] = mapped_column(String(64), default="")
+    door_name: Mapped[str] = mapped_column(String(64), default="")            # the door's name when it arrived ("": no door of ours, or from before 0024)
     __table_args__ = (Index("ix_door_event_site_time", "site_id", "occurred_at"),)
+
+
+class DoorEventPerson(Base):
+    """Who a door event is about, by the name they had when it arrived: the log keeps saying it when somebody is renamed or removed. Apart from the
+    event because not everybody who sees events sees names (operators and up; never the PhotonConsole feed)."""
+    __tablename__ = "door_event_person"
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    cardholder_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    name: Mapped[str] = mapped_column(String(128))
 
 
 class DoorState(Base):

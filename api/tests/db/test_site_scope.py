@@ -176,6 +176,8 @@ WALK = {
     ("POST", T + "/doors/{door_id}/action"): ({}, NO),
     ("GET", T + "/commands/{command_id}"): (None, OK),
     ("GET", S + "/events"): (None, OK),
+    ("GET", S + "/events.csv"): (None, OK),
+    ("GET", S + "/doors/{door_id}/who"): (None, NO),       # names: operators and up
     ("GET", T + "/audit"): (None, NO),
     ("POST", S + "/lockdown"): ({"on": True, "reason": "Drill"}, NO),
     ("GET", S + "/lockdowns"): (None, OK),
@@ -256,7 +258,8 @@ def test_every_organization_route_with_a_mixed_grant(client, world, link, two_si
 
     wrong = []
     for (method, path), (body, expected) in WALK.items():
-        r = client.request(method, fill(path), headers=auth("a-mixed"), json=fill(body))
+        r = client.request(method, fill(path), headers=auth("a-mixed"), json=fill(body),
+                           params={"from": "2026-12-01", "to": "2026-12-02"} if path.endswith(".csv") else None)
         ok = r.status_code < 300 if expected == OK else r.status_code in (403, 404)
         if not ok:
             wrong.append(f"{method} {path}: {r.status_code} {r.text[:200]}")

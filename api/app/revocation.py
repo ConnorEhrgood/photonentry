@@ -255,7 +255,7 @@ def doors_behind(db: Session, site_ids: Iterable[uuid.UUID], now: datetime) -> L
     for d in db.execute(select(Door).where(Door.controller_id.in_(late)).order_by(Door.name)).scalars():
         seen = late[d.controller_id].last_seen
         offline = seen is not None and now - seen > OFFLINE_AFTER
-        out.append({"door": d.name, "site_id": str(d.site_id), "offline_since": seen.isoformat() if offline else None})
+        out.append({"door_id": str(d.id), "door": d.name, "site_id": str(d.site_id), "offline_since": seen.isoformat() if offline else None})
     return out
 
 

@@ -26,11 +26,11 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app import crypto
+from app import crypto, doorindex
 from app.link.protocol import Command, Event, Inventory
 from app.link.store import CLAIM_TTL_S, COMMAND_TTL_S, MAX_PENDING, REDELIVER_S, Ambiguous, Controller, Full, NotFound, StoredCommand
 from app.models import Controller as ControllerRow
-from app.models import DoorEvent, DoorState, LinkCommand, SettingsVersion
+from app.models import Cardholder, DoorEvent, DoorEventPerson, DoorState, LinkCommand, SettingsVersion
 
 log = logging.getLogger("photonentry.link")
 CHANNEL = "entry_link"
@@ -206,19 +206,27 @@ class PgStore:
             row = self._row(db, controller_id, lock=True)
             ack = row.ack_seq
             states: Dict[Tuple[str, str], Event] = {}
+            # Names as they are now, kept with the event: the log is evidence (audit 2026-12-22, ENT-16).
+            index = doorindex.for_controllers(db, [row]) if events else None
+            who = {h for h in (doorindex.cardholder_id(e.data) for e in events) if h is not None}
+            names = {h.id: h.name for h in db.execute(select(Cardholder).where(Cardholder.id.in_(who), Cardholder.tenant_id == row.tenant_id)).scalars()} if who else {}
             for e in sorted(events, key=lambda e: e.seq):
                 if e.seq <= ack:
                     continue
                 if e.seq != ack + 1:
                     break
+                door = index.door_of(row.id, e.source)
                 db.add(DoorEvent(controller_id=row.id, seq=e.seq, tenant_id=row.tenant_id, site_id=row.site_id, occurred_at=e.occurred_at,
-                                 received_at=now, topic=e.topic, source=e.source, data=e.data, ref=e.ref))
+                                 received_at=now, topic=e.topic, source=e.source, data=e.data, ref=e.ref, door_name=door.name if door is not None else ""))
+                person = doorindex.cardholder_id(e.data)
+                if person in names:
+                    db.add(DoorEventPerson(controller_id=row.id, seq=e.seq, tenant_id=row.tenant_id, site_id=row.site_id, cardholder_id=person, name=names[person]))
                 if e.topic in DOOR_STATES and e.source.get("DoorToken"):
                     states[(e.source["DoorToken"][:64], e.topic)] = e           # in order: the last one stands
                 ack = e.seq
-            for (door, topic), e in states.items():
+            for (token, topic), e in states.items():
                 values = {"tenant_id": row.tenant_id, "site_id": row.site_id, "data": e.data, "seq": e.seq, "occurred_at": e.occurred_at}
-                db.execute(insert(DoorState).values(controller_id=row.id, door=door, topic=topic, **values)
+                db.execute(insert(DoorState).values(controller_id=row.id, door=token, topic=topic, **values)
                            .on_conflict_do_update(index_elements=["controller_id", "door", "topic"], set_=values))
             row.ack_seq = ack
             db.commit()

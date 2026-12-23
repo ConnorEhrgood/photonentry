@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { Alert, Controller, Door, DoorCommissioning, Lockdown, Schedule, SiteCommissioning } from '../api/types'
+import type { Alert, Controller, Door, DoorCommissioning, Lockdown, Schedule, Site, SiteCommissioning, WhoCanOpen } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { SitePicker, useSite, useSites } from '../components/sites'
-import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
+import { ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
 import { ago, siteTime } from '../lib/format'
 import { outcome } from '../lib/command'
 import { useLoad } from '../lib/useLoad'
@@ -99,6 +99,7 @@ export function DoorsPage() {
   const commissioning = useLoad(() => (site ? api.get<SiteCommissioning>(`/tenants/${t}/sites/${site.id}/commissioning`) : Promise.resolve(null)), [api, t, site?.id])
   const [dialog, setDialog] = useState<'start' | 'end' | null>(null)
   const [opened, setOpened] = useState<{ d: DoorCommissioning; sign: boolean } | null>(null)
+  const [whoOf, setWhoOf] = useState<Door | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   if (sites.error || doors.error) return <ErrorText>{sites.error || doors.error}</ErrorText>
@@ -139,6 +140,7 @@ export function DoorsPage() {
             }} />
         : <RecordDialog base={`/tenants/${t}/sites/${site.id}`} d={opened.d} choices={commissioning.data} canVoid={can('entry.config.manage')}
             onClose={() => setOpened(null)} onChanged={commissioning.reload} />)}
+      {whoOf && site && <WhoDialog base={`/tenants/${t}/sites/${site.id}`} site={site} door={whoOf} onClose={() => setWhoOf(null)} />}
       {dialog && site && <LockdownDialog base={`/tenants/${t}/sites/${site.id}`} siteName={site.name} doors={doors.data} ending={dialog === 'end'}
         onClose={() => setDialog(null)} onDone={lockdowns.reload} />}
       {doors.data.length === 0 ? (
@@ -165,7 +167,7 @@ export function DoorsPage() {
                         onClick={() => setOpened({ d: c, sign })}><CommissioningBadge d={c} /></button>
                     )
                   })()}</td>
-                  <td data-label="">{lockedDown.has(d.id) ? <span className="ph-hint">Locked down</span> : can('entry.door.unlock') && (
+                  <td data-label="">{can('entry.cardholders.view') && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => setWhoOf(d)}>Who can open it</button>}{' '}{lockedDown.has(d.id) ? <span className="ph-hint">Locked down</span> : can('entry.door.unlock') && (
                     <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void open(d)}>
                       Open now
                     </button>
@@ -178,5 +180,35 @@ export function DoorsPage() {
       )}
       {can('entry.config.manage') && site && doors.data.length > 0 && <IntercomsSection base={`/tenants/${t}/sites/${site.id}`} doors={doors.data} />}
     </>
+  )
+}
+
+/** Who can open the door at this moment, from what its controller was sent (audit ENT-16). */
+function WhoDialog({ base, site, door, onClose }: { base: string; site: Site; door: Door; onClose: () => void }) {
+  const { api } = useAuth()
+  const who = useLoad(() => api.get<WhoCanOpen>(`${base}/doors/${door.id}/who`), [api, base, door.id])
+  const w = who.data
+  return (
+    <Modal title={`Who can open ${door.name} now`} onClose={onClose} wide>
+      <ErrorText>{who.error}</ErrorText>
+      {!w ? !who.error && <Loading what="the list" /> : (
+        <>
+          <p className="ph-hint">At {siteTime(w.at, site.timezone)}, by card or PIN. {w.people.length} {w.people.length === 1 ? 'person' : 'people'}. Whoever may open doors from this app is not listed.</p>
+          {w.unlocked && <p className="ph-banner ph-banner-warning" role="status">Its schedule holds this door unlocked now: anybody can open it.</p>}
+          {w.locked_down && <p className="ph-banner ph-banner-error" role="status">This door is locked down: no card or PIN opens it until the lockdown ends.</p>}
+          {w.behind && <p className="ph-banner ph-banner-warning" role="status">Its controller has not taken the newest settings yet: somebody who is not listed may still get in.</p>}
+          {w.people.length > 0 && (
+            <div className="ph-table-wrap"><table className="ph-table pe-table">
+              <thead><tr><th>Name</th><th>Through</th><th>With</th></tr></thead>
+              <tbody>{w.people.map((p) => (
+                <tr key={p.id}><td className="pe-who" data-label="Name">{p.name}</td><td data-label="Through">{p.groups.join(', ')}</td>
+                  <td data-label="With">{[p.cards ? `${p.cards} card${p.cards === 1 ? '' : 's'}` : '', p.pins ? 'PIN' : ''].filter(Boolean).join(', ')}</td></tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </>
+      )}
+      <div className="ph-modal-footer"><button className="ph-btn" onClick={onClose}>Close</button></div>
+    </Modal>
   )
 }
