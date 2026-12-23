@@ -187,7 +187,7 @@ def export_events(site_id: uuid.UUID, first: date = Query(alias="from"), last: d
 @router.get("/sites/{site_id}/doors/{door_id}/who")
 def who_can_open(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Who can open this door right now (app/who.py): from what the doors were sent, never from drafts. `behind`: the door's controller has not taken
-    the newest of it, so somebody who is not listed may still get in."""
+    the newest of it, or could not be sent it yet, so somebody who is not listed may still get in. `locked_down`: the door has confirmed it."""
     site = site_of(db, ctx, site_id, "entry.cardholders.view")
     d = db.get(Door, door_id)
     if d is None or d.site_id != site.id:
@@ -198,9 +198,12 @@ def who_can_open(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tena
             doc = SiteDocument.model_validate(passes.current_document(s, s.get(Site, site.id), now))
         except passes.PassError:
             raise problem({"code": "not_published", "detail": "This site has never been published: its doors have no settings from here"}, 409)
-    locked = any(str(d.id) in lk.door_ids for lk in db.execute(select(Lockdown).where(Lockdown.site_id == site.id, Lockdown.ended_at.is_(None))).scalars())
+    from app.routes.lockdown import view as lockdown_view
+    active = db.execute(select(Lockdown).where(Lockdown.site_id == site.id, Lockdown.ended_at.is_(None))).scalars()
+    locked = any(x["door_id"] == str(d.id) and x["state"] == "done" for lk in active for x in lockdown_view(db, lk)["doors"])
+    behind = revocation.site_state(db, [site.id])[site.id] == "waiting" or any(b["door_id"] == str(d.id) for b in revocation.doors_behind(db, [site.id], now))
     return {"door": d.name, "at": now.isoformat(), "people": who.can_open(doc, str(d.id), now), "unlocked": who.unlocked(doc, str(d.id), now),
-            "locked_down": locked, "behind": any(b["door_id"] == str(d.id) for b in revocation.doors_behind(db, [site.id], now))}
+            "locked_down": locked, "behind": behind}
 
 
 @router.get("/audit")

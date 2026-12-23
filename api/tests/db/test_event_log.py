@@ -12,7 +12,7 @@ from sqlalchemy.exc import ProgrammingError
 
 from app.db import SystemSession, owner_engine
 from app.link.protocol import Event
-from app.models import AuditLog, DoorEvent, DoorEventPerson
+from app.models import AuditLog, DoorEvent, DoorEventPerson, PendingRepublish
 from app.routes import actions
 from tests.db.conftest import as_person, auth
 from tests.db.test_routes import add_holder, setup_site
@@ -114,7 +114,15 @@ def test_who_can_open_a_door_right_now(client, world, link, db, monkeypatch, sit
     monkeypatch.setattr(actions, "utcnow", lambda: datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc))      # Sunday
     assert client.get(url, headers=auth("a-op")).json()["people"] == []
     client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("a-op"), json={"on": True, "reason": "Drill"})
+    assert client.get(url, headers=auth("a-op")).json()["locked_down"] is False                # asked for, not confirmed: cards may still work there
+    db.execute(text("UPDATE link_command SET done = true, ok = true"))
+    db.commit()
     assert client.get(url, headers=auth("a-op")).json()["locked_down"] is True
+    # A removal that could not be sent to a controller yet: whoever it took off the list may still get in.
+    assert client.get(url, headers=auth("a-op")).json()["behind"] is False
+    db.add(PendingRepublish(site_id=uuid.UUID(world.a1), tenant_id=uuid.UUID(world.a), since=datetime.now(timezone.utc), error="no doors reported"))
+    db.commit()
+    assert client.get(url, headers=auth("a-op")).json()["behind"] is True
     assert client.get(url, headers=auth("a-viewer")).status_code == 403
     assert client.get(url.replace(site["side"], str(uuid.uuid4())), headers=auth("a-op")).status_code == 404
     annex = setup_site(client, world, link, site=world.a2, code="WXYZ-2345")
