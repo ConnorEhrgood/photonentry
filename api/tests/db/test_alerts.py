@@ -209,6 +209,7 @@ def test_a_forced_door_is_told_even_when_it_closes_at_once(client, world, link, 
     assert check(NOW + 17 * MIN) == 1
     # A controller that was cut off for days brings old news: kept as events, no alert.
     report(link, site, "Door/State/DoorAlarm", at=NOW - timedelta(days=3), source={"DoorToken": "door2"}, State="DoorForcedOpen")
+    report(link, site, "Door/State/DoorAlarm", at=NOW - timedelta(days=3) + MIN, source={"DoorToken": "door2"}, State="Normal")
     report(link, site, "Door/State/DoorAlarm", at=NOW + 18 * MIN, source={"DoorToken": "door9"}, State="DoorForcedOpen")     # no door of ours
     assert check(NOW + 18 * MIN) == 0
 

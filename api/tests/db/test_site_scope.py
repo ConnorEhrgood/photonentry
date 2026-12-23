@@ -50,13 +50,13 @@ def test_a_site_limited_admin_changes_only_cardholders_of_their_own_sites(client
     assert {c["name"] for c in client.get(base, headers=me).json()} == {"at-a1", "at-both", "no-group"}
     for method, path, body in (("GET", "", None), ("PATCH", "", {"person_id": pid}), ("PATCH", "", {"email": "a-admin-s1@example.com"}),
                                ("PATCH", "", {"suspended": True}), ("DELETE", "", None), ("PUT", "/groups", {"group_ids": []}),
-                               ("GET", "/credentials", None), ("POST", "/credentials", {"kind": "pin", "pin": "424242"}),
+                               ("GET", "/credentials", None), ("POST", "/credentials", {"kind": "pin", "pin": "424248"}),
                                ("PATCH", f"/credentials/{cs['at-a2']}", {"enabled": False}), ("DELETE", f"/credentials/{cs['at-a2']}", None)):
         r = client.request(method, f"{base}/{hs['at-a2']}{path}", headers=me, json=body)
         assert r.status_code == 404, (method, path, r.status_code, r.text)
     # Seen (they share a1) but not theirs to change: the cardholder also opens a2's doors.
     for method, path, body in (("PATCH", "", {"person_id": pid}), ("PATCH", "", {"valid_to": "2030-01-01T00:00:00Z"}), ("DELETE", "", None),
-                               ("POST", "/credentials", {"kind": "pin", "pin": "424242"}),
+                               ("POST", "/credentials", {"kind": "pin", "pin": "424248"}),
                                ("PATCH", f"/credentials/{cs['at-both']}", {"enabled": True}), ("DELETE", f"/credentials/{cs['at-both']}", None)):
         r = client.request(method, f"{base}/{hs['at-both']}{path}", headers=me, json=body)
         assert r.status_code == 403, (method, path, r.status_code, r.text)
