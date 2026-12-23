@@ -88,5 +88,8 @@ between a priority-level design and no responders on the VAPIX track.
    says `Accessed`. Does a card work in between? A second `tdc:LockDownDoor`, and a second release: a fault, or ignored?
 8. Release a door that has an unlock schedule, once while the schedule is active and once after it ended during the lockdown: which mode follows
    by itself? (`entry-link` sets it by `axsch:ScheduleActive`: check that it ends unlocked in the first case and locked in the second.)
-9. While a door is `Unlocked` by its door schedule: `tdc:LockDoor`, then clear `DoorConfiguration.DoorScheduleConfiguration`. Does it stay
+9. **Restart and power cut during a lockdown:** is the door still `LockedDown`? If not, what is it until the app runs, and how long is that?
+   (`entry-link` locks it down again at its start.) The same with an unlock schedule that is active.
+10. Settings that arrive during a lockdown (`axtdc:SetDoor`, `axtdc:SetDoorConfiguration`, `axsch:SetSchedule`): does the door stay `LockedDown`?
+11. While a door is `Unlocked` by its door schedule: `tdc:LockDoor`, then clear `DoorConfiguration.DoorScheduleConfiguration`. Does it stay
    locked? Does setting the door configuration click the relay or change another door?

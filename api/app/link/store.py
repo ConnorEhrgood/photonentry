@@ -25,6 +25,7 @@ from app.link.protocol import Command, Event, Inventory
 
 CLAIM_TTL_S = 24 * 3600
 REDELIVER_S = 10
+# "lock" and "unlock" live equally long, and so do "lockdown" and its release: entry-link tells the newer of two by when they expire.
 COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300, "override_access": 15}
 
 

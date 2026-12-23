@@ -43,6 +43,12 @@ def ev(seq):
     return Event(seq=seq, occurred_at=T0, topic="tns1:Door/State/DoorPhysicalState", source={"DoorToken": "d1"}, data={"State": "Open"})
 
 
+def test_orders_that_undo_each_other_live_equally_long():
+    """entry-link tells the newer of two by when they expire (acap/entry-link/app/link.c `superseded`)."""
+    ttl = store_module.COMMAND_TTL_S
+    assert ttl["lock"] == ttl["unlock"] and ttl["lockdown"] == ttl["lockdown_release"]
+
+
 def test_hello_records_a_pending_controller_and_refreshes_it(store):
     c = store.hello("k1", b"p" * 32, "ABCD-EFGH", DEVICE, T0)
     assert c.state == "pending" and c.claim_code == "ABCD-EFGH"

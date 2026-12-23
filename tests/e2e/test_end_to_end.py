@@ -99,8 +99,8 @@ def world(binary, tmp_path):
                ENTRY_LINK_MODEL="AXIS A1610", ENTRY_LINK_SERIAL=MAC.upper(), ENTRY_LINK_FIRMWARE="12.6.1", ENTRY_LINK_EVENT_POLL_MS="100")
     procs = []
 
-    def start_link():
-        p = subprocess.Popen([binary], env=env, stdout=log, stderr=log)
+    def start_link(**more):
+        p = subprocess.Popen([binary], env={**env, **more}, stdout=log, stderr=log)
         procs.append(p)
         return p
 
@@ -253,9 +253,9 @@ def send(w, cid, settings):
     until(lambda: w.cloud.store.get(cid).applied_version == version, f"settings version {version} applied")
 
 
-def carry_out(w, cid, kind, door):
+def carry_out(w, cid, kind, door, timeout=15.0):
     cmd = w.cloud.store.command(cid, kind, door, "Jane", datetime.now(timezone.utc))
-    until(lambda: w.cloud.store.command_state(cmd.id).done, f"the {kind} command")
+    until(lambda: w.cloud.store.command_state(cmd.id).done, f"the {kind} command", timeout)
     return w.cloud.store.command_state(cmd.id)
 
 
@@ -337,7 +337,7 @@ def test_the_emergency_override_opens_a_locked_down_door_once_and_locks_it_down_
     assert mode(w, DOOR1) == "Accessed"                                              # not cut short
     walk_through(w, DOOR1)
     until(lambda: mode(w, DOOR1) == "LockedDown", "the lockdown after the opening")
-    assert json.loads((w.state / "state.json").read_text())["overrides"] == []
+    until(lambda: json.loads((w.state / "state.json").read_text())["overrides"] == [], "entry-link to note that the opening is over")
     # Released while the door is open for the override: it is not locked down again.
     assert carry_out(w, cid, "override_access", DOOR1).ok
     assert carry_out(w, cid, "lockdown_release", DOOR1).ok
@@ -357,6 +357,88 @@ def test_a_restart_during_the_emergency_override_locks_the_door_down_again(world
     w.cloud.stop()                                                                     # not needed for it
     w.proc = w.start_link()
     until(lambda: mode(w, DOOR2) == "LockedDown", "the lockdown after the restart")
+
+
+def test_a_door_released_at_the_moment_its_schedule_ends_does_not_stand_open(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    act, ended = w.device.door_action, []
+
+    def late(door, action):
+        if action == "Unlock" and not ended:                                           # the schedule ends, and locks the door, just before entry-link unlocks it
+            ended.append(door)
+            at(w, "2026-11-16 20:00")
+            w.device.tick()
+        act(door, action)
+    w.device.door_action = late
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok and ended == [DOOR1]
+    assert mode(w, DOOR1) == "Locked"
+
+
+def lost(w, cid, kind, door):
+    """A command whose answer is lost on its way to the controller: handed out, and handed out again ten seconds later."""
+    real = w.cloud.store.due_commands
+    w.cloud.store.due_commands = lambda c, now: []
+    cmd = w.cloud.store.command(cid, kind, door, "Jane", datetime.now(timezone.utc))
+    assert cmd.id in {c.id for c in real(cid, datetime.now(timezone.utc))}
+    w.cloud.store.due_commands = real
+    time.sleep(1.1)                                                                    # what is asked for next is a second newer
+    return cmd
+
+
+@pytest.mark.parametrize("old, new", [("lockdown", "lockdown_release"), ("lockdown_release", "lockdown"), ("unlock", "lock")])
+def test_an_old_order_that_arrives_after_a_newer_one_is_not_carried_out(world, old, new):
+    """Before, a lost "lock down" came again after the release and locked the door down for good, with no lockdown on; a lost release opened a door in
+    the middle of the next lockdown; and a lost "unlock" unlocked the door that somebody had just locked."""
+    w = world
+    cid = claim(w)
+    cmd = lost(w, cid, old, DOOR2)
+    assert carry_out(w, cid, new, DOOR2).ok
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the old order to come again", timeout=25)
+    got = w.cloud.store.command_state(cmd.id)
+    assert (got.ok, got.error) == (False, "a newer command was carried out before it arrived")
+    assert mode(w, DOOR2) == ("LockedDown" if new == "lockdown" else "Locked")
+
+
+def test_an_override_that_arrives_after_the_lockdown_does_not_lock_the_door_down(world):
+    w = world
+    cid = claim(w)
+    assert carry_out(w, cid, "lockdown", DOOR2).ok
+    cmd = lost(w, cid, "override_access", DOOR2)
+    assert carry_out(w, cid, "lockdown_release", DOOR2).ok
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the override to come again", timeout=25)
+    walk_through(w, DOOR2)
+    time.sleep(0.5)
+    assert mode(w, DOOR2) == "Locked"
+
+
+def test_a_restarted_controller_locks_its_doors_down_again(world):
+    """Axis does not say whether a lockdown outlives a restart. Without it the door would follow its unlock schedule in the middle of an incident, while
+    the app says that the lockdown is confirmed."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+
+    def restart():
+        w.proc.kill()
+        w.proc.wait(5)
+        with w.device.lock:
+            w.device.runtime[DOOR1].sticky = w.device.runtime[DOOR1].schedule_state = None
+        assert mode(w, DOOR1) == "Unlocked"
+        w.proc = w.start_link()
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    w.cloud.stop()                                                                     # not needed for it
+    restart()
+    until(lambda: mode(w, DOOR1) == "LockedDown", "the lockdown after the restart")
+    w.cloud.start()
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    restart()                                                                          # and a lockdown that ended stays ended
+    time.sleep(1)
+    assert mode(w, DOOR1) == "Unlocked"
 
 
 def test_a_door_locks_even_when_its_other_settings_are_refused(world):
@@ -576,7 +658,10 @@ def test_a_command_is_timed_by_the_clouds_clock_not_the_controllers(world):
     w = world
     cid = claim(w)
     slow = lambda: datetime.now(timezone.utc) - timedelta(seconds=40)  # noqa: E731
+    w.proc.kill()
+    w.proc.wait(5)
     w.cloud.link.clock = slow
+    w.proc = w.start_link()
     until(lambda: health(w, cid).get("clock_ahead_s", 0) >= 39, "a sync by the cloud's clock")
     cmd = w.cloud.store.command(cid, "access", DOOR2, "Jane", slow())
     until(lambda: w.cloud.store.command_state(cmd.id).done, "the opening")
@@ -596,6 +681,55 @@ def test_a_late_command_is_refused_by_a_controller_whose_clock_is_slow(world):
     until(lambda: w.cloud.store.command_state(cmd.id).done, "the refusal")
     got = w.cloud.store.command_state(cmd.id)
     assert (got.ok, got.error, mode(w, DOOR2)) == (False, "expired before it arrived", "Locked")
+
+
+class SlowLine:
+    """A line to the cloud on which answers that carry a command hang for a while."""
+
+    def __init__(self, port: int, hold_s: float) -> None:
+        self.to, self.hold_s = port, hold_s
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                near, _ = self.server.accept()
+            except OSError:
+                return
+            far = socket.create_connection(("127.0.0.1", self.to))
+            threading.Thread(target=self._pump, args=(near, far, 0.0), daemon=True).start()
+            threading.Thread(target=self._pump, args=(far, near, self.hold_s), daemon=True).start()
+
+    @staticmethod
+    def _pump(a: socket.socket, b: socket.socket, hold_s: float) -> None:
+        try:
+            while True:
+                data = a.recv(65536)
+                if hold_s and b'"kind":"access"' in data:
+                    time.sleep(hold_s)
+                if not data:
+                    b.shutdown(socket.SHUT_WR)
+                    return
+                b.sendall(data)
+        except OSError:
+            pass
+
+
+def test_an_opening_that_hung_on_its_way_is_not_carried_out(world):
+    """An answer says when it was written, not when it arrives: an opening asked for 20 seconds ago would open a door that nobody stands at any more."""
+    w = world
+    cid = claim(w)
+    w.proc.kill()
+    w.proc.wait(5)
+    line = SlowLine(w.cloud.port, 20)
+    w.proc = w.start_link(ENTRY_LINK_CLOUD=f"http://127.0.0.1:{line.port}")
+    seen = w.cloud.store.get(cid).last_seen
+    until(lambda: w.cloud.store.get(cid).last_seen > seen, "a sync over the slow line")
+    got = carry_out(w, cid, "access", DOOR2, timeout=60)
+    assert (got.ok, got.error, mode(w, DOOR2)) == (False, "expired before it arrived", "Locked")
+    line.server.close()
 
 
 def test_nothing_is_written_while_nothing_happens(world):

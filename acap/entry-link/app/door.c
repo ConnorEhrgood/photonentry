@@ -105,7 +105,11 @@ static int end_lockdown(vapix *v, const char *door) {
 int door_release(vapix *v, const char *door) {
     if (end_lockdown(v, door) != 0) return -1;
     int open = open_by_schedule(v, door);
-    if (open > 0) return act(v, "tdc:UnlockDoor", door);
+    if (open > 0) {
+        if (act(v, "tdc:UnlockDoor", door) != 0) return -1;
+        open = open_by_schedule(v, door);    /* asked again: if it ended just now, its own "Lock" came first and the door would stand open */
+        if (open > 0) return 0;
+    }
     char why[sizeof v->fault];
     memcpy(why, v->fault, sizeof why);
     if (door_lock(v, door) != 0) return -1;
