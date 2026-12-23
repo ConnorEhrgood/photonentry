@@ -14,12 +14,13 @@ controller's own event token, so a duplicate from a controller's crash (contract
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import crypto
@@ -32,6 +33,7 @@ log = logging.getLogger("photonentry.guard")
 # Answers that mean "this event can never be taken" (its data), as opposed to "not now" (401, 403, 429, 5xx: stop and try again later).
 UNSENDABLE = frozenset({400, 409, 413, 422})
 BATCH = 200
+BUDGET_S = 10.0           # one pass over every organization
 CLIP = {"pre_s": 10, "post_s": 20}
 ALARM_KINDS = {"forced": "alarm", "held_open": "alarm", "tamper": "tamper"}
 ENDS = {"alarm_cleared": "alarm", "tamper_cleared": "tamper"}
@@ -94,8 +96,10 @@ class Result:
     stopped: Optional[str] = None
 
 
-def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batch: int = BATCH) -> Result:
-    """One pass for one organization. `db` is a system session; commits as it goes, so what Guard accepted is never offered again."""
+def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batch: int = BATCH,
+                   time_up: Callable[[], bool] = lambda: False) -> Result:
+    """One pass for one organization. `db` is a system session; commits as it goes, so what Guard accepted is never offered again: when the
+    `time_up`, the rest waits for the next pass."""
     out = Result()
     token = crypto.unseal(link.token_sealed)
     url = f"{settings.guard_api_url.rstrip('/')}/ingest/v1/events"
@@ -109,6 +113,8 @@ def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batc
         events = db.execute(select(DoorEvent).where(DoorEvent.controller_id == c.id, DoorEvent.seq > cursor.seq)
                             .order_by(DoorEvent.seq).limit(batch)).scalars().all()
         for e in events:
+            if time_up():
+                break
             door = index.door_of(c.id, e.source)
             msg = None
             if door is not None:
@@ -142,7 +148,7 @@ def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batc
                     db.execute(DoorAlarm.__table__.delete().where(DoorAlarm.door_id == door.id, DoorAlarm.kind == msg.closes))
             cursor.seq = e.seq
             db.commit()
-        if out.stopped:
+        if out.stopped or time_up():
             break
     link = db.get(GuardLink, link.tenant_id)
     if out.stopped:
@@ -155,9 +161,13 @@ def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batc
     return out
 
 
-def forward_all(db: Session, post: Post, now: datetime) -> List[Result]:
-    links = db.execute(select(GuardLink).where(GuardLink.enabled.is_(True))).scalars().all()
-    return [forward_tenant(db, link, post, now) for link in links]
+def forward_all(db: Session, post: Post, now: datetime, clock: Callable[[], float] = time.monotonic) -> List[Result]:
+    """One pass for every organization, at most BUDGET_S long (audit 2026-12-22, ENT-13): the same loop sends removals and lockdowns again, and a
+    slow Guard must not hold those up. The organization that was served longest ago goes first, so one with much to send cannot starve the others."""
+    end = clock() + BUDGET_S
+    links = db.execute(select(GuardLink).where(GuardLink.enabled.is_(True))
+                       .order_by(func.greatest(GuardLink.last_ok_at, GuardLink.last_error_at).nulls_first(), GuardLink.tenant_id)).scalars().all()
+    return [forward_tenant(db, link, post, now, time_up=lambda: clock() >= end) for link in links]
 
 
 def test_message(door_name: str = "") -> Dict[str, Any]:

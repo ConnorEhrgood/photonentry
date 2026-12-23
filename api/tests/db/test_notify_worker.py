@@ -10,6 +10,7 @@ from app.db import engine, owner_engine
 from app.models import SyncState, Tenant
 
 URL = "/directory/v1/notify"
+REAL_SLEEP = time.sleep
 
 
 def post(client, fake, **over):
@@ -23,6 +24,27 @@ def test_a_genuine_notice_triggers_a_pull(client, fake, db):
     assert r.status_code == 202 and r.json() == {}
     assert db.execute(select(Tenant.name)).scalars().all() == ["Cedar Works"]          # the background pull ran after the response
     assert db.get(SyncState, 1).cursor == fake.seq
+
+
+def test_a_pass_that_hangs_ends_the_worker(monkeypatch):
+    """ENT-13: Docker restarts a container that stops, not one that is only unhealthy."""
+    from app import worker
+    ended, passes = [], []
+    monkeypatch.setattr(worker.os, "_exit", ended.append)
+    monkeypatch.setattr(worker, "STUCK_S", 0.05)
+    monkeypatch.setattr(worker, "check_config", lambda: None)
+    monkeypatch.setattr(worker, "run_job", lambda what, job: None)
+
+    def tick(state):
+        passes.append(1)
+        if len(passes) == 2:
+            time.sleep(0.3)                                                     # this one hangs
+            raise KeyboardInterrupt
+    monkeypatch.setattr(worker, "tick", tick)
+    monkeypatch.setattr(worker.time, "sleep", lambda s: None if s == worker.TICK_S else REAL_SLEEP(s))
+    with pytest.raises(KeyboardInterrupt):
+        worker.main()
+    assert ended == [1]
 
 
 def test_a_notice_is_answered_before_the_pull_so_a_slow_directory_cannot_hold_it_up(client, fake):
