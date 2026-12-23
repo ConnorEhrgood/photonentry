@@ -140,7 +140,7 @@ def test_a_lockdown_is_sent_again_until_each_door_confirms_it_and_so_is_its_rele
     for c in r["commands"]:
         db.execute(text("UPDATE link_command SET expires_at = now() - interval '1 minute' WHERE id = :c"), {"c": c["id"]})
     db.commit()
-    assert route.resend(db, datetime.now(timezone.utc) + route.RELEASE_FOR) == 0     # a week on, it is no longer sent
+    assert route.resend(db, datetime.now(timezone.utc) + route.RELEASE_FOR) == 0     # 90 days on, it is no longer sent
     assert route.resend(db, datetime.now(timezone.utc)) == 2
     lock(client, world)
     assert route.resend(db, datetime.now(timezone.utc)) == 0
@@ -270,3 +270,111 @@ def test_a_refused_lockdown_is_sent_again_with_a_growing_wait(client, world, lin
     db.execute(text("UPDATE link_command SET done = true, ok = false WHERE NOT done"))
     db.commit()
     assert waits("lockdown_release") == 15
+
+
+def expire(db, *ids):
+    for i in ids:
+        db.execute(text("UPDATE link_command SET expires_at = now() - interval '1 minute' WHERE id = :c"), {"c": i})
+    db.commit()
+
+
+def test_a_sign_off_that_changes_during_a_lockdown_counts_at_once(client, world, link, db):
+    """ENT-1: the lockdown is sent again until the door confirms it, also after somebody recorded that people leave through the controller."""
+    from app.routes import lockdown as route
+    ids = setup_site(client, world, link)
+    first = lock(client, world).json()
+    now = datetime.now(timezone.utc)
+    done, late = link.store.due_commands(ids["controller"], now)
+    link.store.finish_command(ids["controller"], done.id, True, "")
+    expire(db, late.id)
+    exits(db, ids["front"], exit_path="controller")
+    exits(db, ids["side"], exit_path="controller")
+    assert route.resend(db, now) == 0
+    shown = client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json()[0]
+    # The one that confirmed is locked down, and says so; the other is left alone, and is not said to be on its way.
+    assert [(d["door"], d["state"]) for d in shown["doors"]] == [("Front door", "done")]
+    assert [(s["door"], s["why"]) for s in shown["skipped"]] == [("Side door", "exit_controller")]
+    assert lock(client, world, door_ids=[ids["side"]]).json()["detail"]["code"] == "cannot_lock_down"
+    # Corrected again: sent, by itself or when somebody asks. And both are released at the end, whatever became of them.
+    exits(db, ids["side"], exit_path="mechanical")
+    assert [c["kind"] for c in lock(client, world, door_ids=[ids["side"]]).json()["commands"]] == ["lockdown"]
+    expire(db, *(c.id for c in link.store.due_commands(ids["controller"], now)))
+    assert route.resend(db, now) == 1
+    shown = client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json()[0]
+    assert shown["skipped"] == [] and [d["state"] for d in shown["doors"]] == ["done", "sent"] and first["lockdown"]["id"] == shown["id"]
+    assert len(end(client, world).json()["commands"]) == 2
+
+
+def test_every_door_of_every_lockdown_is_released(client, world, link, db):
+    """Only the site's newest lockdown was released again, and nothing at all while another was on: a door of the one before stayed locked down."""
+    from app.routes import lockdown as route
+    ids = setup_site(client, world, link)
+    now = datetime.now(timezone.utc)
+
+    def confirm(ok=True):
+        for c in link.store.due_commands(ids["controller"], now):
+            link.store.finish_command(ids["controller"], c.id, ok, "" if ok else "Failure")
+
+    def banner():
+        return [(b["active"], b["releasing"]) for b in client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json()]
+    lock(client, world)
+    confirm()
+    old = end(client, world).json()["commands"]
+    expire(db, *(c["id"] for c in old))                                                      # neither release arrived
+    lock(client, world, door_ids=[ids["side"]])
+    confirm()
+    assert route.resend(db, now) == 1                                                       # the front door's: it is not in the new lockdown
+    due = link.store.due_commands(ids["controller"], now)
+    assert [(c.kind, c.door) for c in due] == [("lockdown_release", "door1")]
+    link.store.finish_command(ids["controller"], due[0].id, True, "")
+    end(client, world)
+    confirm()
+    assert banner() == [(False, True)]                                                      # the first still waits for the side door
+    assert route.resend(db, now) == 0
+    assert banner() == []                                                                   # which the second lockdown released
+
+
+def test_a_door_is_released_when_its_controller_is_back_after_a_week(client, world, link, db):
+    """Before, a release was given up after seven days and the banner went away: the door stayed locked down, and nobody was told."""
+    from app.routes import lockdown as route
+    ids = setup_site(client, world, link)
+    lock(client, world, door_ids=[ids["side"]])
+    c = end(client, world).json()["commands"][0]
+    expire(db, c["id"])
+    later = datetime.now(timezone.utc) + timedelta(days=9)
+    n = db.execute(select(LinkCommand)).scalars().all()
+    assert route.resend(db, later) == 0 and len(db.execute(select(LinkCommand)).scalars().all()) == len(n)      # nobody there to send it to
+    link.store.seen(ids["controller"], later, {})
+    db.expire_all()
+    assert route.resend(db, later) == 1
+    assert [c.kind for c in link.store.due_commands(ids["controller"], later)] == ["lockdown_release"]
+
+
+def test_a_door_that_is_not_released_yet_cannot_be_removed_or_replaced(client, world, link, db):
+    ids = setup_site(client, world, link)
+    h, base = auth("a-admin"), f"/tenants/{world.a}/sites/{world.a1}"
+    client.put(f"{base}/groups/{ids['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [ids["front"]], "schedule_id": ids["office"]}]})
+    lock(client, world, door_ids=[ids["side"]])
+    remove = f"{base}/doors/{ids['side']}"
+    assert client.delete(remove, headers=h).json()["detail"]["code"] == "door_locked_down"
+    # A controller that is said to be wiped: the app would go on showing its door as locked down.
+    ctl = f"/tenants/{world.a}/controllers/{ids['controller']}"
+    assert client.patch(ctl, headers=h, json={"in_service": False, "wiped": True}).json()["detail"]["code"] == "locked_down"
+    end(client, world)
+    assert client.delete(remove, headers=h).json()["detail"]["code"] == "door_locked_down"          # the release is on its way
+    # Wiped now: there is nothing left to release, so the banner goes and the door can be removed.
+    assert client.patch(ctl, headers=h, json={"in_service": False, "wiped": True}).json()["state"] == "disabled"
+    assert client.get(f"/tenants/{world.a}/lockdowns/active", headers=h).json() == []
+    assert client.delete(remove, headers=h).status_code == 204
+
+
+def test_a_confirmed_release_lets_the_door_go(client, world, link, db):
+    ids = setup_site(client, world, link)
+    h, base = auth("a-admin"), f"/tenants/{world.a}/sites/{world.a1}"
+    client.put(f"{base}/groups/{ids['staff']}", headers=h, json={"name": "Staff", "rules": [{"doors": [ids["front"]], "schedule_id": ids["office"]}]})
+    lock(client, world)
+    end(client, world)
+    for c in link.store.due_commands(ids["controller"], datetime.now(timezone.utc)):
+        link.store.finish_command(ids["controller"], c.id, True, "")
+    lock(client, world, door_ids=[ids["front"]])                                            # another door's lockdown is no reason to keep this one
+    assert client.delete(f"{base}/doors/{ids['side']}", headers=h).status_code == 204

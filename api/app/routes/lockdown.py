@@ -12,8 +12,11 @@ and who ended it and why.
 - The fire release is hardware and not PhotonEntry's (ARCHITECTURE §7.1).
 - **A lockdown is a state, not a one-shot command** (audit 2026-11-17, ENT-A-5): a command lives five minutes, so the worker sends a door's
   lockdown again while the lockdown is active and the door has not confirmed it (its controller was offline, out of service, or refused it),
-  and sends its release again until the door confirms that (`resend`). After a refusal it waits longer each time (`REFUSED_WAIT`). Until then the lockdown shows as `releasing` and stays on the banner. A door cannot be
-  removed during a lockdown, and remote unlocks of a locked-down door need the emergency override (app/routes/actions.py).
+  and sends its release again until the door confirms that (`resend`). After a refusal it waits longer each time (`REFUSED_WAIT`). Until then the
+  lockdown shows as `releasing` and stays on the banner. A door cannot be removed during a lockdown, or before it confirmed its release, and
+  remote unlocks of a locked-down door need the emergency override (app/routes/actions.py).
+- **A sign-off that changes during a lockdown counts at once** for a door that has not confirmed yet: it is not sent to a door that people might
+  not be able to leave through (any more), which is then listed as `skipped`.
 
 Responders who keep working during a lockdown, and a wired panic input on the controller, wait for the bench: Axis documents neither on the
 VAPIX track (sim/reference/AXIS-LOCKDOWN.md).
@@ -22,7 +25,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -43,7 +46,8 @@ from app.routes.tenants import PARTNER_LABEL
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
 LOCK = "entry.lockdown"
-RELEASE_FOR = timedelta(days=7)          # a release is sent again for a week at most (the banner shows it until then)
+RELEASE_FOR = timedelta(days=90)         # a release is sent again for this long at most (the banner shows it until then)
+SILENT = timedelta(minutes=2)            # to a controller not heard from for this long no release is sent: it goes when the controller is back
 RESENT_BY = "PhotonEntry (sent again)"
 REFUSED_WAIT = (15, 30, 60, 120, 300)    # seconds after the 1st, 2nd ... refusal by the controller, then every five minutes (audit ENT-7)
 
@@ -88,18 +92,37 @@ def view(db: Session, lk: Lockdown) -> Dict[str, Any]:
     by_door = dict(zip(lk.door_ids, lk.end_commands if ending else lk.start_commands))
     site = db.get(Site, lk.site_id)
     door_states = [{"door_id": d, "door": doors[d].name if d in doors else "(removed)", **state(by_door.get(d, ""))} for d in lk.door_ids]
+    left = {s["door_id"] for s in lk.skipped} - {d["door_id"] for d in door_states if d["state"] == "done"}
+    if lk.ended_at is None:                    # left alone since (its sign-off changed before it confirmed): only in `skipped`
+        door_states = [d for d in door_states if d["door_id"] not in left]
+    disabled = set(db.execute(select(Controller.id).where(Controller.site_id == lk.site_id, Controller.state == "disabled")).scalars())
+    out_of_service = {str(d.id) for d in doors.values() if d.controller_id in disabled}
     return {
         "id": str(lk.id), "site_id": str(lk.site_id), "site": site.name if site else "", "whole_site": lk.whole_site, "reason": lk.reason,
         "source": lk.source, "started_by": _who(lk.started_by_label, lk.started_by_source), "started_at": lk.started_at.isoformat(),
         "active": lk.ended_at is None, "ended_at": lk.ended_at.isoformat() if lk.ended_at else None,
         "ended_by": _who(lk.ended_by_label, lk.ended_by_source) if lk.ended_at else None, "end_reason": lk.end_reason or None,
-        # Ended, but a door has not confirmed its release yet: it may still be locked down at the controller.
-        "releasing": lk.ended_at is not None and any(d["state"] != "done" and d["door"] != "(removed)" for d in door_states),
+        # Ended, but a door has not confirmed its release yet: it may still be locked down at the controller (unless that is out of service, and
+        # so has nothing of ours any more).
+        "releasing": lk.ended_at is not None and any(d["state"] != "done" and d["door"] != "(removed)" and d["door_id"] not in out_of_service
+                                                     for d in door_states),
         "doors": door_states,
         # Asked for, but not locked down: the operator must know, and send someone.
         "skipped": [{"door_id": s["door_id"], "door": doors[s["door_id"]].name if s["door_id"] in doors else "(removed)", "why": s["why"],
-                     "detail": rules.LOCKDOWN_BLOCKS[s["why"]]} for s in lk.skipped],
+                     "detail": rules.LOCKDOWN_BLOCKS[s["why"]]} for s in lk.skipped if s["door_id"] in left],
     }
+
+
+def holds(db: Session, site_id: uuid.UUID, door_ids: Set[str], releasing: bool = True) -> bool:
+    """Whether one of these doors is locked down; or, with `releasing`, was and has not confirmed its release: something still has to reach it."""
+    since = utcnow() - RELEASE_FOR
+    for lk in db.execute(select(Lockdown).where(Lockdown.site_id == site_id, (Lockdown.ended_at.is_(None)) | (Lockdown.ended_at > since))).scalars():
+        if lk.ended_at is None:
+            if door_ids & set(lk.door_ids):
+                return True
+        elif releasing and any(d["door_id"] in door_ids and d["state"] != "done" for d in view(db, lk)["doors"]):
+            return True
+    return False
 
 
 def _split(db: Session, doors: List[Door]) -> Tuple[List[Door], List[Dict[str, str]]]:
@@ -157,7 +180,7 @@ def lockdown(site_id: uuid.UUID, body: LockdownIn, ctx: Ctx = Depends(tenant_ctx
     if not doors:
         raise problem({"code": "no_doors", "detail": f"{site.name} has no doors to lock down"})
     if active is not None:
-        doors = [d for d in doors if str(d.id) not in active.door_ids]
+        doors = [d for d in doors if str(d.id) not in active.door_ids or str(d.id) in {s["door_id"] for s in active.skipped}]
         if not doors:
             raise problem({"code": "already_locked_down", "detail": f"{site.name} is already locked down: end that lockdown first"}, 409)
     names = {str(d.id): d.name for d in doors}
@@ -169,9 +192,9 @@ def lockdown(site_id: uuid.UUID, body: LockdownIn, ctx: Ctx = Depends(tenant_ctx
     cmds = [_send(db, ctx, d, "lockdown") for d in doors]
     if active is not None:
         added = [str(d.id) for d in doors]
-        active.start_commands = active.start_commands + [c["id"] for c in cmds]
+        sent = {**dict(zip(active.door_ids, active.start_commands)), **dict(zip(added, (c["id"] for c in cmds)))}
+        active.door_ids, active.start_commands = list(sent), list(sent.values())
         active.skipped = [s for s in active.skipped if s["door_id"] not in names] + skipped
-        active.door_ids = active.door_ids + added
         active.whole_site = active.whole_site or body.door_ids is None
         log(db, ctx, "site.lockdown_add", site_id=site.id, target_type="site", target_id=site.id, reason=body.reason, lockdown=str(active.id), doors=added)
         db.commit()
@@ -219,21 +242,32 @@ def _wait_over(db: Session, c: LinkCommand, since: datetime, now: datetime) -> b
     return now >= c.created_at + timedelta(seconds=REFUSED_WAIT[min(max(tries, 1), len(REFUSED_WAIT)) - 1])
 
 
-def _again(db: Session, lk: Lockdown, sent: List[str], kind: str, since: datetime, now: datetime) -> List[str]:
+def _again(db: Session, lk: Lockdown, sent: List[str], kind: str, since: datetime, now: datetime, newer: Dict[str, str]) -> Tuple[List[str], int]:
     """`sent` with a new command for each door whose last one was never sent, expired unconfirmed or was refused, where its controller is in
-    service now."""
+    service now; and how many are new. `newer`: the doors that a newer lockdown has, with the release it sent them ("": it is still on), which
+    then counts for this one too."""
     doors = {str(d.id): d for d in db.execute(select(Door).where(Door.site_id == lk.site_id)).scalars()}
     cmds = {c.id: c for c in db.execute(select(LinkCommand).where(LinkCommand.id.in_([c for c in sent if c]))).scalars()}
-    out = list(sent) + [""] * (len(lk.door_ids) - len(sent))
+    out, n = list(sent) + [""] * (len(lk.door_ids) - len(sent)), 0
     for i, door_id in enumerate(lk.door_ids):
         door, cid = doors.get(door_id), out[i]
         c = cmds.get(cid)
         if door is None or (cid and (c is None or c.ok)):
             continue                                   # removed, or confirmed
+        if door_id in newer:
+            out[i] = newer[door_id] or cid
+            continue
         if c is not None and (not _wait_over(db, c, since, now) if c.done else c.expires_at > now):
             continue                                   # refused a moment ago, or still on its way
         ctl = db.get(Controller, door.controller_id)
         if ctl is None or ctl.state != "claimed":
+            continue
+        if kind == "lockdown":
+            left = _split(db, [door])[1]               # signed off otherwise since: people might not be able to leave
+            lk.skipped = [s for s in lk.skipped if s["door_id"] != door_id] + left
+            if left:
+                continue
+        elif ctl.last_seen is None or now - ctl.last_seen > SILENT:
             continue
         cmd = new_command(kind, door.controller_door, RESENT_BY, now)
         db.add(LinkCommand(id=cmd.id, tenant_id=lk.tenant_id, site_id=lk.site_id, controller_id=ctl.id, kind=kind, door=door.controller_door,
@@ -241,27 +275,23 @@ def _again(db: Session, lk: Lockdown, sent: List[str], kind: str, since: datetim
                            created_at=now))
         notify(db, ctl.id)
         out[i] = cmd.id
-    return out
+        n += 1
+    return out, n
 
 
 def resend(db: Session, now: datetime) -> int:
     """The worker (system session): an active lockdown is sent again to every door that has not confirmed it, and a lockdown that ended is
-    released again at every door that has not confirmed the release (for a week, and not while a newer lockdown holds the site). Returns how
-    many commands were sent."""
+    released again at every door that has not confirmed the release and is in no newer lockdown. Returns how many commands were sent."""
     sent = 0
+    newer: Dict[uuid.UUID, Dict[str, str]] = {}
     for lk in db.execute(select(Lockdown).where(Lockdown.ended_at.is_(None)).with_for_update()).scalars().all():
-        again = _again(db, lk, lk.start_commands, "lockdown", lk.started_at, now)
-        sent += sum(1 for a, b in zip(again, lk.start_commands + [""] * len(again)) if a != b)
-        lk.start_commands = again
-    locked = set(db.execute(select(Lockdown.site_id).where(Lockdown.ended_at.is_(None))).scalars())
-    newest: Dict[uuid.UUID, Lockdown] = {}
-    for lk in db.execute(select(Lockdown).where(Lockdown.ended_at > now - RELEASE_FOR).order_by(Lockdown.ended_at)).scalars().all():
-        newest[lk.site_id] = lk
-    for site_id, lk in newest.items():
-        if site_id in locked:
-            continue
-        again = _again(db, lk, lk.end_commands, "lockdown_release", lk.ended_at, now)
-        sent += sum(1 for a, b in zip(again, lk.end_commands + [""] * len(again)) if a != b)
-        lk.end_commands = again
+        lk.start_commands, n = _again(db, lk, lk.start_commands, "lockdown", lk.started_at, now, {})
+        newer[lk.site_id] = dict.fromkeys(lk.door_ids, "")
+        sent += n
+    for lk in db.execute(select(Lockdown).where(Lockdown.ended_at > now - RELEASE_FOR).order_by(Lockdown.ended_at.desc())).scalars().all():
+        doors = newer.setdefault(lk.site_id, {})
+        lk.end_commands, n = _again(db, lk, lk.end_commands, "lockdown_release", lk.ended_at, now, doors)
+        newer[lk.site_id] = {**dict(zip(lk.door_ids, lk.end_commands)), **doors}
+        sent += n
     db.commit()
     return sent

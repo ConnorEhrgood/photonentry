@@ -280,7 +280,7 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4 | All settings applied with no web-page visit |
 | H9 | QR visitor pass: a QR code with a credential number read by the Akuvox, passed by Wiegand, accepted by the Axis within its time window | Works offline (needs a QR-to-card model: S539, X915V2 or E16V2) |
 | H10 | Bench door: strike (fail-secure), maglock (fail-safe), lock power supply with fire-alarm input, REX, door contact, simulated fire relay | Fire release drops the maglock whatever the software says |
-| H12 | **Leaving during a lockdown** (sim/reference/AXIS-LOCKDOWN.md §3, 6 to 9): exit button on the controller's REX input, exit button that cuts the power, lever; strike and maglock; a lockdown and a release sent twice; the emergency override; an unlock schedule that ends during the lockdown | Written down per lock and exit type; no lockdown on any door where leaving failed |
+| H12 | **Leaving during a lockdown** (sim/reference/AXIS-LOCKDOWN.md §3, 6 to 11): exit button on the controller's REX input, exit button that cuts the power, lever; strike and maglock; a lockdown and a release sent twice; the emergency override; an unlock schedule that ends during the lockdown; a restart and a power cut during it | Written down per lock and exit type; no lockdown on any door where leaving failed |
 | H13 | **The clock** (sim/reference/AXIS-TIME.md): the factory time zone and time servers; the site's zone set by `entry-link`; both daylight-saving changes; a holiday; no time server; the clock wrong by 1, 5 and 60 minutes | Doors unlock at the site's hours; a wrong clock shows in the app within a minute |
 | H14 | **Taking away**: an unlock schedule, and a door, removed during open hours; a schedule still in use removed; a controller taken out of service | The door locks; cards are gone whatever the controller refuses |
 | H11 | UL Product iQ: A1210 and A1610 listings and their conditions; the -B variants | Written down |
@@ -580,7 +580,9 @@ Console offers **no door actions**: an automation must never open a door.
   - **It ends** only by a person with the capability, with a reason. Each door then follows its unlock schedule again.
   - **While it is on** (2026-12-22, ENT-7): a door that did not confirm is sent the command again, after a refusal with a growing wait (15 s to
     5 min). Starting it again adds the doors that are not in it. An owner's emergency override opens a locked-down door once: `entry-link`
-    releases it, opens it for its access time and locks it down again, also after a restart.
+    releases it, opens it for its access time and locks it down again, also after a restart. A controller that restarts gets its lockdown back
+    from `entry-link`. A sign-off that changes meanwhile counts: the command is not sent again to a door that people might not get out of.
+  - **After it,** each door's release is sent again until the door confirms it, for 90 days: a controller that was offline gets it when it is back.
   - **Built (2026-11-14):** the record (scope, reason, who started and ended it and why, each door's confirmation), `tdc:LockDownDoor` per door,
     the banner on every page, and (Connor, 2026-11-14) an email to the site's admins and operators when it starts and when it ends, sent by
     the worker so mail never delays a lockdown. **Waiting for the bench** (sim/reference/AXIS-LOCKDOWN.md): responders (Axis documents no way for some

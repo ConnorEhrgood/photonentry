@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.routes.lockdown import holds
 from app.db import get_db
 from app.deps import Ctx, tenant_ctx
 from app.document import Holiday, Rule, Window
@@ -123,6 +124,9 @@ def remove_door(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tenan
     for lk in db.execute(select(Lockdown).where(Lockdown.site_id == site.id, Lockdown.ended_at.is_(None))).scalars():
         if str(d.id) in lk.door_ids:                 # its release would have nowhere to go (audit ENT-A-5)
             raise problem({"code": "door_locked_down", "detail": "This door is locked down: end the lockdown first"}, 409)
+    c = db.get(Controller, d.controller_id)
+    if c is not None and c.state == "claimed" and holds(db, site.id, {str(d.id)}):       # its release is still on its way
+        raise problem({"code": "door_locked_down", "detail": "This door has not confirmed yet that its lockdown ended: wait until it does"}, 409)
     db.delete(d)
     log(db, ctx, "door.remove", site_id=site.id, target_type="door", target_id=d.id, name=d.name)
     db.commit()

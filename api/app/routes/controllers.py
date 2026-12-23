@@ -27,7 +27,7 @@ from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere, tenant_ctx
 from app.link.pgstore import notify
 from app.link.store import Ambiguous, NotFound
-from app.models import Commissioning, Controller, Door, Lockdown, SettingsVersion, Site, SitePublication, Tenant, utcnow
+from app.models import Commissioning, Controller, Door, SettingsVersion, Site, SitePublication, Tenant, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.routes.tenants import visible_sites
 from app.routes import lockdown as lockdowns
@@ -164,22 +164,19 @@ def patch_controller(controller_id: uuid.UUID, body: ControllerPatch, ctx: Ctx =
 def _out_of_service(db: Session, ctx: Ctx, c: Controller, wiped: bool) -> None:
     if c.state == "disabled" or (c.state == "retiring" and not wiped):
         return
-    if not wiped:
-        _not_locked_down(db, c)
+    _not_locked_down(db, c, wiped)
     had_settings = publishing.retire(db, c, db.get(Site, c.site_id), ctx.who.id)
     c.state = "retiring" if had_settings and not wiped else "disabled"
     log(db, ctx, "controller.disable", site_id=c.site_id, target_type="controller", target_id=c.id, **({"wiped": True} if wiped else {}))
 
 
-def _not_locked_down(db: Session, c: Controller) -> None:
-    """A controller out of service gets no commands, so a door locked down at it could never be released."""
+def _not_locked_down(db: Session, c: Controller, wiped: bool) -> None:
+    """A controller out of service gets no commands, so a door locked down at it could never be released. One that is wiped has nothing to release,
+    but while the lockdown is on, the app would go on saying that its doors are locked down."""
     mine = {str(d) for d in db.execute(select(Door.id).where(Door.controller_id == c.id)).scalars()}
-    since = utcnow() - lockdowns.RELEASE_FOR
-    for lk in db.execute(select(Lockdown).where(Lockdown.site_id == c.site_id, (Lockdown.ended_at.is_(None)) | (Lockdown.ended_at > since))).scalars():
-        v = lockdowns.view(db, lk)
-        if mine & set(lk.door_ids) and (v["active"] or v["releasing"]):
-            raise problem({"code": "locked_down", "detail": "A door of this controller is locked down: end the lockdown, and wait until the doors "
-                                                             "confirm it"}, 409)
+    if lockdowns.holds(db, c.site_id, mine, releasing=not wiped):
+        raise problem({"code": "locked_down", "detail": "A door of this controller is locked down: end the lockdown, and wait until the doors "
+                                                         "confirm it"}, 409)
 
 
 def _send_published(ctx: Ctx, site_id: uuid.UUID) -> None:
@@ -207,8 +204,7 @@ def replace_controller(controller_id: uuid.UUID, body: ReplaceIn, ctx: Ctx = Dep
     wanted = list(body.doors.values())
     if len(set(wanted)) != len(wanted) or not set(wanted) <= there - taken:
         raise problem({"code": "no_such_door", "detail": "Each door needs a door of the new controller that no other door uses"})
-    if not body.wiped:
-        _not_locked_down(db, old)
+    _not_locked_down(db, old, body.wiped)
     for d in doors:
         d.controller_id, d.controller_door = new.id, body.doors[d.id]
         for r in db.execute(select(Commissioning).where(Commissioning.door_id == d.id, Commissioning.voided_at.is_(None))).scalars():

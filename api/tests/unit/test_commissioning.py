@@ -108,6 +108,7 @@ def test_how_people_leave_can_be_recorded_or_left_out(over):
     (True, "power_cut", "exit_device", "delayed_egress", True, "special_locking"),
     (True, "power_cut", "maglock", "controlled_egress", True, "special_locking"),
     (True, "power_cut", "maglock", "sensor_release", False, "maglock"),
+    (True, "power_cut", "other", "sensor_release", False, "maglock"),                     # a magnetic lock by another name
     (True, "power_cut", "maglock", "sensor_release", True, ""),
 ])
 def test_a_lockdown_leaves_every_door_alone_that_people_might_not_get_out_of(in_service, exit_path, lock_type, special, maglocks, why):

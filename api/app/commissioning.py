@@ -164,7 +164,7 @@ def lockdown_block(in_service: bool, exit_path: str, lock_type: str, special_loc
         return "exit_controller"
     if special_locking in ("delayed_egress", "controlled_egress"):
         return "special_locking"
-    if lock_type == "maglock" and not maglocks:
+    if (lock_type == "maglock" or special_locking == "sensor_release") and not maglocks:       # a sensor release belongs to a magnetic lock
         return "maglock"
     return ""
 
