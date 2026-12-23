@@ -93,8 +93,8 @@ def _door_states(db: Session, tenant_id: uuid.UUID) -> Dict[Tuple[uuid.UUID, str
     return {(s.controller_id, s.door, s.topic): s.data for s in db.execute(select(DoorState).where(DoorState.tenant_id == tenant_id)).scalars()}
 
 
-# What the worker found (app/alerts.py) that is not already worked out here, and the feed's code for it.
-FROM_WORKER = {"not_applied": "removal_not_applied", "not_sent": "removal_not_applied", "clock": "clock_wrong"}
+# What the worker found (app/alerts.py) that is not already worked out here, and the feed's code for it. (A wrong clock: `controller_alerts`.)
+FROM_WORKER = {"not_applied": "removal_not_applied", "not_sent": "removal_not_applied"}
 
 
 def _found(db: Session, tenant_id: uuid.UUID, controllers: List[Controller], index: DoorIndex

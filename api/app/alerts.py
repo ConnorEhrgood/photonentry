@@ -117,6 +117,13 @@ def _look(db: Session, now: datetime) -> _World:
 # ---- what is so ----
 
 
+def _time(v: Any) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+
+
 def _offline(db: Session, w: _World, already: Iterable[Tuple[uuid.UUID, str, str]]) -> List[Finding]:
     beat = db.get(LinkHeartbeat, 1, populate_existing=True)       # none: a release that does not keep it yet
     down = beat is not None and w.now - beat.at > LINK_DOWN_AFTER
@@ -127,6 +134,9 @@ def _offline(db: Session, w: _World, already: Iterable[Tuple[uuid.UUID, str, str
     for c in w.controllers:
         if c.state != "claimed" or c.last_seen is None or w.now - c.last_seen <= OFFLINE_AFTER:
             continue
+        refused = _time((c.health or {}).get("clock_refused_at"))
+        if refused is not None and w.now - refused <= OFFLINE_AFTER:
+            continue                                          # it is there, but its clock is too far off to be let in: `clock` says so
         key = (c.site_id, "offline", str(c.id))
         if (down or just_back) and key not in already:
             continue
@@ -164,7 +174,11 @@ def _settings(db: Session, w: _World) -> List[Finding]:
 
 
 def clock_off(c: Controller) -> Optional[timedelta]:
-    """How far the controller's clock was from ours when it last reported it (positive: ahead), or None when it has not."""
+    """How far the controller's clock was from ours when we last heard it (positive: ahead), or None when it has not said. `clock_ahead_s` is what
+    the link noted itself, also for a request it refused because of the clock (ENT-2)."""
+    noted = (c.health or {}).get("clock_ahead_s")
+    if isinstance(noted, int):
+        return timedelta(seconds=noted)
     try:
         said = datetime.fromisoformat(str((c.health or {}).get("clock", "")).replace("Z", "+00:00"))
         return said - c.last_seen if c.last_seen is not None else None
@@ -350,6 +364,8 @@ def send_mail(db: Session, send: mail.Sender, now: datetime) -> int:
             outcome = mail.attempt(to, email, *message(site, mine, ended))
             if outcome == "off":
                 break                                                  # no mail service (or the demo): marked, never sent later
+            if outcome == "down":
+                return sent                                            # no waiting for it once per person: the loop has removals to retry (ENT-13)
             if outcome == "failed":
                 done = False
                 break

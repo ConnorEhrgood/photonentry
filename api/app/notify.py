@@ -66,7 +66,7 @@ def _send_all(db: Session, lk: Lockdown, ending: bool, send: mail.Sender, now: d
         outcome = mail.attempt(send, email, subject, body)
         if outcome == "off":
             return None
-        if outcome == "failed":
+        if outcome in ("failed", "down"):
             return False
         done.append(email)
         if ending:

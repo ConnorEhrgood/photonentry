@@ -51,7 +51,8 @@ BAD_ADDRESS = {300, 406}            # Postmark's error codes for this one recipi
 
 def attempt(send: Sender, to: str, subject: str, body: str) -> str:
     """Send one of many: "sent"; "off" (nothing is sent: no mail service, or the demo organization); "refused" (this address cannot be mailed:
-    go on to the next person, or one dead address would keep the notice from everyone after it); "failed" (the service: try again later)."""
+    go on to the next person, or one dead address would keep the notice from everyone after it); "failed" (the service would not take it: try again
+    later); "down" (no answer from the service: nothing else will go either now)."""
     try:
         return "off" if send(to, subject, body) is None else "sent"
     except httpx.HTTPStatusError as e:
@@ -66,7 +67,7 @@ def attempt(send: Sender, to: str, subject: str, body: str) -> str:
         return "failed"
     except httpx.HTTPError as e:
         log.warning("mail failed: %s", type(e).__name__)
-        return "failed"
+        return "down"
 
 
 def site_time(zone: Optional[str], t: datetime) -> str:

@@ -150,6 +150,18 @@ def test_a_wrong_clock(client, world, link, site):
     assert check() == 0
 
 
+def test_a_controller_refused_because_of_its_clock_is_not_called_offline(client, world, link, site):
+    """What the link notes for ENT-2: it is there, and "offline" would send someone to look for the wrong thing."""
+    put(site, last_seen=NOW - 30 * MIN, health='{"clock_ahead_s": -900, "clock_refused_at": "2026-12-22T19:04:00+00:00"}')
+    assert check() == 1 and set(open_now()) == {"clock"} and "900 seconds behind" in open_now()["clock"].detail
+    put(site, health='{"clock_ahead_s": -900, "clock_refused_at": "2026-12-22T18:30:00+00:00"}')       # and then nothing any more
+    check()
+    assert set(open_now()) == {"clock", "offline"}
+    put(site, health='{"clock_ahead_s": 2, "clock_refused_at": "soon"}')
+    check()
+    assert set(open_now()) == {"offline"}
+
+
 def test_a_lockdown_and_a_release_that_doors_do_not_confirm(client, world, link, site, db):
     def confirm_all():
         db.execute(text("UPDATE link_command SET done = true, ok = true"))
@@ -241,7 +253,7 @@ def test_several_at_once_go_into_one_email_and_a_failing_service_repeats_nothing
     class Flaky(Outbox):
         def __call__(self, to, subject, body):
             if self.fail and len(self.sent) == 1:
-                raise httpx.ConnectError("down")
+                raise httpx.HTTPStatusError("busy", request=None, response=httpx.Response(503, text="later"))
             return super().__call__(to, subject, body) if not self.fail else (self.sent.append((to, subject, body)) or "msg")
     box = Flaky()
     box.fail = True
@@ -272,6 +284,18 @@ def test_no_mail_service_a_moment_nobody_could_be_told_and_one_over_before_it_wa
     assert mailed(Outbox()) == 0
     check()
     assert open_now().keys() <= {"forced"}
+
+
+def test_a_mail_service_that_does_not_answer_is_not_waited_for_once_per_person(client, world, link, site):
+    put(site, last_seen=NOW - 20 * MIN)
+    check()
+    tried = []
+
+    def silent(to, _subject, _body):
+        tried.append(to)
+        raise httpx.ReadTimeout("nothing")
+    assert mailed(silent) == 0 and len(tried) == 1
+    assert mailed(Outbox()) == 3
 
 
 def test_one_dead_address_does_not_keep_it_from_the_others(client, world, link, site):
@@ -372,7 +396,7 @@ def test_the_console_feed_carries_what_the_worker_found(client, world, link, sit
     got = feed()
     c = next(x for x in got["controllers"] if x["id"] == site["controller"])
     assert [a["code"] for a in next(x for x in got["controllers"] if x["id"] != site["controller"])["alerts"]] == ["offline"]
-    assert sorted(a["code"] for a in c["alerts"] if a["code"] != "offline") == ["clock_wrong", "removal_not_applied", "removal_not_applied"]
+    assert sorted(a["code"] for a in c["alerts"] if a["code"] != "offline") == ["removal_not_applied", "removal_not_applied"]
     doors = {d["name"]: [(a["code"], a["text"]) for a in d["alerts"]] for d in got["doors"] if d["siteId"] == world.a1}
     assert doors == {"Front door": [("forced", "Front door was forced open")], "Side door": [("wrong_pins", "Wrong PINs at Side door")]}
     report(link, site, "Door/State/DoorAlarm", at=NOW + timedelta(seconds=9), State="DoorForcedOpen")    # still forced: said once

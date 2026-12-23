@@ -413,7 +413,7 @@ PhotonEntry adds restriction and convenience on top.
 | **Fire alarm release** | **Hardwired**: the fire panel's relay cuts lock power at a lock power supply with a fire-alarm input (NFPA 72 ch. 21). A controller input reports it. No override in PhotonEntry |
 | **UL 294** | It lists hardware, not cloud software. The 8th edition (in force since 2025-05-24) adds remote-access and firmware-update requirements for listed units. Special locking requires listed locking units. We say "runs on UL 294 listed Axis controllers", never that PhotonEntry is listed. **`entry-link` runs inside a listed unit**: Axis is asked whether a third-party app affects the listing (Genetec's product suggests not; verify) |
 | **Lockdown** | Locks fail-secure doors and suspends credentials; never touches egress or fire release. It is not an Alyssa's Law panic alarm |
-| **Remote unlock, unlock every door** | Security functions, not life safety. Unlocking every door at once is owner-only, with confirmation, a reason and an alert to every admin |
+| **Remote unlock** | A security function, not life safety. **There is no "unlock every door"** (audits ENT-A-12, ENT-17): if it is ever built, owner-only, with confirmation, a reason and an alert to every admin |
 
 ### 7.2 Commissioning record (decision 16)
 
