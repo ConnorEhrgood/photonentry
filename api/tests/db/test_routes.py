@@ -273,6 +273,8 @@ ROUTES = [
     ("DELETE", "/tenants/{t}/cardholders/{h}/credentials/{k}"), ("POST", "/tenants/{t}/cardholders/import"),
     ("POST", "/tenants/{t}/doors/{d}/action"), ("POST", "/tenants/{t}/sites/{s}/lockdown"), ("GET", "/tenants/{t}/commands/{cmd}"),
     ("GET", "/tenants/{t}/sites/{s}/events"), ("GET", "/tenants/{t}/audit"), ("POST", "/tenants/{t}/sites/{s}/templates/office/apply"),
+    ("GET", "/tenants/{t}/changes"), ("GET", "/tenants/{t}/alerts"), ("GET", "/tenants/{t}/sites/{s}/events.csv?from=2026-12-01&to=2026-12-02"),
+    ("GET", "/tenants/{t}/sites/{s}/doors/{d}/who"), ("POST", "/tenants/{t}/cardholders/{h}/keep"),
 ]
 BODIES = {
     "/tenants/{t}/controllers/claim": {"code": "ABCD-EFGH", "site_id": "{s}"},
