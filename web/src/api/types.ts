@@ -200,6 +200,8 @@ export interface Lockdown {
   /** Ended, but a door has not confirmed its release yet (the worker sends it again): it may still be locked down there. */
   releasing?: boolean
   doors: { door_id: string; door: string; state: 'sent' | 'done' | 'failed' | 'expired' | 'not_sent'; error: string }[]
+  /** Doors that were asked for and left alone, because people might not be able to leave through them. */
+  skipped?: { door_id: string; door: string; why: string; detail: string }[]
 }
 
 /** An installer's or firm's license (api/app/routes/commissioning.py). */

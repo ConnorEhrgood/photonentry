@@ -29,6 +29,20 @@ def office(sim: Sim) -> Sim:
     return sim
 
 
+def test_an_exit_request_does_not_open_a_locked_down_door(office):
+    """ENT-1, INFERRED (docs/SIMULATOR.md, 15): Axis says that AccessDoor requests are ignored in LockedDown, and a request to exit is one. So a
+    lockdown must leave every door alone whose exit button works through the controller, until the bench shows otherwise."""
+    office.at("2026-11-15 10:00")                    # Sunday: the front door is locked
+    ap = office.device.store["AccessPoint"][R1IN.replace("reader", "ap")]
+    ap["AuthenticationProfile"] = ["CardOnly", "REXOnly"]
+
+    def leave():
+        return office.client.post("/sim/present", json={"idpoint": R1IN, "id_data": [{"Name": "REX", "Value": "Active"}]}).json()
+    assert leave()["granted"] and office.state(DOOR1)["mode"] == "Accessed"
+    office.call("doorcontrol", "tdc:LockDownDoor", {"Token": DOOR1})
+    assert leave()["granted"] and office.state(DOOR1)["mode"] == "LockedDown"      # logged as granted, and still locked
+
+
 def test_staff_in_office_hours_only(office):
     office.at("2026-11-16 10:00")                    # Monday
     assert office.card(R2IN, BOB) == {"granted": True, "reason": "Granted"}

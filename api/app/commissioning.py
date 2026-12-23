@@ -29,6 +29,20 @@ LOCK_TYPES = {
     "exit_device": "Electrified exit device (panic bar)", "gate_operator": "Gate operator", "other": "Other",
 }
 SPECIAL = {"none": "None", "delayed_egress": "Delayed egress", "controlled_egress": "Controlled egress", "sensor_release": "Sensor release (maglock)"}
+# How people leave (audit 2026-12-22, ENT-1). A controller that is locked down ignores every request to open the door, so an exit button or
+# sensor that works through it may not open the door (sim/reference/AXIS-LOCKDOWN.md §1; not yet tried on a controller).
+EXIT_PATHS = {
+    "mechanical": "The door's own hardware (lever, knob or panic bar) opens it, whatever the lock does",
+    "power_cut": "A button or sensor cuts the lock's power directly, not through the controller",
+    "controller": "A button or sensor works through the controller",
+}
+LOCKDOWN_BLOCKS = {
+    "not_in_service": "It is not signed off",
+    "exit_unknown": "Its sign-off does not say how people leave",
+    "exit_controller": "Its exit button or sensor works through the controller, which may ignore it during a lockdown",
+    "special_locking": "It has delayed or controlled egress",
+    "maglock": "It has a magnetic lock",
+}
 _STATE_IN_ADDRESS = re.compile(r"(?:^|[\s,])(PA|OH|WV|Pennsylvania|Ohio|West Virginia)(?:[\s,]+\d{5}(?:-\d{4})?)?\s*(?:,\s*(?:USA|US|United States))?\s*$",
                                re.IGNORECASE)
 _NAMES = {"pennsylvania": "PA", "ohio": "OH", "west virginia": "WV"}
@@ -66,6 +80,7 @@ class Record:
     ahj_reference: str
     installer: str
     egress: str
+    exit_path: str = ""
 
 
 def problems(r: Record, lic: Optional[LicenseFacts], today: date) -> List[str]:
@@ -83,6 +98,12 @@ def problems(r: Record, lic: Optional[LicenseFacts], today: date) -> List[str]:
         out.append("Say which special locking applies, or none")
     if r.lock_type == "maglock" and r.special_locking == "none":
         out.append("A magnetic lock on an egress door needs sensor release (or delayed or controlled egress): say which")
+    if r.exit_path not in EXIT_PATHS and r.exit_path != "":
+        out.append("Say how people leave: by the door's own hardware, or by a button or sensor, and whether it cuts the lock's power directly")
+    if r.exit_path == "mechanical" and (r.lock_type == "maglock" or r.special_locking != "none"):
+        out.append("A magnetic lock or special locking holds the door against its own hardware: say which button or sensor releases it")
+    if r.exit_path == "power_cut" and r.failure_state != "fail_safe":
+        out.append("Cutting the power does not open a fail-secure lock")
     if r.special_locking != "none" and not r.reader_ul_verified:
         out.append("Special locking needs a UL-verified reader on the controller")
     if r.fire_release == "tested":
@@ -130,6 +151,22 @@ def status(latest_controller_door: Optional[str], voided: bool, door_controller_
     if latest_controller_door != door_controller_door:
         return Status(False, "moved")
     return Status(True, "")
+
+
+def lockdown_block(in_service: bool, exit_path: str, lock_type: str, special_locking: str, maglocks: bool) -> str:
+    """Why a lockdown must leave a door alone (LOCKDOWN_BLOCKS), or "" when its sign-off shows that people can always leave: the door's own
+    hardware opens it, or a button or sensor cuts the lock's power without the controller. `maglocks`: the setting LOCKDOWN_MAGLOCKS."""
+    if not in_service:
+        return "not_in_service"
+    if exit_path not in EXIT_PATHS:
+        return "exit_unknown"
+    if exit_path == "controller":
+        return "exit_controller"
+    if special_locking in ("delayed_egress", "controlled_egress"):
+        return "special_locking"
+    if lock_type == "maglock" and not maglocks:
+        return "maglock"
+    return ""
 
 
 def expiring(expires_on: Optional[date], today: date, within_days: int = 30) -> bool:

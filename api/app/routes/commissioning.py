@@ -139,6 +139,7 @@ class CommissioningIn(BaseModel):
     lock_type: str
     failure_state: str
     egress: str = Field(max_length=200)
+    exit_path: str = ""              # rules.EXIT_PATHS; "": not recorded, and then a lockdown leaves the door alone (audit ENT-1)
     special_locking: str
     fire_release: str
     fire_tested_on: Optional[date] = None
@@ -163,6 +164,7 @@ def _signer(label: str, source: str) -> str:
 def record_view(c: Commissioning) -> Dict[str, Any]:
     return {"id": str(c.id), "door_id": str(c.door_id), "jurisdiction": c.jurisdiction, "lock_type": c.lock_type,
             "lock_type_label": rules.LOCK_TYPES.get(c.lock_type, c.lock_type), "failure_state": c.failure_state, "egress": c.egress,
+            "exit_path": c.exit_path, "exit_path_label": rules.EXIT_PATHS.get(c.exit_path, ""),
             "special_locking": c.special_locking, "fire_release": c.fire_release,
             "fire_tested_on": c.fire_tested_on.isoformat() if c.fire_tested_on else None, "fire_tested_by": c.fire_tested_by,
             "rex_checked": c.rex_checked, "contact_checked": c.contact_checked, "reader_ul_verified": c.reader_ul_verified,
@@ -206,7 +208,7 @@ def site_commissioning(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: S
     doors = db.execute(select(Door).where(Door.site_id == site.id).order_by(Door.name)).scalars().all()
     newest = _newest(db, [d.id for d in doors])
     return {"jurisdiction": rules.state_of(site.address) or "ZZ", "required_license": rules.REQUIRED,
-            "lock_types": rules.LOCK_TYPES, "special_locking": rules.SPECIAL,
+            "lock_types": rules.LOCK_TYPES, "special_locking": rules.SPECIAL, "exit_paths": rules.EXIT_PATHS,
             "doors": [door_status(d, newest.get(d.id)) for d in doors]}
 
 
@@ -234,12 +236,13 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
     facts = rules.LicenseFacts(lic.state, lic.kind, lic.expires_on, lic.removed_at is not None) if lic else None
     record = rules.Record(body.jurisdiction, body.lock_type, body.failure_state, body.special_locking, body.fire_release, body.fire_tested_on,
                           body.fire_tested_by, body.rex_checked, body.contact_checked, body.reader_ul_verified, body.ahj_reference, body.installer,
-                          body.egress)
+                          body.egress, body.exit_path)
     found = rules.problems(record, facts, today)
     if found:
         raise problem({"code": "incomplete", "detail": found[0], "problems": found})
     c = Commissioning(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, door_id=d.id, controller_door=d.controller_door,
                       jurisdiction=body.jurisdiction, lock_type=body.lock_type, failure_state=body.failure_state, egress=body.egress.strip(),
+                      exit_path=body.exit_path,
                       special_locking=body.special_locking, fire_release=body.fire_release,
                       fire_tested_on=body.fire_tested_on if body.fire_release == "tested" else None,
                       fire_tested_by=body.fire_tested_by.strip() if body.fire_release == "tested" else "",

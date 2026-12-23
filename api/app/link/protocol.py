@@ -102,7 +102,8 @@ class Settings(_Msg):
 
 class Command(_Msg):
     id: str
-    kind: Literal["access", "lock", "unlock", "lockdown", "lockdown_release"]
+    kind: Literal["access", "lock", "unlock", "lockdown", "lockdown_release", "override_access"] = Field(
+        description="override_access: open a locked-down door once: release it, open it for its access time, lock it down again")
     door: str = Field(description="The controller's door token")
     expires_at: datetime = Field(description="Not carried out after this time: a late unlock is worse than none")
     actor: str = Field(default="", description="Who asked, for the controller's own log")

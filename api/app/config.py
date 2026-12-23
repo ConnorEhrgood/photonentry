@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     postmark_token: str = ""
     mail_from: str = "PhotonEntry <entry@photonind.com>"
 
+    # Lock down doors with a magnetic lock too, where the sign-off says that a button or sensor cuts the lock's power directly (audit ENT-1).
+    # Off: a lockdown leaves every magnetic lock alone.
+    lockdown_maglocks: bool = False
+
     # The link service (controllers): how long a sync with nothing to say is held open.
     link_wait_s: float = 25.0
 

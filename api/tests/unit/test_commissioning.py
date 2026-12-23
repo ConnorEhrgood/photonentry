@@ -79,3 +79,38 @@ def test_the_routes_today_is_the_utc_date():
     from datetime import datetime, timezone
     from app.routes import commissioning as route
     assert route._today() == datetime.now(timezone.utc).date()
+
+
+@pytest.mark.parametrize("over,said", [
+    ({"exit_path": "somehow"}, "Say how people leave"),
+    ({"exit_path": "mechanical", "lock_type": "maglock", "failure_state": "fail_safe", "special_locking": "sensor_release", "reader_ul_verified": True},
+     "holds the door against its own hardware"),
+    ({"exit_path": "mechanical", "special_locking": "delayed_egress", "reader_ul_verified": True}, "holds the door against its own hardware"),
+    ({"exit_path": "power_cut"}, "does not open a fail-secure lock"),
+])
+def test_how_people_leave_must_make_sense(over, said):
+    assert any(said in p for p in c.problems(replace(GOOD, **over), None, TODAY))
+
+
+@pytest.mark.parametrize("over", [{"exit_path": ""}, {"exit_path": "mechanical"}, {"exit_path": "controller"},
+                                  {"exit_path": "power_cut", "failure_state": "fail_safe", "lock_type": "strike_fail_safe"}])
+def test_how_people_leave_can_be_recorded_or_left_out(over):
+    assert c.problems(replace(GOOD, **over), None, TODAY) == []
+
+
+@pytest.mark.parametrize("in_service,exit_path,lock_type,special,maglocks,why", [
+    (True, "mechanical", "strike_fail_secure", "none", False, ""),
+    (True, "power_cut", "strike_fail_safe", "none", False, ""),
+    (False, "mechanical", "strike_fail_secure", "none", False, "not_in_service"),
+    (True, "", "strike_fail_secure", "none", True, "exit_unknown"),                      # every record signed before this was asked
+    (True, "controller", "strike_fail_secure", "none", True, "exit_controller"),
+    (True, "controller", "maglock", "sensor_release", True, "exit_controller"),
+    (True, "power_cut", "exit_device", "delayed_egress", True, "special_locking"),
+    (True, "power_cut", "maglock", "controlled_egress", True, "special_locking"),
+    (True, "power_cut", "maglock", "sensor_release", False, "maglock"),
+    (True, "power_cut", "maglock", "sensor_release", True, ""),
+])
+def test_a_lockdown_leaves_every_door_alone_that_people_might_not_get_out_of(in_service, exit_path, lock_type, special, maglocks, why):
+    """ENT-1: a locked-down controller ignores requests to exit."""
+    assert c.lockdown_block(in_service, exit_path, lock_type, special, maglocks) == why
+    assert why == "" or c.LOCKDOWN_BLOCKS[why]

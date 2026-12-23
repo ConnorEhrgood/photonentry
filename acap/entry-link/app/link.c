@@ -29,6 +29,8 @@
 #define EVENTS_PER_SYNC 200
 #define FETCH_LIMIT 200
 #define DONE_RING 64
+#define OVERRIDES 16                    /* locked-down doors opened by the emergency override and not locked down again yet */
+#define OVERRIDE_MAX_S 300              /* locked down again after this at the latest, even if the controller still says "Accessed" */
 #define RETRY_FAILED_S 60
 #define REAPPLY_S 3600
 #define INVENTORY_S 600
@@ -55,11 +57,20 @@ typedef struct {
     cJSON *results;                      /* command results not yet delivered */
     char done_ids[DONE_RING][48];        /* commands already carried out (the cloud may hand one out twice) */
     int done_next;
+    struct { char door[80]; time_t until; } overrides[OVERRIDES];       /* persisted too: a restart must not leave the door released */
     char *inventory_sent;                /* the inventory as last delivered */
     cJSON *inventory;                    /* the inventory as last read */
     time_t inventory_at, started;
     char local_endpoint[80];             /* "10.152.0.20:8742" while the intercoms' endpoint is open */
 } link_state;
+
+/* Seconds that only ever go up, for waits and ages: the time server may move the controller's clock by hours at any moment, also backward. The
+ * offset keeps "0: do it now" true right after the controller starts. */
+static time_t mono(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + 1000000;
+}
 
 /* -- state on disk --------------------------------------------------------------------------------------------------------------------------- */
 
@@ -71,6 +82,10 @@ static void save_state(link_state *s) {
     cJSON_AddNumberToObject(o, "failed_version", (double)s->failed_version);
     cJSON_AddStringToObject(o, "apply_error", s->apply_error);
     cJSON_AddStringToObject(o, "claim_code", s->claim);
+    cJSON *open = cJSON_AddArrayToObject(o, "overrides");
+    for (int i = 0; i < OVERRIDES; i++) {
+        if (s->overrides[i].door[0]) cJSON_AddItemToArray(open, cJSON_CreateString(s->overrides[i].door));
+    }
     char *text = cJSON_Print(o);
     char path[1024];
     path_join(path, sizeof path, s->cfg->state_dir, "state.json");
@@ -100,6 +115,10 @@ static int load_state(link_state *s) {
     int rc = 0;
     if (cJSON_IsString(c) && strlen(c->valuestring) == 9) snprintf(s->claim, sizeof s->claim, "%s", c->valuestring);
     else rc = claim_code_new(s->claim);
+    const cJSON *door;
+    int n = 0;
+    cJSON_ArrayForEach(door, cJSON_GetObjectItemCaseSensitive(o, "overrides"))       /* `until` 0: locked down again at once */
+        if (cJSON_IsString(door) && n < OVERRIDES) snprintf(s->overrides[n++].door, sizeof s->overrides[0].door, "%s", door->valuestring);
     cJSON_Delete(o);
     /* Events queued but not acknowledged keep their numbers; new ones continue after the highest. */
     const cJSON *ev;
@@ -175,6 +194,40 @@ static void add_result(link_state *s, const char *id, int ok, const char *error)
     cJSON_AddItemToArray(s->results, r);
 }
 
+/* A locked-down door opened by the emergency override is locked down again as soon as its access time is over (the controller ends it when the
+ * door closes). Forgotten when the lockdown is released, or sent again. Called with the lock held. */
+static void forget_override(link_state *s, const char *door) {
+    for (int i = 0; i < OVERRIDES; i++) if (strcmp(s->overrides[i].door, door) == 0) s->overrides[i].door[0] = '\0';
+}
+
+static int run_override(link_state *s, vapix *v, const char *door) {
+    int slot = 0;
+    forget_override(s, door);
+    while (slot < OVERRIDES && s->overrides[slot].door[0]) slot++;
+    if (slot == OVERRIDES || strlen(door) >= sizeof s->overrides[0].door) {
+        snprintf(v->fault, sizeof v->fault, "too many doors opened during a lockdown at once");
+        return -1;
+    }
+    snprintf(s->overrides[slot].door, sizeof s->overrides[slot].door, "%s", door);
+    s->overrides[slot].until = mono() + OVERRIDE_MAX_S;
+    save_state(s);                          /* before the door is released: whatever happens next, it is locked down again */
+    return door_override(v, door);
+}
+
+static void end_overrides(link_state *s, vapix *v) {
+    for (int i = 0; i < OVERRIDES; i++) {
+        const char *door = s->overrides[i].door;
+        if (!door[0] || (mono() < s->overrides[i].until && door_in_use(v, door))) continue;
+        if (door_lockdown(v, door) != 0) {
+            LOG_ERR("door %s not locked down again yet: %s", door, v->fault);
+            continue;                       /* tried again at the next poll */
+        }
+        LOG_INFO("door %s locked down again after the emergency override", door);
+        s->overrides[i].door[0] = '\0';
+        save_state(s);
+    }
+}
+
 static void run_command(link_state *s, vapix *v, const cJSON *cmd) {
     const cJSON *id = cJSON_GetObjectItemCaseSensitive(cmd, "id");
     const cJSON *kind = cJSON_GetObjectItemCaseSensitive(cmd, "kind");
@@ -196,9 +249,12 @@ static void run_command(link_state *s, vapix *v, const cJSON *cmd) {
     if (strcmp(k, "access") == 0) rc = door_access(v, d);
     else if (strcmp(k, "lock") == 0) rc = door_lock(v, d);
     else if (strcmp(k, "unlock") == 0) rc = door_unlock(v, d);
-    else if (strcmp(k, "lockdown") == 0) rc = door_lockdown(v, d);
-    else if (strcmp(k, "lockdown_release") == 0) rc = door_release(v, d);
-    else {
+    else if (strcmp(k, "override_access") == 0) rc = run_override(s, v, d);
+    else if (strcmp(k, "lockdown") == 0 || strcmp(k, "lockdown_release") == 0) {
+        forget_override(s, d);
+        save_state(s);
+        rc = strcmp(k, "lockdown") == 0 ? door_lockdown(v, d) : door_release(v, d);
+    } else {
         add_result(s, id->valuestring, 0, "unknown command");
         return;
     }
@@ -427,6 +483,7 @@ static void *events_thread(void *arg) {
     while (!stopping) {
         pthread_mutex_lock(&s->mu);
         int claimed = s->claimed;
+        end_overrides(s, &v);
         pthread_mutex_unlock(&s->mu);
         if (claimed) {
             if (read_events(s, &v) < 0) LOG_WARN("cannot read the controller's events: %s", v.fault);

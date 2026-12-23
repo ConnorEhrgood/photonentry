@@ -225,7 +225,7 @@ def test_remote_actions_lockdown_events_and_audit(client, world, link, db):
     lock = client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("tech"), json={"on": True, "reason": "Drill"}).json()
     assert sorted(c["kind"] for c in lock["commands"]) == ["lockdown", "lockdown"]
     assert client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("a-op"),
-                       json={"on": True, "reason": "x", "door_ids": [str(uuid.uuid4())]}).status_code == 409   # already locked down: one at a time
+                       json={"on": True, "reason": "x", "door_ids": [ids["front"]]}).status_code == 409   # already locked down: one at a time
     state = client.get(f"/tenants/{world.a}/commands/{r.json()['id']}", headers=auth("a-viewer")).json()
     assert state["delivered"] is True and state["done"] is False
     # Events, as the link stores them, shown with their door and cardholder.

@@ -25,7 +25,7 @@ from app.link.protocol import Command, Event, Inventory
 
 CLAIM_TTL_S = 24 * 3600
 REDELIVER_S = 10
-COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300}
+COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300, "override_access": 15}
 
 
 MAX_PENDING = 10_000

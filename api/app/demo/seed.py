@@ -193,6 +193,7 @@ def seed(db: Session, claims: Dict[str, str], now: datetime, timeout_s: float = 
         for d in s.doors:
             commissioning_route.sign(s.id, doors[d.slot], commissioning_route.CommissioningIn(
                 jurisdiction=s.state, lock_type=d.lock_type, failure_state="fail_secure", egress=d.egress, special_locking="none",
+                exit_path="mechanical" if d.egress in (demo.EXIT, demo.LEVER) else "",
                 fire_release="none_present", rex_checked=True, contact_checked=True, ahj_reference="Demo permit (fictional)",
                 installer=demo.INSTALLER, license_id=uuid.UUID(lic) if lic else None, notes="The demo organization's simulated door."), ctx, db)
 

@@ -25,12 +25,14 @@
           "type": "string"
         },
         "kind": {
+          "description": "override_access: open a locked-down door once: release it, open it for its access time, lock it down again",
           "enum": [
             "access",
             "lock",
             "unlock",
             "lockdown",
-            "lockdown_release"
+            "lockdown_release",
+            "override_access"
           ],
           "title": "Kind",
           "type": "string"

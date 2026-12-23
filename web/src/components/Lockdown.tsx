@@ -12,7 +12,7 @@ export const LOCKDOWN_POLL_MS = 15_000
 
 const STATE: Record<string, { tone: 'ok' | 'info' | 'warning' | 'error'; text: string }> = {
   done: { tone: 'ok', text: 'Confirmed' }, sent: { tone: 'info', text: 'Waiting for the controller' },
-  failed: { tone: 'error', text: 'The controller refused' }, expired: { tone: 'error', text: 'Not confirmed in time' },
+  failed: { tone: 'error', text: 'The controller refused; trying again' }, expired: { tone: 'error', text: 'Not confirmed in time; trying again' },
   not_sent: { tone: 'error', text: 'Controller out of service' },
 }
 
@@ -57,7 +57,13 @@ export function LockdownPanel({ lockdown, canEnd, onEnd }: { lockdown: Lockdown;
     <section className="ph-card pe-lockdown" aria-labelledby="lockdown-h">
       <h2 id="lockdown-h">Locked down <StatusBadge tone="error">{lockdown.whole_site ? 'Whole site' : 'Some doors'}</StatusBadge></h2>
       <p>{lockdown.reason}. Started {ago(lockdown.started_at)} by {lockdown.started_by}. Credentials, schedules and remote unlocks are ignored
-        until it ends; exits and fire release work as always.</p>
+        at these doors until it ends.</p>
+      {(lockdown.skipped ?? []).length > 0 && (
+        <div className="ph-banner ph-banner-error" role="alert">
+          <strong>Not locked down.</strong> Send someone if these doors must be closed:
+          <ul className="pe-plain">{lockdown.skipped!.map((s) => <li key={s.door_id}>{s.door}: {s.detail}.</li>)}</ul>
+        </div>
+      )}
       <ul className="pe-plain">
         {lockdown.doors.map((d) => (
           <li key={d.door_id} className="pe-item"><span>{d.door}</span>
@@ -93,8 +99,8 @@ export function LockdownDialog({ base, siteName, doors, ending, onClose, onDone 
     <Modal title={ending ? `End the lockdown at ${siteName}` : `Lock down ${siteName}`} onClose={onClose}>
       {!ending && (
         <>
-          <p className="ph-hint">Locked-down doors stay locked: cards, PINs, schedules and remote unlocks are ignored until the lockdown ends. Exits and
-            fire release always work.</p>
+          <p className="ph-hint">Locked-down doors stay locked: cards, PINs, schedules and remote unlocks are ignored until the lockdown ends. Only
+            doors that people can always leave through, as recorded when the door was signed off, are locked down. You see which doors were not.</p>
           <fieldset className="pe-fieldset">
             <legend>Which doors</legend>
             <label className="ph-check"><input type="radio" name="scope" checked={whole} onChange={() => setWhole(true)} /> Every door at {siteName}</label>

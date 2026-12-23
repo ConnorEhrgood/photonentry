@@ -132,7 +132,8 @@ describe('the daily pages', () => {
     const user = userEvent.setup()
     const lk = (o = {}) => ({ id: 'l1', site_id: 's1', site: 'Main office', whole_site: false, reason: 'Threat reported', source: 'app', started_by: 'A Op',
       started_at: new Date().toISOString(), active: true, ended_at: null, ended_by: null, end_reason: null,
-      doors: [{ door_id: 'd1', door: 'Main entrance', state: 'done', error: '' }], ...o })
+      doors: [{ door_id: 'd1', door: 'Main entrance', state: 'done', error: '' }],
+      skipped: [{ door_id: 'd2', door: 'Side door', why: 'exit_unknown', detail: 'Its sign-off does not say how people leave' }], ...o })
     let lockdowns: unknown[] = []
     const { calls } = renderApp(<Routes><Route path="*" element={<App />} /></Routes>, {
       route: '/doors', me: meWith(OPERATOR), routes: {
@@ -154,6 +155,10 @@ describe('the daily pages', () => {
     await user.click(go)
     expect(await screen.findByRole('heading', { name: /Locked down/ })).toBeInTheDocument()
     expect(screen.getByText('Confirmed')).toBeInTheDocument()
+    // Doors people might not be able to leave through stay as they are, and the page says so (audit ENT-1); no promise that exits always work.
+    expect(screen.getByText('Not locked down.')).toBeInTheDocument()
+    expect(screen.getByText('Side door: Its sign-off does not say how people leave.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/fire release/i)
     expect(screen.queryByRole('button', { name: 'Lock down' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'End the lockdown' }))
     const ending = screen.getByRole('dialog', { name: 'End the lockdown at Main office' })

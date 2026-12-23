@@ -24,4 +24,11 @@ int door_lockdown(vapix *v, const char *door);
  * could stand open, or the other way around. 0, or -1 with `v->fault` set: then the release is worth sending again. */
 int door_release(vapix *v, const char *door);
 
+/* Open a door that is locked down once, for its access time (the owner's emergency override): a locked-down door ignores tdc:AccessDoor, so it
+ * is released first. The caller locks it down again when door_in_use says no. 0, or -1 with `v->fault` set. */
+int door_override(vapix *v, const char *door);
+
+/* 1 while the door is open for its access time (or the controller does not say). */
+int door_in_use(vapix *v, const char *door);
+
 #endif

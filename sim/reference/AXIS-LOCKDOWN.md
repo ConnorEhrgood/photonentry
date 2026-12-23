@@ -80,7 +80,13 @@ between a priority-level design and no responders on the VAPIX track.
 3. With a priority configuration: does a higher-level Access or Unlock open a LockedDown door? Can an access point act at that level?
 4. `aa:GetActionTemplates`, `aa:GetRecipientTemplates`, `aev:GetEventInstances` (the input topics, the supervised port's fields).
 5. Design A end to end on an aux input; then the same with entry-link stopped.
-6. Release a door that has an unlock schedule, once while the schedule is active and once after it ended during the lockdown: which mode follows
+6. **Leaving during a lockdown (do this first; ENT-1).** On a door with an exit button or sensor on the controller's REX input, and on one with
+   a REX access point: lock it down, then press to leave. Does the lock open? With a fail-secure strike, with a fail-safe one and with a
+   magnetic lock; then with the button wired to cut the lock's power. Until this is shown, `app/commissioning.py` `lockdown_block` keeps
+   every such door out of a lockdown.
+7. The emergency override: `tdc:LockDownReleaseDoor`, `tdc:LockDoor`, `tdc:AccessDoor`, then `tdc:LockDownDoor` when `GetDoorState` no longer
+   says `Accessed`. Does a card work in between? A second `tdc:LockDownDoor`, and a second release: a fault, or ignored?
+8. Release a door that has an unlock schedule, once while the schedule is active and once after it ended during the lockdown: which mode follows
    by itself? (`entry-link` sets it by `axsch:ScheduleActive`: check that it ends unlocked in the first case and locked in the second.)
-7. While a door is `Unlocked` by its door schedule: `tdc:LockDoor`, then clear `DoorConfiguration.DoorScheduleConfiguration`. Does it stay
+9. While a door is `Unlocked` by its door schedule: `tdc:LockDoor`, then clear `DoorConfiguration.DoorScheduleConfiguration`. Does it stay
    locked? Does setting the door configuration click the relay or change another door?

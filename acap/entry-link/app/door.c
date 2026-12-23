@@ -94,12 +94,16 @@ static int open_by_schedule(vapix *v, const char *door) {
     return open;
 }
 
+/* 0 when the door is not locked down (any more). */
+static int end_lockdown(vapix *v, const char *door) {
+    if (act(v, "tdc:LockDownReleaseDoor", door) == 0) return 0;
+    char mode[DOOR_MODE_MAX];
+    mode_after_refusal(v, door, mode);
+    return mode[0] && strcmp(mode, "LockedDown") != 0 ? 0 : -1;          /* any other mode: it was released already */
+}
+
 int door_release(vapix *v, const char *door) {
-    if (act(v, "tdc:LockDownReleaseDoor", door) != 0) {
-        char mode[DOOR_MODE_MAX];
-        mode_after_refusal(v, door, mode);
-        if (!mode[0] || strcmp(mode, "LockedDown") == 0) return -1;      /* any other mode: it was released already */
-    }
+    if (end_lockdown(v, door) != 0) return -1;
     int open = open_by_schedule(v, door);
     if (open > 0) return act(v, "tdc:UnlockDoor", door);
     char why[sizeof v->fault];
@@ -107,4 +111,15 @@ int door_release(vapix *v, const char *door) {
     if (door_lock(v, door) != 0) return -1;
     memcpy(v->fault, why, sizeof why);
     return open;                             /* the schedule could not be read: locked, and worth trying again */
+}
+
+int door_override(vapix *v, const char *door) {
+    if (end_lockdown(v, door) != 0) return -1;
+    /* Locked first: a door that was unlocked before the lockdown would not go into its access time, and so never lock by itself. */
+    return door_lock(v, door) == 0 ? act(v, "tdc:AccessDoor", door) : -1;
+}
+
+int door_in_use(vapix *v, const char *door) {
+    char mode[DOOR_MODE_MAX];
+    return door_mode(v, door, mode) != 0 || strcmp(mode, "Accessed") == 0;
 }

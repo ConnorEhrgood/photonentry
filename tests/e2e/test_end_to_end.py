@@ -3,6 +3,7 @@ over real HTTP. What a controller in the field does, in order: introduce itself,
 people in at the right times, send every event once and in order, carry out commands, ride out the cloud and itself going away."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -264,6 +265,12 @@ def mode(w, door):
         return w.device.runtime[door].mode
 
 
+def walk_through(w, door):
+    with w.device.lock:
+        w.device.set_physical(door, "Open")
+        w.device.set_physical(door, "Closed")
+
+
 @pytest.mark.parametrize("change", [{"office": False}, {"front": False}], ids=["the schedule is removed", "the door is removed"])
 def test_a_door_that_loses_its_unlock_schedule_in_open_hours_locks(world, change):
     """ENT-3: Axis door schedules have no exit action, so without the schedule nothing would ever lock the door again."""
@@ -303,6 +310,53 @@ def test_after_a_lockdown_the_door_follows_its_schedule_again(world, released, t
     assert mode(w, DOOR1) == "LockedDown"
     assert carry_out(w, cid, "lockdown_release", DOOR1).ok
     assert mode(w, DOOR1) == then
+
+
+def test_a_lockdown_or_release_sent_twice_is_done_not_refused(world):
+    """ENT-7: the cloud sends a lockdown again until it hears that it worked. The controller refuses the second one: the door is locked down."""
+    w = world
+    cid = claim(w)
+    for kind, wanted in (("lockdown", "LockedDown"), ("lockdown_release", "Locked")):
+        for _ in range(2):
+            got = carry_out(w, cid, kind, DOOR2)
+            assert (got.ok, got.error, mode(w, DOOR2)) == (True, "", wanted)
+    assert not carry_out(w, cid, "lockdown", "no-such-door").ok                     # still a refusal
+
+
+def test_the_emergency_override_opens_a_locked_down_door_once_and_locks_it_down_again(world):
+    """ENT-7: a locked-down door ignores a plain opening."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))                                             # the front door is unlocked by its schedule: the harder case
+    assert carry_out(w, cid, "lockdown", DOOR1).ok
+    assert not carry_out(w, cid, "access", DOOR1).ok and mode(w, DOOR1) == "LockedDown"
+    assert carry_out(w, cid, "override_access", DOOR1).ok
+    assert mode(w, DOOR1) == "Accessed"
+    time.sleep(0.5)
+    assert mode(w, DOOR1) == "Accessed"                                              # not cut short
+    walk_through(w, DOOR1)
+    until(lambda: mode(w, DOOR1) == "LockedDown", "the lockdown after the opening")
+    assert json.loads((w.state / "state.json").read_text())["overrides"] == []
+    # Released while the door is open for the override: it is not locked down again.
+    assert carry_out(w, cid, "override_access", DOOR1).ok
+    assert carry_out(w, cid, "lockdown_release", DOOR1).ok
+    walk_through(w, DOOR1)
+    time.sleep(0.5)
+    assert mode(w, DOOR1) == "Unlocked"
+
+
+def test_a_restart_during_the_emergency_override_locks_the_door_down_again(world):
+    w = world
+    cid = claim(w)
+    assert carry_out(w, cid, "lockdown", DOOR2).ok
+    assert carry_out(w, cid, "override_access", DOOR2).ok
+    w.proc.kill()
+    w.proc.wait(5)
+    assert mode(w, DOOR2) == "Accessed"
+    w.cloud.stop()                                                                     # not needed for it
+    w.proc = w.start_link()
+    until(lambda: mode(w, DOOR2) == "LockedDown", "the lockdown after the restart")
 
 
 def test_a_removed_card_goes_even_when_other_settings_are_refused(world):
