@@ -277,7 +277,7 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H5 | Akuvox (S535) as a reader: 34-bit Wiegand into the A1610; a DESFire card with our key, through the encoder; MIFARE and a 125 kHz card; PIN in both modes; card check off; relay idle | The Axis decides every credential; the intercom never fires its relay |
 | H6 | Akuvox calls through a **staging FusionPBX**: audio, DTMF, H.264 to a Grandstream video phone, early video through a ring group, video to a WebRTC softphone | Audio and DTMF through a ring group; video results written down |
 | H7 | Unlock from a call: DTMF → Akuvox web relay → `entry-link` → door, with the internet cut | The door opens; the event names the call |
-| H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4 | All settings applied with no web-page visit |
+| H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4; **and whether the web relay and the action URLs work over HTTPS** with a certificate `entry-link` makes itself (then the opening key is no longer readable on the local network: ENT-B-2) | All settings applied with no web-page visit |
 | H9 | QR visitor pass: a QR code with a credential number read by the Akuvox, passed by Wiegand, accepted by the Axis within its time window | Works offline (needs a QR-to-card model: S539, X915V2 or E16V2) |
 | H10 | Bench door: strike (fail-secure), maglock (fail-safe), lock power supply with fire-alarm input, REX, door contact, simulated fire relay | Fire release drops the maglock whatever the software says |
 | H11 | UL Product iQ: A1210 and A1610 listings and their conditions; the -B variants | Written down |
@@ -470,16 +470,24 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 
 ### 7.6 Device security
 
-- **Network:** controllers and intercoms on the access-control VLAN (`10.152`). Allowed routes:
+- **Network:** controllers and intercoms on the access-control VLAN (`10.152`), **the intercoms apart from the controllers** (a VLAN or client
+  isolation of their own: an intercom hangs outside, and its cable is a way in). Allowed routes:
   - `entry-link`: out to `link.entry.photonind.com`;
-  - intercoms: to the Axis controller, Vox, our provisioning address and NTP.
+  - intercoms: to `entry-link`'s port on their door's controller, Vox, our provisioning address and NTP. Not to each other, not to anything else.
+- **The key that opens the door from a call crosses that network unencrypted** (`http://<controller>/v1/relay?…&key=…`; audits ENT-B-2). Whoever
+  listens there can open that door. Until the bench shows that Akuvox's web relay does HTTPS (H8), the network of their own is the protection:
+  the installer confirms it on the intercom, which says "Network not confirmed" until then. `entry-link` opens only within two minutes of a call.
+- **When an intercom's address or passwords were seen** (audit 2026-12-22, ENT-12): "Someone may have seen it" stops the old provisioning address
+  at once, and someone types the new one in. Its phone password is changed too (in PhotonVox for a door station), and the app says so until it is.
+  "Make new secrets" is the routine: the intercom moves by itself, and it is not done twice before the intercom has fetched.
 - **Passwords:** random, set by our cloud: the Axis root account through `entry-link` at claim time, Akuvox by provisioning.
 - **Firmware:** pinned to versions we have tested.
 - **`entry-link`:**
   - signed;
   - its device key never leaves the controller;
   - each controller can only fetch its own settings;
-  - a controller can be disabled in the cloud with one click.
+  - a controller can be taken out of service in the cloud (through the API; there is no button yet). That stops its link; what it does with the
+    cards it has is ENT-5 (audit 2026-12-22).
 
 ### 7.7 Licensing in Pennsylvania, Ohio and West Virginia (research 2026-11-13; not legal advice: confirm with counsel and the boards)
 

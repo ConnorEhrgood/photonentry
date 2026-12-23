@@ -205,3 +205,24 @@ def test_who_may_see_and_change_it(client, world, link, fake_vox):
     with as_person(world.pid("b-owner")) as s:
         assert s.execute(text("DELETE FROM vox_link RETURNING tenant_id")).all() == []
     assert connect(client, world, who="a-op").status_code == 403
+
+
+def test_a_leaked_intercom_waits_for_photonvox_to_make_a_new_phone_password(client, world, link, fake_vox, db):
+    """Audit 2026-12-22, ENT-12: PhotonEntry cannot change a door station's password; it says that it was seen until PhotonVox has a new one."""
+    ids = setup_site(client, world, link)
+    connect(client, world)
+    base = f"/tenants/{world.a}/sites/{world.a1}/intercoms/" + intercom(client, world, ids, vox_station_id="ds-1").json()["id"]
+    rotate = lambda: client.post(f"{base}/rotate", headers=auth("a-admin"), json={"leaked": True}).json()["sip_seen_at"]      # noqa: E731
+    assert rotate() is not None                                               # PhotonVox still has the password somebody saw
+    fake_vox.down = True
+    assert rotate() is not None                                               # and away, it stops nothing
+    fake_vox.down = False
+    fake_vox.stations["ds-1"]["sip"]["password"] = "pw-two-0123456789"
+    with SystemSession() as s:
+        assert vox.run_all(s, fake_vox, datetime.now(timezone.utc), sync=True) == (1, 0)
+    db.expire_all()
+    assert db.execute(select(Intercom.sip_seen_at)).scalar_one() is None
+    fake_vox.stations["ds-1"]["sip"]["password"] = "pw-three-0123456789"      # changed there first: copied with the new secrets
+    assert rotate() is None
+    fake_vox.stations["ds-1"]["name"], fake_vox.stations["ds-1"]["sip"]["port"] = "Lobby", 5062
+    assert rotate() is not None                                               # anything else changing is not a new password

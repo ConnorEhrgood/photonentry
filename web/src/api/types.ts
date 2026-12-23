@@ -178,6 +178,12 @@ export interface Intercom {
   rotated_at?: string | null
   /** Its secrets were made new and it has not fetched from its new address yet. */
   awaiting_new_settings?: boolean
+  /** Its old address serves it no more: somebody types the new one into it (audit ENT-12). */
+  address_to_type?: boolean
+  /** Somebody saw its phone password, and it is still in use. */
+  sip_seen_at?: string | null
+  /** The installer says that it is on a network of its own. */
+  own_network?: boolean
   /** The demo's simulated intercoms (docs/DEMO.md); sent to Photon staff only. */
   simulated?: boolean
 }
@@ -187,6 +193,8 @@ export interface IntercomSetup {
   unlock_code: string
   admin_user: string
   admin_password: string
+  /** What its web page still takes, until it has fetched the new settings. */
+  admin_password_before?: string | null
 }
 
 /** A PhotonVox door station, to choose for an intercom (never its SIP password). */

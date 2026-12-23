@@ -413,6 +413,9 @@ class Intercom(Base):
     provision_prev_hash: Mapped[Optional[str]] = mapped_column(String(64))
     provision_prev_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    admin_password_prev_sealed: Mapped[str] = mapped_column(Text, default="")   # what its web page still takes, until it has fetched the new settings
+    sip_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))   # its phone password was seen by someone and is still in use
+    own_network: Mapped[bool] = mapped_column(Boolean, default=False)          # the installer: it is on a network of its own (ARCHITECTURE §7.6)
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)                     # the demo's (docs/DEMO.md)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

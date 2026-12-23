@@ -201,3 +201,80 @@ def test_a_controller_reports_only_a_lan_address_for_the_unlock_url(client, worl
     add(client, world, ids)
     link.store.seen(ids["controller"], NOW, {"local_endpoint": "evil.example:80"})
     assert client.get(f"/tenants/{world.a}/sites/{world.a1}/intercoms", headers=auth("a-admin")).json()[0]["relay_target"] == ""
+
+
+def path_of(url):
+    return "/" + url.split("/", 3)[3] + "0C1105AABBCC.cfg"
+
+
+@pytest.fixture()
+def ic(client, world, link):
+    """An intercom that is set up and published: it has fetched its settings."""
+    from app.routes.provision import provision_throttle
+    provision_throttle.hits.clear()
+    ids = setup_site(client, world, link)
+    made = add(client, world, ids, sip_server="vox.example", sip_user="door-101", sip_password="sip-one").json()
+    link.store.seen(ids["controller"], NOW, {"local_endpoint": "10.152.0.20:8742"})
+    base, h = f"/tenants/{world.a}/sites/{world.a1}/intercoms/{made['id']}", auth("a-admin")
+    client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h)
+    setup = client.get(f"{base}/setup", headers=h).json()
+    assert client.get(path_of(setup["provision_url"])).status_code == 200
+    return {"base": base, "h": h, "setup": setup, "ids": ids, "id": made["id"]}
+
+
+def test_a_leaked_address_stops_at_once_and_hands_out_nothing_new(client, world, link, db, ic):
+    """Audit 2026-12-22, ENT-12: the old address used to serve the new secrets for a week, to whoever had it."""
+    base, h, old = ic["base"], ic["h"], ic["setup"]
+    assert old["admin_password_before"] is None
+    r = client.post(f"{base}/rotate", headers=h, json={"leaked": True})
+    assert r.status_code == 200 and r.json()["doors"] == "sent"
+    assert client.get(path_of(old["provision_url"])).status_code == 404                      # nothing for whoever saw it
+    v = r.json()
+    assert v["awaiting_new_settings"] and v["address_to_type"] and v["sip_seen_at"]           # its phone password was in the same settings
+    new = client.get(f"{base}/setup", headers=h).json()
+    # The installer types the new address in: the intercom's web page still takes the password it had.
+    assert new["provision_url"] != old["provision_url"] and new["admin_password_before"] == old["admin_password"] != new["admin_password"]
+    # Made new again before anyone typed it in: still the first password on its web page.
+    assert client.post(f"{base}/rotate", headers=h, json={"leaked": True, "sip_password": "sip-two"}).json()["sip_seen_at"] is None
+    new = client.get(f"{base}/setup", headers=h).json()
+    assert new["admin_password_before"] == old["admin_password"]
+    got = client.get(path_of(new["provision_url"]))
+    assert got.status_code == 200 and "Pwd = sip-two" in got.text
+    v = client.get(base.rsplit("/", 1)[0], headers=h).json()[0]
+    assert not v["awaiting_new_settings"] and not v["address_to_type"]
+    assert client.get(f"{base}/setup", headers=h).json()["admin_password_before"] is None
+    trail = [a.detail for a in db.execute(select(AuditLog).where(AuditLog.action == "intercom.rotate")).scalars()]
+    assert [d["leaked"] for d in trail] == [True, True] and "sip-two" not in str(trail)
+    # The phone password typed later, by hand: the same one again changes nothing, another one settles it.
+    client.post(f"{base}/rotate", headers=h, json={"leaked": True})
+    assert client.patch(base, headers=h, json={"sip_password": "sip-two"}).json()["sip_seen_at"]
+    assert client.patch(base, headers=h, json={"sip_password": "sip-three"}).json()["sip_seen_at"] is None
+
+
+def test_a_routine_change_is_not_made_twice_before_the_intercom_has_the_first(client, world, link, db, ic):
+    base, h, old = ic["base"], ic["h"], ic["setup"]
+    assert client.post(f"{base}/rotate", headers=h).json()["address_to_type"] is False
+    r = client.post(f"{base}/rotate", headers=h)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "not_fetched_yet"           # it would forget the only address the intercom knows
+    first = client.get(f"{base}/setup", headers=h).json()
+    assert client.get(path_of(old["provision_url"])).status_code == 200                      # its hourly fetch, from the address it knows
+    assert client.post(f"{base}/rotate", headers=h).status_code == 200                        # now it knows the new one
+    assert client.get(f"{base}/setup", headers=h).json()["admin_password_before"] == first["admin_password"]
+    assert client.get(path_of(first["provision_url"])).status_code == 200
+    # A week without a fetch: the old address is over, and the page says that the new one has to be typed in.
+    client.post(f"{base}/rotate", headers=h)
+    db.execute(text("UPDATE intercom SET provision_prev_until = now() - interval '1 minute', last_fetch_at = now() - interval '8 days'"))
+    db.commit()
+    v = client.get(base.rsplit("/", 1)[0], headers=h).json()[0]
+    assert v["awaiting_new_settings"] and v["address_to_type"]
+    assert client.post(f"{base}/rotate", headers=h).status_code == 200
+
+
+def test_the_installer_says_that_an_intercom_has_a_network_of_its_own(client, world, link):
+    """ENT-B-2: its opening key crosses the local network unencrypted."""
+    ids = setup_site(client, world, link)
+    made = add(client, world, ids).json()
+    assert made["own_network"] is False
+    r = client.patch(f"/tenants/{world.a}/sites/{world.a1}/intercoms/{made['id']}", headers=auth("a-admin"), json={"own_network": True})
+    assert r.json()["own_network"] is True
+    assert add(client, world, ids, mac="0C1105000009", own_network=True).json()["own_network"] is True

@@ -54,8 +54,9 @@ describe('Intercoms', () => {
     await user.click(within(setup).getByRole('button', { name: 'Make new secrets' }))
     await user.click(within(setup).getByRole('button', { name: 'Yes' }))
     expect(await within(setup).findByText('https://prov.example/provision/v1/new/')).toBeInTheDocument()
+    expect(calls.find((c) => c.path.endsWith('/rotate'))?.body).toEqual({ leaked: false })
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ name: 'Front intercom', door_id: 'd2', model: 'X915V2', mac: '0c:11:05:aa:bb:cc',
-      sip_server: 'vox.example', sip_port: 5061, sip_transport: 'tls', sip_user: 'door-101', sip_password: 'sip-secret', relay_address: '' })
+      sip_server: 'vox.example', sip_port: 5061, sip_transport: 'tls', sip_user: 'door-101', sip_password: 'sip-secret', relay_address: '', own_network: false })
     await user.click(within(setup).getByRole('button', { name: 'Done' }))
     expect(screen.getByText('Waiting for the intercom')).toBeInTheDocument()
   })
@@ -129,6 +130,53 @@ describe('Intercoms', () => {
   it('a simulated intercom (the demo\'s) says so to Photon staff', async () => {
     app({ [`GET ${S}/intercoms`]: [ic({ simulated: true })] })
     expect(await screen.findByText('Simulated')).toBeInTheDocument()
+  })
+
+  it('stops an address someone saw at once, and says what is still to do by hand (audit ENT-12)', async () => {
+    const user = userEvent.setup()
+    let now = ic({ last_fetch_at: new Date().toISOString(), own_network: false })
+    let setupNow: Record<string, unknown> = SETUP
+    let refuse = true
+    const { calls } = app({
+      [`GET ${S}/intercoms`]: () => [now], [`GET ${S}/intercoms/i1/setup`]: () => setupNow,
+      [`POST ${S}/intercoms/i1/rotate`]: () => {
+        if (refuse) { refuse = false; return new Response(JSON.stringify({ detail: { code: 'not_fetched_yet', detail: 'The intercom has not fetched its last new secrets yet.' } }), { status: 409 }) }
+        now = { ...now, awaiting_new_settings: true, address_to_type: true, sip_seen_at: '2026-12-22T10:00:00Z' }
+        setupNow = { ...SETUP, provision_url: 'https://prov.example/provision/v1/new/', admin_password: 'pw-after', admin_password_before: 'pw-admin' }
+        return now
+      },
+    })
+    expect(await screen.findByText('Network not confirmed')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Setup values' }))
+    const setup = screen.getByRole('dialog', { name: 'Set up Front intercom' })
+    await user.click(await within(setup).findByRole('button', { name: 'Make new secrets' }))
+    await user.click(within(setup).getByRole('button', { name: 'Yes' }))
+    expect(await within(setup).findByText('The intercom has not fetched its last new secrets yet.')).toBeInTheDocument()
+    await user.click(within(setup).getByRole('button', { name: 'Someone may have seen it' }))
+    await user.click(within(setup).getByRole('button', { name: 'Cancel' }))
+    await user.click(within(setup).getByRole('button', { name: 'Someone may have seen it' }))
+    await user.type(within(setup).getByLabelText(/Its new phone password/), 'sip-new')
+    await user.click(within(setup).getByRole('button', { name: 'Stop the old address now' }))
+    expect(await within(setup).findByText(/Its old address no longer works/)).toBeInTheDocument()
+    expect(within(setup).getByText(/change it at the phone system/)).toBeInTheDocument()
+    expect(await within(setup).findByText('https://prov.example/provision/v1/new/')).toBeInTheDocument()
+    expect(within(setup).getByText('pw-admin')).toBeInTheDocument()                    // what its web page takes until then
+    expect(within(setup).getByText('pw-after')).toBeInTheDocument()
+    expect(calls.filter((c) => c.path.endsWith('/rotate')).pop()?.body).toEqual({ leaked: true, sip_password: 'sip-new' })
+    await user.click(within(setup).getByRole('button', { name: 'Done' }))
+    expect(await screen.findByText('Type its new address in')).toBeInTheDocument()
+    expect(screen.getByText('Change its phone password')).toBeInTheDocument()
+  })
+
+  it('sends a door station’s password change to PhotonVox', async () => {
+    const user = userEvent.setup()
+    app({ [`GET ${S}/intercoms`]: [ic({ vox_station_id: 'ds-1', sip_seen_at: '2026-12-22T10:00:00Z', own_network: true })], [`GET ${S}/intercoms/i1/setup`]: SETUP })
+    await user.click(await screen.findByRole('button', { name: 'Setup values' }))
+    const setup = screen.getByRole('dialog')
+    expect(await within(setup).findByText(/make a new one for this door station in PhotonVox/)).toBeInTheDocument()
+    await user.click(within(setup).getByRole('button', { name: 'Someone may have seen it' }))
+    expect(within(setup).queryByLabelText(/Its new phone password/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Network not confirmed')).not.toBeInTheDocument()
   })
 
   it('operators do not see intercoms', async () => {

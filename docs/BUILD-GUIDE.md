@@ -147,6 +147,7 @@ the December 2026 audit, photon-suite `audit-2026-12-22/ENT.md`). Tick a line wi
 - [ ] Offline for 24 hours with a removal waiting: the card stops within a minute of reconnecting. Also power cycled while offline.
 - [ ] Lockdown across a controller restart, with a valid card, and with the owner's override.
 - [ ] The same card number given to a second person while the controller is offline.
+- [ ] The intercom's web relay over HTTPS (H8). If it does not work: the intercoms are on a network of their own at every site (ENT-B-2).
 
 **B. Code, before any customer door:**
 - [ ] ENT-1, ENT-2 and ENT-3 fixed and shown on the bench.
