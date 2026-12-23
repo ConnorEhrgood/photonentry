@@ -2,13 +2,14 @@
  * Everything else on the controller (Axis's defaults, the doors, access points and readers set up at commissioning) is left alone, except the
  * listed fields of the doors the settings name, and the unlock schedule we gave a door the settings no longer name.
  *
- * Order matters. Credentials that are gone are removed first, before anything that can be refused: a person who lost access must not keep it
- * because of something else in the settings (audit ENT-3). Then, because the controller checks references when an object is stored: schedules,
- * access profiles, users, credentials and door schedules are set; then doors; then the other stale objects are removed in the reverse order
- * (door schedules after the doors stopped pointing at them, schedules last).
+ * Order matters. What takes access away goes first, before anything that can be refused: a person who lost access must not keep it, and a door
+ * must not stand open, because of something else in the settings (audit ENT-3). Credentials that are gone are removed; the others lose what the
+ * settings take from them (turned off, a group less, a shorter time); doors that lose their unlock schedule are locked. Then, because the
+ * controller checks references when an object is stored: schedules, access profiles, users, credentials and door schedules are set; then doors;
+ * then the other stale objects are removed in the reverse order (door schedules after the doors stopped pointing at them, schedules last).
  *
  * Schedules are in the controller's local time, so its time zone is set to the site's before any schedule goes out (audit ENT-2). While that
- * fails, only access is taken away: a door must not unlock at the wrong hours.
+ * fails, only the first part happens: a door must not unlock at the wrong hours.
  *
  * A step the controller refuses does not stop the ones after it; every refusal is reported, and the whole is tried again later. Only a
  * controller that does not answer at all ends the run. */
@@ -231,8 +232,8 @@ static int apply_door(vapix *v, const cJSON *want, apply_stats *st) {
     return 0;
 }
 
-/* A door the settings no longer name loses the unlock schedule we gave it. */
-static int drop_doors(vapix *v, const cJSON *doors, apply_stats *st, refusals *r) {
+/* A door that the settings no longer name, or name without an unlock schedule, loses the one we gave it, and is locked. */
+static int lock_doors(vapix *v, const cJSON *doors, apply_stats *st, refusals *r) {
     cJSON *all = vapix_list(v, "doorcontrol", "axtdc:GetDoorConfigurationList", "DoorConfiguration");
     if (!all) return refused(r, v);
     int rc = 0;
@@ -240,7 +241,8 @@ static int drop_doors(vapix *v, const cJSON *doors, apply_stats *st, refusals *r
     while (rc == 0 && (cfg = cJSON_DetachItemFromArray(all, 0)) != NULL) {
         char token[80];
         snprintf(token, sizeof token, "%s", token_of(cfg));
-        if (strncmp(schedule_of(cfg), "pe-", 3) != 0 || find(doors, token)) {
+        const cJSON *want = find(doors, token);
+        if (strncmp(schedule_of(cfg), "pe-", 3) != 0 || (want && schedule_of(want)[0])) {
             cJSON_Delete(cfg);
         } else if (link_schedule(v, token, cfg, "") != 0) {
             rc = refused(r, v);
@@ -252,20 +254,52 @@ static int drop_doors(vapix *v, const cJSON *doors, apply_stats *st, refusals *r
     return rc;
 }
 
-/* Turn off the cards and PINs that the settings turn off, and nothing else. */
-static int disable_only(vapix *v, const cJSON *desired, const cJSON *current, apply_stats *st, refusals *r) {
-    cJSON *off = cJSON_CreateArray();
+static const char *text_of(const cJSON *obj, const char *key) {
+    const cJSON *t = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsString(t) ? t->valuestring : "";
+}
+
+static int has_profile(const cJSON *credential, const char *profile) {
+    const cJSON *p;
+    cJSON_ArrayForEach(p, cJSON_GetObjectItemCaseSensitive(credential, "CredentialAccessProfile"))
+        if (strcmp(text_of(p, "AccessProfile"), profile) == 0) return 1;
+    return 0;
+}
+
+static void put(cJSON *obj, const char *key, cJSON *value) {
+    cJSON_DeleteItemFromObjectCaseSensitive(obj, key);          /* the controller may have left an empty one out */
+    cJSON_AddItemToObject(obj, key, value);
+}
+
+/* `have` (a card or PIN on the controller) with only what `want` takes away: turned off, access profiles it no longer has, a later start or an
+ * earlier end (our times have one format, so text order is time order). */
+static cJSON *narrowed(const cJSON *have, const cJSON *want) {
+    cJSON *c = cJSON_Duplicate(have, 1);
+    if (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(want, "Enabled"))) {
+        put(c, "Enabled", cJSON_CreateBool(0));
+        put(c, "Status", cJSON_CreateString("Disabled"));
+    }
+    cJSON *profiles = cJSON_GetObjectItemCaseSensitive(c, "CredentialAccessProfile");
+    for (int i = cJSON_GetArraySize(profiles); i-- > 0;)
+        if (!has_profile(want, text_of(cJSON_GetArrayItem(profiles, i), "AccessProfile"))) cJSON_DeleteItemFromArray(profiles, i);
+    const char *from = text_of(want, "ValidFrom"), *to = text_of(want, "ValidTo"), *until = text_of(have, "ValidTo");
+    if (strcmp(from, text_of(have, "ValidFrom")) > 0) put(c, "ValidFrom", cJSON_CreateString(from));
+    if (to[0] && (!until[0] || strcmp(to, until) < 0)) put(c, "ValidTo", cJSON_CreateString(to));
+    return c;
+}
+
+/* Take from the cards and PINs what the settings take away, and give nothing yet. */
+static int narrow(vapix *v, const cJSON *desired, const cJSON *current, apply_stats *st, refusals *r) {
+    cJSON *less = cJSON_CreateArray();
     const cJSON *want;
     cJSON_ArrayForEach(want, desired) {
         const cJSON *have = find(current, token_of(want));
-        if (!have || !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(want, "Enabled"))) continue;
-        cJSON *c = cJSON_Duplicate(have, 1);
-        cJSON_ReplaceItemInObjectCaseSensitive(c, "Enabled", cJSON_CreateBool(0));
-        cJSON_ReplaceItemInObjectCaseSensitive(c, "Status", cJSON_CreateString("Disabled"));
-        cJSON_AddItemToArray(off, c);
+        cJSON *c = have ? narrowed(have, want) : NULL;
+        if (c && !same(c, have)) cJSON_AddItemToArray(less, c);
+        else cJSON_Delete(c);
     }
-    int rc = set_changed(v, &KINDS[CREDENTIALS], off, current, st, r);
-    cJSON_Delete(off);
+    int rc = set_changed(v, &KINDS[CREDENTIALS], less, current, st, r);
+    cJSON_Delete(less);
     return rc;
 }
 
@@ -287,16 +321,22 @@ int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
     refusals r = {"", 0};
     cJSON *current[NKINDS] = {0};
     /* A kind that cannot be listed is left alone in this run (`current` NULL), and the others still change. */
-    for (size_t n = 0; n < NKINDS; n++) {
-        size_t i = n == 0 ? CREDENTIALS : n <= CREDENTIALS ? n - 1 : n;
-        current[i] = list_all(v, &KINDS[i]);
-        if (!current[i] && refused(&r, v) != 0) goto out;
-        if (i == CREDENTIALS && current[i] && remove_stale(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
+    const managed *cards = &KINDS[CREDENTIALS];
+    current[CREDENTIALS] = list_all(v, cards);
+    if (!current[CREDENTIALS]) {
+        if (refused(&r, v) != 0) goto out;
+    } else if (remove_stale(v, cards, desired[CREDENTIALS], current[CREDENTIALS], st, &r) != 0
+               || narrow(v, desired[CREDENTIALS], current[CREDENTIALS], st, &r) != 0) {
+        goto out;
     }
+    if (lock_doors(v, doors, st, &r) != 0) goto out;
     const cJSON *zone = cJSON_GetObjectItemCaseSensitive(settings, "timezone");
     if (cJSON_IsString(zone) && zone->valuestring[0] && clock_set_zone(v, zone->valuestring) != 0 && cJSON_GetArraySize(desired[SCHEDULES]) > 0) {
-        if (refused(&r, v) == 0 && current[CREDENTIALS]) disable_only(v, desired[CREDENTIALS], current[CREDENTIALS], st, &r);
+        refused(&r, v);
         goto out;
+    }
+    for (size_t i = 0; i < NKINDS; i++) {
+        if (i != CREDENTIALS && !(current[i] = list_all(v, &KINDS[i])) && refused(&r, v) != 0) goto out;
     }
     for (size_t i = 0; i < NKINDS; i++) {
         if (current[i] && set_changed(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
@@ -304,7 +344,6 @@ int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
     cJSON_ArrayForEach(want, doors) {
         if (apply_door(v, want, st) != 0 && refused(&r, v) != 0) goto out;
     }
-    if (drop_doors(v, doors, st, &r) != 0) goto out;
     for (size_t i = NKINDS; i-- > 0;) {
         if (i != CREDENTIALS && current[i] && remove_stale(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
     }

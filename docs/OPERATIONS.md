@@ -72,7 +72,7 @@ production directory a few times with made-up credentials; the directory refused
 | `/readyz` 503 "the worker has not been heard from" | `docker logs photonentry-worker-1` | the worker is restarting (a configuration error is in its first lines) |
 | A controller "Wrong clock" | its text on the Overview page; `docker logs photonentry-api-1` ("clock is off by") | it cannot reach a time server: allow NTP (UDP 123) out of the access-control network. Until it is right it gets no removals and no lockdowns |
 | A controller "Going out of service" for long | whether it is online | it still opens its doors for the cards it has: connect it, or reset it to factory settings and mark it as wiped |
-| Settings refused: "time zone" | the error on the Overview page | the controller would not take the site's time zone; its schedules are left as they were, removals still go through |
+| Settings refused: "time zone" | the error on the Overview page | the controller would not take the site's time zone; its schedules are left as they were. Removals still go through, and doors that lose their unlock schedule lock |
 | Controllers "Offline" all at once | `link.` in the host Caddy; `docker logs photonentry-api-1` | the proxy, or the API restarting; controllers keep working and catch up |
 | An intercom never "Set up" | the intercom's Autop address; `prov.` reachable from the site | a mistyped address, or the site's firewall |
 | Sign-in loops or "We couldn't sign you in" | `OIDC_*`, the PhotonID application's redirect URIs | a wrong audience or client id |

@@ -76,10 +76,10 @@ the tests claim through the store (`store.claim`).
   - `pe-s-` schedule, `pe-g-` access profile (group), `pe-u-` user, `pe-c-` credential, `pe-d-` door schedule.
   - `entry-link` never touches anything else, apart from the timing fields and the schedule link of the doors the settings name.
 - **The order of changes on a controller** (`acap/entry-link/app/apply.c`):
-  - Remove credentials that are gone, before anything the controller could refuse.
-  - Set the site's time zone (`clock.c`). While that fails, no schedule goes out; cards are only removed or turned off.
+  - Take away first, before anything the controller could refuse: remove credentials that are gone; turn off, shorten or take groups from the
+    others; lock every door that loses its unlock schedule, or that the settings no longer name (Axis door schedules have no exit action).
+  - Set the site's time zone (`clock.c`). While that fails, nothing below happens.
   - Set: schedules, access profiles, users, credentials, door schedules; then doors.
-  - Lock a door that loses its unlock schedule, or that the settings no longer name (Axis door schedules have no exit action).
   - Remove the rest, in reverse: door schedules, users, access profiles, schedules.
   - The controller checks references when an object is stored or removed, and the simulator checks them strictly.
   - A refused step does not stop the ones after it. Every refusal is in `apply_error`, and the version is tried again after a minute.

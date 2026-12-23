@@ -359,6 +359,19 @@ def test_a_restart_during_the_emergency_override_locks_the_door_down_again(world
     until(lambda: mode(w, DOOR2) == "LockedDown", "the lockdown after the restart")
 
 
+def test_a_door_locks_even_when_its_other_settings_are_refused(world):
+    """ENT-3: a door time the controller does not take must not keep the door on the unlock schedule it lost."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    settings = front_and_side(w, cid, office=False)
+    settings["doors"][0]["AccessTime"] = "seven seconds"
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    assert "bad duration" in w.cloud.store.get(cid).apply_error and mode(w, DOOR1) == "Locked"
+
+
 def test_a_removed_card_goes_even_when_other_settings_are_refused(world):
     """ENT-3: taking a card away must not wait for an unlock schedule the controller refuses. Every refusal is reported."""
     w = world
@@ -513,13 +526,20 @@ def test_with_the_wrong_time_zone_only_access_is_taken_away(world):
     send(w, cid, front_and_side(w, cid))
     schedules = dict(w.device.store["Schedule"])
     holders = [{**h.model_dump(), "suspended": True} if h.id == "bob" else h.model_dump() for h in site().cardholders if h.id != "carol"]
-    settings = front_and_side(w, cid, cardholders=holders, holiday_calendar_id=None)
+    settings = front_and_side(w, cid, cardholders=holders, holiday_calendar_id=None, office=False)
     settings["timezone"] = "Mars/Olympus"                                              # the controller refuses it
+    alice = next(c for c in settings["credentials"] if c["token"] == "pe-c-alice-card")
+    assert mode(w, DOOR1) == "Unlocked" and len(alice["CredentialAccessProfile"]) > 1
+    kept = alice["CredentialAccessProfile"] = alice["CredentialAccessProfile"][:1]
+    alice["ValidTo"] = "2026-11-16T12:00:00Z"
     version = w.cloud.store.publish(cid, settings)
     until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
     assert "setTimeZone: HTTP 200 Invalid parameter" in w.cloud.store.get(cid).apply_error
     assert w.device.store["Schedule"] == schedules                                     # no schedule goes out
     assert present(w, BOB) == (False, "CredentialNotEnabled") and "pe-c-carol-card" not in w.device.store["Credential"]
+    now = w.device.store["Credential"]["pe-c-alice-card"]                               # one group less, and an earlier end
+    assert (now["CredentialAccessProfile"], now["ValidTo"], now["Enabled"]) == (kept, "2026-11-16T12:00:00Z", True)
+    assert mode(w, DOOR1) == "Locked"                                                   # and a door without its unlock schedule locks
 
 
 def test_a_controller_without_a_time_server_gets_one_and_a_working_one_is_left_alone(world):
