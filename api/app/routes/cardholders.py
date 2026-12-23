@@ -126,8 +126,9 @@ def _take_away(ctx: Ctx, holder_ids: List[uuid.UUID]) -> None:
         revocation.take_away(s, ctx.tenant_id, holder_ids, ctx.who.id, utcnow())
 
 
-def credential_view(c: Credential) -> Dict[str, Any]:
-    return {"id": str(c.id), "kind": c.kind, "card_format": c.card_format, "card_facility": c.card_facility, "hint": c.hint, "enabled": c.enabled,
+def credential_view(c: Credential, published: Set[str] = frozenset()) -> Dict[str, Any]:
+    """`published`: it is on in the settings last published at every site of the cardholder: the doors know it (or are about to)."""
+    return {"id": str(c.id), "published": str(c.id) in published, "kind": c.kind, "card_format": c.card_format, "card_facility": c.card_facility, "hint": c.hint, "enabled": c.enabled,
             "valid_from": c.valid_from.isoformat() if c.valid_from else None, "valid_to": c.valid_to.isoformat() if c.valid_to else None}
 
 
@@ -319,7 +320,9 @@ def _seal(body: CredentialIn) -> Tuple[str, str, str]:
 def list_credentials(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("entry.credential.issue")),
                      db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     h = _holder(db, ctx, holder_id, "entry.credential.issue")
-    return [credential_view(c) for c in db.execute(select(Credential).where(Credential.cardholder_id == h.id).order_by(Credential.created_at)).scalars()]
+    with SystemSession() as s:
+        published = revocation.published_credentials(s, sites_of(db, h.id))
+    return [credential_view(c, published) for c in db.execute(select(Credential).where(Credential.cardholder_id == h.id).order_by(Credential.created_at)).scalars()]
 
 
 @router.post("/cardholders/{holder_id}/credentials", status_code=201)

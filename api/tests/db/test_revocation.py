@@ -85,6 +85,25 @@ def test_revoked_and_turned_off_cards_and_pins_go_and_drafts_stay_behind(client,
     assert draft not in creds(link, site)
 
 
+def test_a_card_is_not_said_to_work_before_the_publish_that_sends_it(client, world, link, site):
+    """Audit 2026-12-22, ENT-15."""
+    base, h = f"/tenants/{world.a}/cardholders/{site['alice']}", auth("a-admin")
+    shown = lambda: {c["id"]: (c["enabled"], c["published"]) for c in client.get(f"{base}/credentials", headers=h).json()}      # noqa: E731
+    assert shown() == {site["card"]: (True, True), site["pin"]: (True, True)}
+    new = client.post(f"{base}/credentials", headers=h, json={"kind": "pin", "pin": "771234"}).json()
+    assert new["published"] is False and shown()[new["id"]] == (True, False)
+    client.patch(f"{base}/credentials/{site['card']}", headers=h, json={"enabled": False})
+    client.patch(f"{base}/credentials/{site['card']}", headers=h, json={"enabled": True})
+    assert shown()[site["card"]] == (True, False)                                       # turned on again: that waits for a publish
+    client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=h)
+    assert set(shown().values()) == {(True, True)}
+    annex = setup_site(client, world, link, site=world.a2, code="WXYZ-2345")             # a second site, never published
+    client.put(f"{base}/groups", headers=h, json={"group_ids": [site["staff"], annex["staff"]]})
+    assert set(shown().values()) == {(True, False)}
+    client.put(f"{base}/groups", headers=h, json={"group_ids": []})
+    assert set(shown().values()) == {(True, False)}                                      # no group: it opens nothing
+
+
 def test_shorter_validity_goes_out_and_longer_does_not(client, world, link, site):
     base, h = f"/tenants/{world.a}/cardholders", auth("a-admin")
     soon = (NOW + timedelta(days=1)).replace(microsecond=0)

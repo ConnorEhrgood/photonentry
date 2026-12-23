@@ -236,3 +236,9 @@ def test_the_command_line(demo_org, capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO('{"hq-lobby": "AAAA-1111"}'))
     assert main(["seed", "--timeout", "1"]) == 1 and "no claim code for" in capsys.readouterr().err
     assert main(["remove"]) == 0 and "demo removed" in capsys.readouterr().err
+
+
+def test_removing_the_demo_knows_every_table_of_ours():
+    from app.models import Base
+    ours = {t.name for t in Base.metadata.sorted_tables if "tenant_id" in t.c} - {"site", "access"}        # the directory's stay
+    assert ours - {"pending_republish"} == {m.__tablename__ for m in demo_seed.OWNED}                       # that one goes by itself (app/revocation.py)

@@ -6,6 +6,7 @@ import { useTenant } from '../auth/TenantContext'
 import { SitePicker, useSite, useSites } from '../components/sites'
 import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
 import { ago, siteTime } from '../lib/format'
+import { outcome } from '../lib/command'
 import { useLoad } from '../lib/useLoad'
 import { IntercomsSection } from './Intercoms'
 import { LockdownDialog, LockdownPanel } from '../components/Lockdown'
@@ -106,9 +107,15 @@ export function DoorsPage() {
   const active = lockdowns.data?.find((l) => l.active) ?? null
   // The controller ignores remote opens on a locked-down door: no button that would seem to work.
   const lockedDown = new Set(active?.doors.map((d) => d.door_id) ?? [])
-  const act = async (what: () => Promise<unknown>, done: string) => {
+  const open = async (d: Door) => {
     setError(null)
-    try { await what(); setNote(done) } catch (e) { setNote(null); setError(e instanceof Error ? e.message : String(e)) }
+    setNote(`${d.name}: asking its controller to open…`)
+    try {
+      const { id } = await api.post<{ id: string }>(`/tenants/${t}/doors/${d.id}/action`, { action: 'access' })
+      const r = await outcome(api, `/tenants/${t}/commands/${id}`)
+      setNote(r.ok ? `${d.name}: open for ${d.access_time_s} seconds.` : null)
+      if (!r.ok) setError(`${d.name} did not open: ${r.why || 'its controller refused'}.`)
+    } catch (e) { setNote(null); setError(e instanceof Error ? e.message : String(e)) }
   }
   return (
     <>
@@ -159,7 +166,7 @@ export function DoorsPage() {
                     )
                   })()}</td>
                   <td data-label="">{lockedDown.has(d.id) ? <span className="ph-hint">Locked down</span> : can('entry.door.unlock') && (
-                    <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void act(() => api.post(`/tenants/${t}/doors/${d.id}/action`, { action: 'access' }), `${d.name}: opening for ${d.access_time_s} seconds.`)}>
+                    <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void open(d)}>
                       Open now
                     </button>
                   )}</td>

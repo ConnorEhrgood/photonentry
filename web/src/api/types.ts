@@ -94,6 +94,8 @@ export interface Credential {
   card_facility: number | null
   hint: string
   enabled: boolean
+  /** On in the settings last published at every site of its holder: before that the doors do not know it. */
+  published?: boolean
   valid_from: string | null
   valid_to: string | null
 }

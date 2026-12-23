@@ -231,6 +231,15 @@ def site_state(db: Session, site_ids: Iterable[uuid.UUID]) -> Dict[uuid.UUID, st
     return out
 
 
+def published_credentials(db: Session, site_ids: Iterable[uuid.UUID]) -> Set[str]:
+    """The cards and PINs that are on in the published settings of every one of these sites (system session): only those are known to the doors
+    (audit 2026-12-22, ENT-15: a new card is no working card before the publish that sends it)."""
+    ids = set(site_ids)
+    known = [{k["id"] for c in crypto.open_json(p.document).get("cardholders", []) if not c.get("suspended") for k in c.get("credentials", []) if k.get("enabled", True)}
+             for p in db.execute(select(SitePublication).where(SitePublication.site_id.in_(ids))).scalars()]
+    return set.intersection(*known) if known and len(known) == len(ids) else set()
+
+
 OFFLINE_AFTER = timedelta(minutes=2)          # as the app shows it (web controllerState, app/consolefeed.py)
 
 

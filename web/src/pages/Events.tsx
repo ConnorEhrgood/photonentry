@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { SitePicker, useSite, useSites } from '../components/sites'
 import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
+import { siteTime } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 import { describe } from '../lib/words'
 
@@ -31,7 +32,7 @@ export function EventsPage() {
                 const d = describe(e)
                 return (
                   <tr key={`${e.controller_id}-${e.seq}`} className={`ph-edge ph-edge-${d.tone}`}>
-                    <td className="pe-who" data-label="When">{new Date(e.occurred_at).toLocaleString()}</td>
+                    <td className="pe-who" data-label="When">{siteTime(e.occurred_at, site?.timezone, true)}</td>
                     <td data-label="What"><StatusBadge tone={d.tone}>{d.text}</StatusBadge></td>
                     <td data-label="Door">{e.door ?? <span className="ph-hint">Unknown door</span>}</td>
                     <td data-label="Who">{e.cardholder ?? (e.answered_by ? `Answered by ${e.answered_by}` : '')}</td>

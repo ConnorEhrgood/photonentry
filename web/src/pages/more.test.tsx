@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
 import { ago, siteTime } from '../lib/format'
+import { CredentialBadge } from './People'
 import { meWith, OWNER, renderApp, TECH_A, TECH_B } from '../test/helpers'
 
 const T = '/tenants/t1'
@@ -196,5 +197,19 @@ describe('somebody whose app access ended (audit PID-12)', () => {
     page({ ...ann, suspended: true, suspended_why: 'left' })
     await user.click(await screen.findByRole('button', { name: 'Ann' }))
     expect(screen.getByText('Suspended by PhotonEntry: they left this organization in PhotonID.')).toBeInTheDocument()
+  })
+})
+
+describe('what a card does at the doors now (audit ENT-15)', () => {
+  const holder = { id: 'h1', name: 'Ann', ref: null, email: '', person_id: null, suspended: false, valid_from: null, valid_to: null, groups: ['g1'] }
+  const card = { id: 'k1', kind: 'card' as const, card_format: 'w34' as const, card_facility: null, hint: '…1', enabled: true, published: true, valid_from: null, valid_to: null }
+  const NOW = Date.parse('2026-12-22T12:00:00Z')
+  it.each([
+    [{}, {}, 'Works'], [{ published: false }, {}, 'Not published yet'], [{ enabled: false }, {}, 'Turned off'], [{}, { suspended: true }, 'Suspended'],
+    [{ valid_to: '2026-12-01T00:00:00Z' }, {}, 'Expired'], [{}, { valid_to: '2026-12-01T00:00:00Z' }, 'Expired'], [{}, { groups: [] }, 'No access group yet'],
+    [{ valid_from: '2027-01-01T00:00:00Z' }, {}, 'Not valid yet'],
+  ])('%o %o: %s', (c, h, text) => {
+    render(<CredentialBadge c={{ ...card, ...c }} holder={{ ...holder, ...h }} now={NOW} />)
+    expect(screen.getByText(text)).toBeInTheDocument()
   })
 })

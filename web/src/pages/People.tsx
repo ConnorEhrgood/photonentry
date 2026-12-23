@@ -27,6 +27,18 @@ export function DoorsBadge({ doors }: { doors?: Cardholder['doors'] }) {
   return null
 }
 
+/** What a card or PIN does at the doors now: never "Works" before the publish that sends it (audit ENT-15). */
+export function CredentialBadge({ c, holder, now = Date.now() }: { c: Credential; holder: Cardholder; now?: number }) {
+  if (!c.enabled) return <StatusBadge tone="warning">Turned off</StatusBadge>
+  if (holder.suspended) return <StatusBadge tone="warning">Suspended</StatusBadge>
+  const ends = [c.valid_to, holder.valid_to].some((t) => t && new Date(t).getTime() <= now)
+  if (ends) return <StatusBadge tone="warning">Expired</StatusBadge>
+  if (holder.groups.length === 0) return <StatusBadge tone="info">No access group yet</StatusBadge>
+  if (c.published === false) return <StatusBadge tone="info">Not published yet</StatusBadge>
+  if ([c.valid_from, holder.valid_from].some((t) => t && new Date(t).getTime() > now)) return <StatusBadge tone="info">Not valid yet</StatusBadge>
+  return <StatusBadge tone="ok">Works</StatusBadge>
+}
+
 /** The people who open doors (cardholders: PhotonEntry's own records), their groups and their cards and PINs. */
 export function PeoplePage() {
   const { api } = useAuth()
@@ -232,7 +244,7 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
         {(list.data ?? []).map((c) => (
           <li key={c.id} className="pe-item">
             {c.kind === 'card' ? <>Card {c.card_facility != null ? `facility ${c.card_facility} ` : ''}{c.hint}</> : 'PIN'}{' '}
-            {c.enabled ? <StatusBadge tone="ok">Works</StatusBadge> : <StatusBadge tone="warning">Turned off</StatusBadge>}{' '}
+            <CredentialBadge c={c} holder={holder} />{' '}
             <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void api.patch(`${base}/${c.id}`, { enabled: !c.enabled }).then(list.reload).then(onChanged)}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
             <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => api.del(`${base}/${c.id}`).then(list.reload).then(onChanged)} />
           </li>
@@ -247,7 +259,9 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
             <div className="ph-field"><label htmlFor="c-format">Format</label>
               <select id="c-format" className="ph-input" value={format} onChange={(e) => setFormat(e.target.value)}>{FORMATS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}</select></div>
             {format === 'h10301' && <div className="ph-field"><label htmlFor="c-fac">Facility code</label><input id="c-fac" className="ph-input" inputMode="numeric" value={facility} onChange={(e) => setFacility(e.target.value)} /></div>}
-            <div className="ph-field"><label htmlFor="c-num">Card number</label><input id="c-num" className="ph-input" inputMode="numeric" value={number} onChange={(e) => setNumber(e.target.value)} /></div>
+            <div className="ph-field"><label htmlFor="c-num">Card number</label><input id="c-num" className="ph-input" inputMode="numeric" value={number} onChange={(e) => setNumber(e.target.value)} />
+              <span className="ph-hint">Ordinary cards (125 kHz proximity, MIFARE Classic, or any card read by its serial number) can be copied in seconds.
+                For doors that matter use DESFire EV3 cards with their own key.</span></div>
           </>
         ) : (
           <>
