@@ -77,6 +77,7 @@ the tests claim through the store (`store.claim`).
   - `entry-link` never touches anything else, apart from the timing fields and the schedule link of the doors the settings name.
 - **The order of changes on a controller** (`acap/entry-link/app/apply.c`):
   - Remove credentials that are gone, before anything the controller could refuse.
+  - Set the site's time zone (`clock.c`). While that fails, no schedule goes out; cards are only removed or turned off.
   - Set: schedules, access profiles, users, credentials, door schedules; then doors.
   - Lock a door that loses its unlock schedule, or that the settings no longer name (Axis door schedules have no exit action).
   - Remove the rest, in reverse: door schedules, users, access profiles, schedules.
@@ -88,7 +89,8 @@ the tests claim through the store (`store.claim`).
     row cursor moves.
   - **The cloud** stores events exactly once, in order, and acknowledges with `ack_seq`.
   - **After a crash,** duplicates are possible and losses are not. `ref` (the controller's event token) identifies a duplicate.
-- **Commands** carry `expires_at`. `entry-link` refuses one that arrives late and remembers the last 64 ids it carried out.
+- **Commands** carry `expires_at`, by the cloud's clock (`now` in every sync answer). `entry-link` refuses one that arrives late and remembers the
+  last 64 ids it carried out.
 
 ## The demo organization (docs/DEMO.md)
 

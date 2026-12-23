@@ -202,3 +202,13 @@ def test_a_controller_leaves_service_once_it_has_its_last_settings(store):
     assert store.get(cid).state == "disabled"
 
 
+def test_a_wrong_clock_is_noted_on_a_known_controller_until_its_next_sync(store):
+    """ENT-2: before, the app said only "offline"."""
+    cid = _claimed(store).id
+    store.seen(cid, T0, {"uptime_s": 5})
+    store.wrong_clock("k1", 7200, T0 + timedelta(minutes=1))
+    got = store.get(cid)
+    assert got.health == {"uptime_s": 5, "clock_ahead_s": 7200, "clock_refused_at": "2026-11-13T12:01:00+00:00"} and got.last_seen == T0
+    store.seen(cid, T0 + timedelta(minutes=2), {"uptime_s": 9})
+    assert store.get(cid).health == {"uptime_s": 9}
+    store.wrong_clock("never-seen", 7200, T0)                         # nothing to note it on, and nothing is made up

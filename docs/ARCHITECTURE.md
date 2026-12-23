@@ -124,7 +124,7 @@ primary user; the customer's admin, front desk and staff come second.
 | **Devices talk only outbound** | `entry-link` dials out (WSS 443). Intercoms pull their settings and register to Vox outbound. Nothing at a site listens on the internet |
 | Device credentials are their own namespace | Each controller's `entry-link` has its own key made on the device; one revocation per controller |
 | **Site autonomy** | **Absolute for doors** (decision 5) |
-| Two timestamps | Every door event keeps the controller's time and ingest time; clock drift is reported |
+| Two timestamps | Every door event keeps the controller's time and ingest time. The controller's clock is compared with ours at every sync: a warning from 5 seconds, critical from 30; refused from 5 minutes (`app/clocks.py`) |
 | Staff act visibly | Partner and Photon staff show as "Partner support"; every remote unlock names its person |
 | Never dark over billing | A restricted account keeps every door and credential working; only changes stop |
 | Declarative configuration | A site's access settings are one JSON document, compiled into controllers (decision 6) |
@@ -281,6 +281,8 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H9 | QR visitor pass: a QR code with a credential number read by the Akuvox, passed by Wiegand, accepted by the Axis within its time window | Works offline (needs a QR-to-card model: S539, X915V2 or E16V2) |
 | H10 | Bench door: strike (fail-secure), maglock (fail-safe), lock power supply with fire-alarm input, REX, door contact, simulated fire relay | Fire release drops the maglock whatever the software says |
 | H12 | **Leaving during a lockdown** (sim/reference/AXIS-LOCKDOWN.md §3, 6 to 9): exit button on the controller's REX input, exit button that cuts the power, lever; strike and maglock; a lockdown and a release sent twice; the emergency override; an unlock schedule that ends during the lockdown | Written down per lock and exit type; no lockdown on any door where leaving failed |
+| H13 | **The clock** (sim/reference/AXIS-TIME.md): the factory time zone and time servers; the site's zone set by `entry-link`; both daylight-saving changes; a holiday; no time server; the clock wrong by 1, 5 and 60 minutes | Doors unlock at the site's hours; a wrong clock shows in the app within a minute |
+| H14 | **Taking away**: an unlock schedule, and a door, removed during open hours; a schedule still in use removed; a controller taken out of service | The door locks; cards are gone whatever the controller refuses |
 | H11 | UL Product iQ: A1210 and A1610 listings and their conditions; the -B variants | Written down |
 
 **The bench kit (Connor decides; nothing is bought):**
@@ -451,6 +453,8 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 
 - **Network:** controllers and intercoms on the access-control VLAN (`10.152`). Allowed routes:
   - `entry-link`: out to `link.entry.photonind.com`;
+  - the controller itself: NTP (UDP 123) to its time server, `time.cloudflare.com` and `time.nist.gov` unless the network offers one. Without
+    the right time its schedules are wrong, and more than five minutes off the link refuses it;
   - intercoms: to the Axis controller, Vox, our provisioning address and NTP.
 - **Passwords:** random, set by our cloud: the Axis root account through `entry-link` at claim time, Akuvox by provisioning.
 - **Firmware:** pinned to versions we have tested.

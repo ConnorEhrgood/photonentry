@@ -87,7 +87,7 @@ Testable with no hardware and no database.
 2. **Tables:**
    - sites' doors, controllers (claimed key, site, inventory), cardholders and credentials (card numbers and PINs Fernet-encrypted);
    - access groups, schedules, holiday calendars;
-   - settings versions, the command queue, door events (a TimescaleDB hypertable), audit.
+   - settings versions, the command queue, door events (a normal table; a TimescaleDB hypertable when volume calls for it), audit.
 3. **The link store on Postgres**, passing the same tests as the in-memory store. A long-poll wakes on Postgres `LISTEN/NOTIFY`.
 4. **API with PhotonID sign-in:** claim a controller by code; doors from the controller's inventory; cardholders and credentials (one at a
    time and bulk CSV); groups, schedules, holidays; publish; remote unlock and lockdown (sensitive capabilities, audited); events.
@@ -125,7 +125,7 @@ Visitor passes (QR as a credential number, and PIN), the phone unlock page, lock
 
 1. Build `entry-link` with Axis's ACAP Native SDK container (the free public image) on LXC 800. Use the app service account from D-Bus
    (AXIS OS 11.8+) instead of the simulator's configured login.
-2. **GATE H (Connor):** the bench kit (ARCHITECTURE §3.6, about $2.9k). Then bench tests H1–H11, written up in `docs/SPIKES.md`. Any
+2. **GATE H (Connor):** the bench kit (ARCHITECTURE §3.6, about $2.9k). Then bench tests H1–H14, written up in `docs/SPIKES.md`. Any
    difference between the simulator and the real controller is fixed in the simulator first, then in the code.
 3. **GATE S (Connor):** an axis.com account for app signing (Photon's name, Connor the holder). The signing key is kept like PhotonBoard's
    release key.

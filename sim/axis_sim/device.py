@@ -105,6 +105,9 @@ class Device:
         self._rowid = itertools.count(1)
         self.calls: List[str] = []
         self.offline = False                             # the test harness can make the device refuse every request
+        # The time client (ntp.cgi). INFERRED: a new controller takes its time servers from the network (DHCP), here one that offers none.
+        self.ntp: Dict[str, Any] = {"enabled": True, "NTSEnabled": False, "serversSource": "DHCP", "maxSupportedStaticServers": 4, "staticServers": [],
+                                    "advertisedServers": [], "staticNTSKEServers": [], "synced": False}
         self.read_to = 0                                 # the highest RowID a reader has asked for rows after (the demo waits on it)
         self._factory()
 

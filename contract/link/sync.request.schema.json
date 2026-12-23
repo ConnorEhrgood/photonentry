@@ -109,6 +109,33 @@
           "title": "Queued Events",
           "type": "integer"
         },
+        "time_servers": {
+          "default": "",
+          "description": "The time servers it uses, separated by spaces",
+          "maxLength": 256,
+          "title": "Time Servers",
+          "type": "string"
+        },
+        "time_synced": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether it has set its clock by them since it started",
+          "title": "Time Synced"
+        },
+        "timezone": {
+          "default": "",
+          "description": "The controller's time zone (IANA name), as it says",
+          "maxLength": 64,
+          "title": "Timezone",
+          "type": "string"
+        },
         "uptime_s": {
           "default": 0,
           "minimum": 0,

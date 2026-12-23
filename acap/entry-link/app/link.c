@@ -17,6 +17,7 @@
 
 #include "../../vendor/cjson/cJSON.h"
 #include "apply.h"
+#include "clock.h"
 #include "door.h"
 #include "http.h"
 #include "local.h"
@@ -33,6 +34,7 @@
 #define OVERRIDE_MAX_S 300              /* locked down again after this at the latest, even if the controller still says "Accessed" */
 #define RETRY_FAILED_S 60
 #define REAPPLY_S 3600
+#define CLOCK_S 600                     /* the clock's settings are read this often, and checked at once when the cloud says the clock is wrong */
 #define INVENTORY_S 600
 #define LOCAL_MAX_FAILS 10              /* refused intercom requests per minute before every request is refused for the rest of it */
 
@@ -61,6 +63,10 @@ typedef struct {
     char *inventory_sent;                /* the inventory as last delivered */
     cJSON *inventory;                    /* the inventory as last read */
     time_t inventory_at, started;
+    clock_state clock;                   /* the controller's time zone and time servers as last read */
+    time_t clock_at;                     /* when; 0: read it now */
+    int clock_wrong;                     /* the cloud refused our last request because of the time in it */
+    long ahead;                          /* how many seconds the controller's clock is ahead of the cloud's, as of the last reply */
     char local_endpoint[80];             /* "10.152.0.20:8742" while the intercoms' endpoint is open */
 } link_state;
 
@@ -155,6 +161,20 @@ static http_result post(link_state *s, http_client *http, const char *path, cons
     return http_post_json(http, url, body, strlen(body), NULL, NULL, line, timeout_s);
 }
 
+/* A refusal because of the time in the request (HTTP 401, "code": "clock"): our key is fine, the controller's clock is not. */
+static int note_clock(link_state *s, const http_result *r) {
+    cJSON *o = r->status == 401 ? cJSON_Parse(r->body) : NULL;
+    const cJSON *code = cJSON_GetObjectItemCaseSensitive(o, "code");
+    int wrong = cJSON_IsString(code) && strcmp(code->valuestring, "clock") == 0;
+    cJSON_Delete(o);
+    pthread_mutex_lock(&s->mu);
+    if (wrong && !s->clock_wrong) s->clock_at = 0;
+    if (r->status) s->clock_wrong = wrong;
+    pthread_mutex_unlock(&s->mu);
+    if (wrong) LOG_ERR("the cloud refused us because this controller's clock is wrong: check its time servers");
+    return wrong;
+}
+
 static int hello(link_state *s, http_client *http) {
     cJSON *req = cJSON_CreateObject();
     cJSON_AddStringToObject(req, "public_key", s->pub);
@@ -169,6 +189,7 @@ static int hello(link_state *s, http_client *http) {
     http_result r = post(s, http, "/link/v1/hello", body, 30);
     free(body);
     int rc = SYNC_NETWORK;
+    note_clock(s, &r);
     cJSON *out = r.status == 200 ? cJSON_Parse(r.body) : NULL;
     const cJSON *st = cJSON_GetObjectItemCaseSensitive(out, "state");
     if (cJSON_IsString(st)) {
@@ -239,7 +260,7 @@ static void run_command(link_state *s, vapix *v, const cJSON *cmd) {
     s->done_next = (s->done_next + 1) % DONE_RING;
 
     time_t expires = parse_iso_utc(exp->valuestring);
-    if (expires < 0 || time(NULL) >= expires) {
+    if (expires < 0 || time(NULL) - s->ahead >= expires) {        /* by the cloud's clock, which set it */
         LOG_WARN("command %s (%s) arrived after it expired; not carried out", id->valuestring, kind->valuestring);
         add_result(s, id->valuestring, 0, "expired before it arrived");
         return;
@@ -275,18 +296,22 @@ static void apply_held(link_state *s, vapix *v) {
         s->failed_version = 0;
         s->apply_error[0] = '\0';
         s->inventory_at = 0;                /* read the inventory again: a door may have been renamed */
+        s->clock_at = 0;                    /* and the clock's settings: the time zone may be new */
     } else {
         LOG_ERR("settings version %ld not applied: %s", version, v->fault);
         s->failed_version = version;
         snprintf(s->apply_error, sizeof s->apply_error, "%s", v->fault);
-        s->failed_at = time(NULL);
+        s->failed_at = mono();
     }
-    s->applied_at = time(NULL);
+    s->applied_at = mono();
     save_state(s);
 }
 
 static void handle_reply(link_state *s, vapix *v, const cJSON *reply) {
     queue_ack(&s->queue, num(reply, "ack_seq", 0));
+    const cJSON *now = cJSON_GetObjectItemCaseSensitive(reply, "now");
+    time_t cloud = cJSON_IsString(now) ? parse_iso_utc(now->valuestring) : -1;
+    if (cloud > 0) s->ahead = (long)(time(NULL) - cloud);
     const cJSON *settings = cJSON_GetObjectItemCaseSensitive(reply, "settings");
     if (cJSON_IsObject(settings) && num(settings, "version", 0) != s->applied_version) {
         cJSON_Delete(s->settings);
@@ -328,11 +353,14 @@ static int sync_once(link_state *s, http_client *http, vapix *v, int wait, int w
     s->results = cJSON_CreateArray();
     cJSON_AddItemReferenceToObject(req, "results", results);
     cJSON *health = cJSON_AddObjectToObject(req, "health");
-    cJSON_AddNumberToObject(health, "uptime_s", (double)(time(NULL) - s->started));
+    cJSON_AddNumberToObject(health, "uptime_s", (double)(mono() - s->started));
     cJSON_AddNumberToObject(health, "queued_events", queue_size(&s->queue));
     char clock[32];
     now_iso(clock, sizeof clock);
     cJSON_AddStringToObject(health, "clock", clock);
+    if (s->clock.timezone[0]) cJSON_AddStringToObject(health, "timezone", s->clock.timezone);
+    if (s->clock.servers[0]) cJSON_AddStringToObject(health, "time_servers", s->clock.servers);
+    if (s->clock.synced >= 0) cJSON_AddBoolToObject(health, "time_synced", s->clock.synced);
     if (s->local_endpoint[0]) cJSON_AddStringToObject(health, "local_endpoint", s->local_endpoint);
     cJSON_AddBoolToObject(req, "wait", wait && sent_events == 0);
     char *body = cJSON_PrintUnformatted(req);
@@ -341,6 +369,7 @@ static int sync_once(link_state *s, http_client *http, vapix *v, int wait, int w
 
     http_result r = post(s, http, "/link/v1/sync", body, wait ? 60 : 30);
     free(body);
+    int wrong_clock = note_clock(s, &r);
     cJSON *reply = cJSON_Parse(r.body);
     int rc = SYNC_OK;
 
@@ -363,6 +392,8 @@ static int sync_once(link_state *s, http_client *http, vapix *v, int wait, int w
         if (r.status == 403 && cJSON_IsString(st)) {
             rc = strcmp(st->valuestring, "disabled") == 0 ? SYNC_DISABLED : SYNC_PENDING;
             s->claimed = 0;
+        } else if (wrong_clock) {
+            rc = SYNC_REFUSED;                  /* the cloud knows us; tried again with the clock's settings checked */
         } else if (r.status == 401) {
             rc = SYNC_PENDING;                  /* the cloud does not know our key (any more): introduce ourselves again */
             s->claimed = 0;
@@ -450,6 +481,10 @@ static int read_events(link_state *s, vapix *v) {
                 continue;
             }
         }
+        if (n == 0) {                              /* nothing new: nothing to write, which happens once a second for years (ENT-14) */
+            cJSON_Delete(out);
+            return queued;
+        }
         pthread_mutex_lock(&s->mu);
         const cJSON *row;
         cJSON_ArrayForEach(row, rows) {
@@ -504,6 +539,22 @@ static void *events_thread(void *arg) {
     return NULL;
 }
 
+/* The controller needs a time server before anything else works: requests more than five minutes off are refused, the first hello too. */
+static void check_clock(link_state *s, vapix *v) {
+    pthread_mutex_lock(&s->mu);
+    time_t now = mono();
+    int due = now - s->clock_at >= CLOCK_S, wrong = s->clock_wrong;
+    if (due) s->clock_at = now;
+    pthread_mutex_unlock(&s->mu);
+    if (!due) return;
+    clock_ensure_server(v, s->cfg->time_servers, wrong);
+    clock_state c;
+    clock_read(v, &c);
+    pthread_mutex_lock(&s->mu);
+    s->clock = c;
+    pthread_mutex_unlock(&s->mu);
+}
+
 static void *control_thread(void *arg) {
     link_state *s = arg;
     http_client *http = http_client_new();
@@ -513,6 +564,7 @@ static void *control_thread(void *arg) {
         pthread_mutex_lock(&s->mu);
         int claimed = s->claimed;
         pthread_mutex_unlock(&s->mu);
+        check_clock(s, &v);
         if (!claimed) {
             int rc = hello(s, http);
             if (rc == SYNC_OK) {
@@ -527,7 +579,7 @@ static void *control_thread(void *arg) {
             for (int i = 0; i < (rc == SYNC_DISABLED ? 60 : 5) && !stopping; i++) nap_ms(1000);
             continue;
         }
-        time_t now = time(NULL);
+        time_t now = mono();
         pthread_mutex_lock(&s->mu);
         int need_inventory = now - s->inventory_at >= INVENTORY_S;
         pthread_mutex_unlock(&s->mu);
@@ -807,7 +859,7 @@ int link_run(const link_config *cfg) {
     }
     save_state(s);
     s->results = cJSON_CreateArray();
-    s->started = time(NULL);
+    s->started = mono();
     s->applied_at = s->started;                    /* the settings on disk were applied before the restart; drift is checked hourly */
     LOG_INFO("entry-link %s, key %s, claim code %s, %d events queued, settings version %ld", APP_VERSION, s->kid, s->claim,
              queue_size(&s->queue), s->applied_version);

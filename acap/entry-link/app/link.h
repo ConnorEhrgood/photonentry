@@ -23,6 +23,7 @@ typedef struct {
     int event_poll_ms;
     const char *local_bind;     /* the intercoms' endpoint: address and port (0: off) */
     int local_port;
+    const char *time_servers;   /* set on a controller that has none, separated by commas (clock.h) */
     int call_window_s;          /* unlock from a call only within this long of a call the intercom placed, from its address (0: no check) */
 } link_config;
 

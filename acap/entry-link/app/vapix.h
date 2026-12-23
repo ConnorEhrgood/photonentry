@@ -19,6 +19,10 @@ typedef struct {
 /* Call one method. Takes ownership of `msg` (NULL: {}). Returns the response object (caller deletes) or NULL with `fault` set. */
 cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg);
 
+/* One method of a JSON CGI (POST /axis-cgi/<cgi>, {"apiVersion", "method", "params"}): returns its "data" object (caller deletes) or NULL with
+ * `fault` set. These answer an error with HTTP 200 and an "error" object. Takes ownership of `params` (NULL: none). */
+cJSON *vapix_cgi(vapix *v, const char *cgi, const char *method, cJSON *params);
+
 /* Every item of a Get<X>List, following NextStartReference. Returns a JSON array (caller deletes) or NULL. */
 cJSON *vapix_list(vapix *v, const char *endpoint, const char *method, const char *key);
 

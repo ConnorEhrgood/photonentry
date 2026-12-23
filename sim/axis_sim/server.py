@@ -2,7 +2,7 @@
 
     POST /vapix/doorcontrol   tdc + axtdc        POST /vapix/pacs       tac + pacsaxis + axudb
     POST /vapix/schedule      axsch              POST /vapix/idpoint    axtid
-    POST /vapix/eventlogger   axlog
+    POST /vapix/eventlogger   axlog              POST /axis-cgi/time.cgi, /axis-cgi/ntp.cgi (time zone, time servers)
 
 Body `{"prefix:Method": {...}}`; the response is the message itself (`{}` when empty, `{"Token": [...]}` for every Set). A fault is HTTP 400
 (`env:Sender`) or 500 (`env:Receiver`) with Axis's JSON fault body (the status codes are INFERRED: Axis documents none).
@@ -22,6 +22,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -304,6 +305,37 @@ class Api:
         return None
 
 
+def cgi(dev: Device, name: str, body: Any) -> Dict[str, Any]:
+    """The JSON CGIs for the time (sim/reference/AXIS-TIME.md): errors come with HTTP 200 and an `error` object."""
+    if not isinstance(body, dict) or not isinstance(body.get("params", {}), dict):
+        return {"error": {"code": 3000, "message": "Invalid JSON data"}}
+    method, params = body.get("method"), body.get("params") or {}
+    out: Dict[str, Any] = {"apiVersion": "1.0", "method": method}
+    dev.calls.append(f"{name}:{method}")
+    if name == "time.cgi" and method == "getDateTimeInfo":
+        utc = dev.now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {**out, "data": {"dateTime": utc, "localDateTime": dev.now_local().isoformat(timespec="seconds"), "timeZone": dev.tz,
+                                "maxYearSupported": 2037, "dstEnabled": True}}
+    if name == "time.cgi" and method == "setTimeZone":
+        try:
+            ZoneInfo(params["timeZone"])
+        except (KeyError, ValueError, TypeError, OSError):
+            return {**out, "error": {"code": 4004, "message": "Invalid parameter(s)"}}
+        dev.tz = params["timeZone"]
+        dev.tick()
+        return {**out, "data": {"timeZone": dev.tz}}
+    if name == "ntp.cgi" and method == "getNTPInfo":
+        return {**out, "data": {"client": dict(dev.ntp)}}
+    if name == "ntp.cgi" and method == "setNTPClientConfiguration":
+        if params.get("serversSource") not in ("DHCP", "static") or not isinstance(params.get("enabled"), bool):
+            return {**out, "error": {"code": 4004, "message": "Invalid parameter(s)"}}
+        dev.ntp.update({k: v for k, v in params.items() if k in dev.ntp})
+        # The simulator's clock is right by itself: a client with a server is in step with it at once.
+        dev.ntp["synced"] = dev.ntp["enabled"] and bool(dev.ntp["staticServers" if params["serversSource"] == "static" else "advertisedServers"])
+        return {**out, "data": {}}
+    return {**out, "error": {"code": 4000, "message": "Method does not exist"}}
+
+
 class DigestAuth:
     """HTTP Digest (RFC 2617, MD5, qop=auth) and Basic, for one account. Nonces live 5 minutes."""
 
@@ -370,17 +402,37 @@ def create_app(device: Device, user: str = "root", password: str = "pass", max_l
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.api = api
 
+    def refused(request: Request) -> Optional[JSONResponse]:
+        if device.offline:
+            return JSONResponse({"detail": "simulated outage"}, status_code=503)
+        if auth.check(request.headers.get("authorization"), "POST"):
+            return None
+        resp = JSONResponse({"detail": "unauthorized"}, status_code=401)
+        for k, v in auth.challenge():
+            resp.headers.append(k, v)
+        return resp
+
+    @app.post("/axis-cgi/{name}")
+    async def axis_cgi(name: str, request: Request):
+        if name not in ("time.cgi", "ntp.cgi"):
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        no = refused(request)
+        if no is not None:
+            return no
+        try:
+            body = json.loads(await request.body())
+        except ValueError:
+            body = None
+        with device.lock:
+            return JSONResponse(cgi(device, name, body))
+
     @app.post("/vapix/{endpoint}")
     async def vapix(endpoint: str, request: Request):
         if endpoint not in ENDPOINT_PREFIXES:
             return JSONResponse({"detail": "not found"}, status_code=404)
-        if device.offline:
-            return JSONResponse({"detail": "simulated outage"}, status_code=503)
-        if not auth.check(request.headers.get("authorization"), "POST"):
-            resp = JSONResponse({"detail": "unauthorized"}, status_code=401)
-            for k, v in auth.challenge():
-                resp.headers.append(k, v)
-            return resp
+        no = refused(request)
+        if no is not None:
+            return no
         try:
             body = json.loads(await request.body())
         except ValueError:

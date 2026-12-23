@@ -21,9 +21,9 @@ export function AccessPage() {
     if (!site) return null
     const [groups, schedules, doors, holidays, controllers] = await Promise.all([
       api.get<Group[]>(`${base}/groups`), api.get<Schedule[]>(`${base}/schedules`), api.get<Door[]>(`${base}/doors`),
-      api.get<{ days: Holiday[] }>(`${base}/holidays`), api.get<Controller[]>(`/tenants/${t}/controllers`),
+      api.get<{ days: Holiday[]; warning?: string | null }>(`${base}/holidays`), api.get<Controller[]>(`/tenants/${t}/controllers`),
     ])
-    return { groups, schedules, doors, holidays: holidays.days, controllers: controllers.filter((c) => c.site_id === site.id) }
+    return { groups, schedules, doors, holidays: holidays.days, holidaysEnd: holidays.warning, controllers: controllers.filter((c) => c.site_id === site.id) }
   }, [api, t, site?.id])
   const [published, setPublished] = useState<Published | null>(null)
   const [editing, setEditing] = useState<{ what: 'schedule'; item: Schedule | null } | { what: 'group'; item: Group | null } | null>(null)
@@ -32,7 +32,7 @@ export function AccessPage() {
   const [error, setError] = useState<string | null>(null)
   if (sites.error || data.error) return <ErrorText>{sites.error || data.error}</ErrorText>
   if (!sites.data || !data.data) return <Loading what="access" />
-  const { groups, schedules, doors, holidays, controllers } = data.data
+  const { groups, schedules, doors, holidays, holidaysEnd, controllers } = data.data
   const door = (id: string) => doors.find((d) => d.id === id)?.name ?? 'a removed door'
   const sched = (id: string | null) => (id ? schedules.find((s) => s.id === id)?.name ?? 'a removed schedule' : 'at all times')
   const behind = controllers.filter((c) => !c.settings.current).length
@@ -102,6 +102,7 @@ export function AccessPage() {
 
       <section aria-labelledby="hol-h" className="pe-section">
         <div className="ph-page-header"><h2 id="hol-h">Holidays</h2></div>
+        {holidaysEnd && <p className="ph-banner ph-banner-warning" role="status">{holidaysEnd}</p>}
         {edit ? <HolidaysEditor base={base} days={holidays} onSaved={saved} /> : holidays.length === 0 ? <p className="ph-hint">None.</p> : (
           <ul className="pe-plain pe-columns">
             {holidays.map((h) => <li key={h.day}>{new Date(`${h.day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}: {h.name}</li>)}

@@ -79,6 +79,9 @@ class Health(_Msg):
     uptime_s: int = Field(default=0, ge=0)
     queued_events: int = Field(default=0, ge=0, description="Events read from the controller and not yet acknowledged")
     clock: Optional[datetime] = None
+    timezone: str = Field(default="", max_length=64, description="The controller's time zone (IANA name), as it says")
+    time_servers: str = Field(default="", max_length=256, description="The time servers it uses, separated by spaces")
+    time_synced: Optional[bool] = Field(default=None, description="Whether it has set its clock by them since it started")
     local_endpoint: str = Field(default="", max_length=80, description="Where the intercoms reach entry-link on the building's network "
                                 "(address:port), while that endpoint is open")
 
@@ -113,4 +116,5 @@ class SyncResponse(_Msg):
     ack_seq: int = Field(ge=0, description="Every event up to this sequence number is stored; send from the next one")
     settings: Optional[Settings] = None
     commands: List[Command] = Field(default_factory=list)
+    now: Optional[datetime] = Field(default=None, description="The cloud's time: a command's `expires_at` is by this clock, not the controller's")
     poll_after_ms: int = Field(default=0, ge=0, description="Wait this long before the next sync")

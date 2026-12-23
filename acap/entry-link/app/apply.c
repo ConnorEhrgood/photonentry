@@ -7,6 +7,9 @@
  * access profiles, users, credentials and door schedules are set; then doors; then the other stale objects are removed in the reverse order
  * (door schedules after the doors stopped pointing at them, schedules last).
  *
+ * Schedules are in the controller's local time, so its time zone is set to the site's before any schedule goes out (audit ENT-2). While that
+ * fails, only access is taken away: a door must not unlock at the wrong hours.
+ *
  * A step the controller refuses does not stop the ones after it; every refusal is reported, and the whole is tried again later. Only a
  * controller that does not answer at all ends the run. */
 #include "apply.h"
@@ -14,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "clock.h"
 #include "door.h"
 #include "util.h"
 
@@ -34,7 +38,8 @@ static const managed KINDS[] = {
     {"door_schedules", "doorcontrol", "DoorScheduleConfiguration", "axtdc"},
 };
 #define NKINDS (sizeof KINDS / sizeof KINDS[0])
-#define CREDENTIALS 3            /* in KINDS */
+#define SCHEDULES 0              /* in KINDS */
+#define CREDENTIALS 3
 
 /* What the controller refused so far, for apply_error. */
 typedef struct {
@@ -249,6 +254,23 @@ static int drop_doors(vapix *v, const cJSON *doors, apply_stats *st, refusals *r
     return rc;
 }
 
+/* Turn off the cards and PINs that the settings turn off, and nothing else. */
+static int disable_only(vapix *v, const cJSON *desired, const cJSON *current, apply_stats *st, refusals *r) {
+    cJSON *off = cJSON_CreateArray();
+    const cJSON *want;
+    cJSON_ArrayForEach(want, desired) {
+        const cJSON *have = find(current, token_of(want));
+        if (!have || !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(want, "Enabled"))) continue;
+        cJSON *c = cJSON_Duplicate(have, 1);
+        cJSON_ReplaceItemInObjectCaseSensitive(c, "Enabled", cJSON_CreateBool(0));
+        cJSON_ReplaceItemInObjectCaseSensitive(c, "Status", cJSON_CreateString("Disabled"));
+        cJSON_AddItemToArray(off, c);
+    }
+    int rc = set_changed(v, &KINDS[CREDENTIALS], off, current, st, r);
+    cJSON_Delete(off);
+    return rc;
+}
+
 int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
     memset(st, 0, sizeof *st);
     const cJSON *format = cJSON_GetObjectItemCaseSensitive(settings, "format");
@@ -272,6 +294,11 @@ int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
         current[i] = list_all(v, &KINDS[i]);
         if (!current[i] && refused(&r, v) != 0) goto out;
         if (i == CREDENTIALS && current[i] && remove_stale(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
+    }
+    const cJSON *zone = cJSON_GetObjectItemCaseSensitive(settings, "timezone");
+    if (cJSON_IsString(zone) && zone->valuestring[0] && clock_set_zone(v, zone->valuestring) != 0 && cJSON_GetArraySize(desired[SCHEDULES]) > 0) {
+        if (refused(&r, v) == 0 && current[CREDENTIALS]) disable_only(v, desired[CREDENTIALS], current[CREDENTIALS], st, &r);
+        goto out;
     }
     for (size_t i = 0; i < NKINDS; i++) {
         if (current[i] && set_changed(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;

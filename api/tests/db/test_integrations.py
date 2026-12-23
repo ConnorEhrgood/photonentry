@@ -243,6 +243,22 @@ def test_console_feed_tokens_and_what_the_feed_shows(client, world, link, db):
         assert bad.status_code == 401 and bad.headers["www-authenticate"] == "Bearer" and "location" not in bad.headers
 
 
+def test_a_wrong_clock_and_a_controller_on_its_way_out_are_alerts(client, world, link, db):
+    """ENT-2, ENT-5."""
+    from app.consolefeed import controller_alerts
+    ids = setup_site(client, world, link)
+    link.store.seen(ids["controller"], NOW, {"clock_ahead_s": 12})
+    c = db.get(Controller, uuid.UUID(ids["controller"]))
+    assert [(a["code"], a["severity"]) for a in controller_alerts(c, NOW)] == [("clock", "warning")]
+    link.store.wrong_clock(c.key_id, 9000, NOW)
+    db.refresh(c)
+    assert [(a["code"], a["severity"]) for a in controller_alerts(c, NOW)] == [("clock", "critical")]
+    shown = client.get(f"/tenants/{world.a}/controllers/{ids['controller']}", headers=auth("a-viewer")).json()
+    assert "2 hours fast" in shown["clock"]["text"] and shown["health"]["clock_refused_at"]
+    c.state, c.health = "retiring", {}
+    assert [a["code"] for a in controller_alerts(c, NOW)] == ["out_of_service"] and "still opens doors" in controller_alerts(c, NOW)[0]["text"]
+
+
 def test_controller_alerts_in_the_feed(client, world, link, db):
     from app.consolefeed import controller_alerts
     now = datetime.now(timezone.utc)

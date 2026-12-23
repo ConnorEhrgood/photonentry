@@ -165,6 +165,13 @@ class PgStore:
             db.execute(update(ControllerRow).where(ControllerRow.id == controller_id).values(last_seen=now, health=health))
             db.commit()
 
+    def wrong_clock(self, key_id: str, ahead_s: int, now: datetime) -> None:
+        with self.sessions() as db:
+            row = db.execute(select(ControllerRow).where(ControllerRow.key_id == key_id).with_for_update()).scalar_one_or_none()
+            if row is not None:               # one that never said a good hello is not known yet
+                row.health = {**(row.health or {}), "clock_ahead_s": ahead_s, "clock_refused_at": now.isoformat()}
+                db.commit()
+
     def set_inventory(self, controller_id: str, inventory: Inventory) -> None:
         with self.sessions() as db:
             db.execute(update(ControllerRow).where(ControllerRow.id == controller_id).values(inventory=inventory.model_dump(mode="json")))

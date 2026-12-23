@@ -38,6 +38,32 @@ cJSON *vapix_call(vapix *v, const char *endpoint, const char *method, cJSON *msg
     return out;
 }
 
+cJSON *vapix_cgi(vapix *v, const char *cgi, const char *method, cJSON *params) {
+    cJSON *req = cJSON_CreateObject();
+    cJSON_AddStringToObject(req, "apiVersion", "1.0");
+    cJSON_AddStringToObject(req, "method", method);
+    cJSON_AddItemToObject(req, "params", params ? params : cJSON_CreateObject());
+    char *body = cJSON_PrintUnformatted(req);
+    cJSON_Delete(req);
+    char url[512];
+    snprintf(url, sizeof url, "%s/axis-cgi/%s", v->base, cgi);
+    http_result r = http_post_json(v->http, url, body, strlen(body), v->user, v->pass, NULL, 30);
+    free(body);
+    v->answered = r.status != 0;
+    cJSON *out = r.status == 200 ? cJSON_Parse(r.body) : NULL;
+    cJSON *data = cJSON_DetachItemFromObjectCaseSensitive(out, "data");
+    if (!data) {
+        const cJSON *said = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(out, "error"), "message");
+        char text[2048];
+        if (r.status == 0) snprintf(text, sizeof text, "%s: %s", method, r.error);
+        else snprintf(text, sizeof text, "%s: HTTP %ld %s", method, r.status, cJSON_IsString(said) ? said->valuestring : "");
+        copy_text(v->fault, FAULT_MAX, text);
+    }
+    cJSON_Delete(out);
+    http_result_free(&r);
+    return data;
+}
+
 cJSON *vapix_list(vapix *v, const char *endpoint, const char *method, const char *key) {
     cJSON *all = cJSON_CreateArray();
     char *start = NULL;

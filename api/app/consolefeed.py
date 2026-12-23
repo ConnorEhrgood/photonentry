@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app import rls
+from app import clocks, rls
 from app.doorindex import DoorIndex
 from app.events import normalize
 from app.models import ConsoleFeedToken, Controller, Door, DoorEvent, Site, Tenant
@@ -81,6 +81,9 @@ def controller_alerts(c: Controller, now: datetime) -> List[Dict[str, str]]:
         out.append({"code": "never_connected", "severity": "critical", "text": "Has never connected"})
     elif now - c.last_seen > OFFLINE_AFTER:
         out.append({"code": "offline", "severity": "critical", "text": f"Offline since {c.last_seen.isoformat()}"})
+    wrong = clocks.problem(c.health)
+    if wrong is not None:
+        out.append({"code": "clock", **wrong})
     if c.apply_error:
         out.append({"code": "settings_refused", "severity": "warning", "text": f"Refused its settings: {c.apply_error[:200]}"})
     queued = (c.health or {}).get("queued_events")

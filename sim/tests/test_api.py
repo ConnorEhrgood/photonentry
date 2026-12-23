@@ -144,3 +144,25 @@ def test_outage_and_control_api(sim):
     sim.client.post("/sim/offline", json={"offline": False})
     assert sim.client.post("/sim/clock", json={"offset_s": 60}).json() == {"ok": True}
     assert sim.client.get("/sim/state").json()["counts"]["Door"] == 2
+
+
+def test_time_zone_and_time_servers(sim):
+    """sim/reference/AXIS-TIME.md: errors come with HTTP 200."""
+    def cgi(name, method, params=None, **kw):
+        r = sim.client.post(f"/axis-cgi/{name}", json={"apiVersion": "1.0", "method": method, "params": params or {}}, auth=kw.get("auth", sim.auth))
+        return r.json() if r.status_code == 200 else r.status_code
+    assert cgi("time.cgi", "getDateTimeInfo", auth=("root", "wrong")) == 401 and cgi("other.cgi", "x") == 404
+    assert cgi("time.cgi", "getDateTimeInfo")["data"]["timeZone"] == "America/New_York"
+    assert cgi("time.cgi", "setTimeZone", {"timeZone": "America/Chicago"})["data"] == {"timeZone": "America/Chicago"}
+    assert sim.device.tz == "America/Chicago"
+    for bad in ({}, {"timeZone": "Mars/Olympus"}, {"timeZone": 5}):
+        assert cgi("time.cgi", "setTimeZone", bad)["error"]["code"] == 4004
+    assert cgi("time.cgi", "nope")["error"]["code"] == 4000
+    client = cgi("ntp.cgi", "getNTPInfo")["data"]["client"]
+    assert (client["enabled"], client["serversSource"], client["synced"]) == (True, "DHCP", False)
+    assert cgi("ntp.cgi", "setNTPClientConfiguration", {"enabled": True})["error"]["code"] == 4004
+    assert cgi("ntp.cgi", "setNTPClientConfiguration", {"enabled": True, "NTSEnabled": False, "serversSource": "static", "staticServers": ["t.example"]})["data"] == {}
+    assert cgi("ntp.cgi", "getNTPInfo")["data"]["client"]["synced"] is True
+    assert sim.client.post("/axis-cgi/time.cgi", content=b"{nope", auth=sim.auth).json()["error"]["code"] == 3000
+    sim.device.offline = True
+    assert cgi("time.cgi", "getDateTimeInfo") == 503

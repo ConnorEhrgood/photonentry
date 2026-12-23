@@ -128,6 +128,24 @@ describe('the daily pages', () => {
     expect(await screen.findAllByText('Simulated')).toHaveLength(1)
   })
 
+  it('overview: a wrong clock, and a controller that leaves service with its cards still on it', async () => {
+    const wrong = { severity: 'critical' as const, text: 'Its clock is 2 hours fast, so it gets no changes, removals or lockdowns' }
+    const seen = new Date().toISOString(), old = new Date(Date.now() - 3600_000).toISOString()
+    app('/overview', { [`GET ${T}/controllers`]: [ctl({ name: 'Fast', last_seen: old, clock: wrong, health: { clock_refused_at: seen } }),
+      ctl({ id: 'c2', name: 'Leaving', state: 'retiring', last_seen: old, warning: 'This controller cannot be reached, so it still opens its doors.' }),
+      ctl({ id: 'c3', name: 'Slow', last_seen: seen, clock: { severity: 'warning', text: 'Its clock is 9 seconds slow' } })], [`GET ${T}/sites/s1/doors`]: DOORS })
+    expect(await screen.findByText('Going out of service: still opens doors for its cards')).toBeInTheDocument()
+    expect(screen.getAllByText('Wrong clock')).toHaveLength(2)                    // not "offline": it is there, with the wrong time
+    expect(screen.getByText(/2 hours fast/)).toBeInTheDocument()
+    expect(screen.getByText(/still opens its doors/)).toBeInTheDocument()
+  })
+
+  it('access: says when the holidays run out', async () => {
+    app('/access', { [`GET ${T}/sites/s1/groups`]: [], [`GET ${T}/sites/s1/schedules`]: [], [`GET ${T}/sites/s1/doors`]: DOORS, [`GET ${T}/controllers`]: [ctl()],
+      [`GET ${T}/sites/s1/holidays`]: { days: [{ day: '2026-12-25', name: 'Christmas Day' }], warning: 'The last holiday in this list is December 25, 2026.' } })
+    expect(await screen.findByText('The last holiday in this list is December 25, 2026.')).toBeInTheDocument()
+  })
+
   it('doors: open one now; lock some doors down with a reason, see each door, end it with a reason', async () => {
     const user = userEvent.setup()
     const lk = (o = {}) => ({ id: 'l1', site_id: 's1', site: 'Main office', whole_site: false, reason: 'Threat reported', source: 'app', started_by: 'A Op',

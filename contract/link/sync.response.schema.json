@@ -85,6 +85,20 @@
       "title": "Commands",
       "type": "array"
     },
+    "now": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The cloud's time: a command's `expires_at` is by this clock, not the controller's",
+      "title": "Now"
+    },
     "poll_after_ms": {
       "default": 0,
       "description": "Wait this long before the next sync",

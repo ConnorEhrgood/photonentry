@@ -480,6 +480,119 @@ def test_a_controller_leaving_service_gives_up_its_cards_and_locks_its_doors_fir
     assert "installer-test" in w.device.store["User"]                                 # not ours
 
 
+# ---- the controller's clock (ENT-2) ----
+
+
+def health(w, cid):
+    return w.cloud.store.get(cid).health
+
+
+def test_the_controller_is_put_in_the_sites_time_zone_before_any_schedule(world):
+    """Before: a controller left on UTC unlocked an 8:00 door at 3:00 in the morning, and nobody was told."""
+    w = world
+    w.device.tz = "UTC"
+    cid = claim(w)
+    send(w, cid, front_and_side(w, cid))
+    assert w.device.tz == "America/New_York"
+    calls = w.device.calls
+    assert calls.index("time.cgi:setTimeZone") < calls.index("axsch:SetSchedule")
+    at(w, "2026-11-16 07:00")
+    assert mode(w, DOOR1) == "Locked"
+    at(w, "2026-11-16 10:00")
+    assert mode(w, DOOR1) == "Unlocked"
+    until(lambda: health(w, cid).get("timezone") == "America/New_York", "the time zone in the health report")
+    n = calls.count("time.cgi:setTimeZone")
+    send(w, cid, front_and_side(w, cid, office=False))
+    assert calls.count("time.cgi:setTimeZone") == n                                    # only when it differs
+
+
+def test_with_the_wrong_time_zone_only_access_is_taken_away(world):
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    schedules = dict(w.device.store["Schedule"])
+    holders = [{**h.model_dump(), "suspended": True} if h.id == "bob" else h.model_dump() for h in site().cardholders if h.id != "carol"]
+    settings = front_and_side(w, cid, cardholders=holders, holiday_calendar_id=None)
+    settings["timezone"] = "Mars/Olympus"                                              # the controller refuses it
+    version = w.cloud.store.publish(cid, settings)
+    until(lambda: w.cloud.store.get(cid).failed_version == version, "the failure report")
+    assert "setTimeZone: HTTP 200 Invalid parameter" in w.cloud.store.get(cid).apply_error
+    assert w.device.store["Schedule"] == schedules                                     # no schedule goes out
+    assert present(w, BOB) == (False, "CredentialNotEnabled") and "pe-c-carol-card" not in w.device.store["Credential"]
+
+
+def test_a_controller_without_a_time_server_gets_one_and_a_working_one_is_left_alone(world):
+    w = world
+    cid = claim(w)
+    until(lambda: health(w, cid).get("time_synced"), "the time servers in the health report")
+    assert w.device.ntp["staticServers"] == ["time.cloudflare.com", "time.nist.gov"] and w.device.ntp["serversSource"] == "static"
+    assert health(w, cid)["time_servers"] == "time.cloudflare.com time.nist.gov"
+    w.proc.send_signal(signal.SIGTERM)
+    w.proc.wait(5)
+    w.device.ntp.update(serversSource="DHCP", advertisedServers=["10.152.0.1"], staticServers=[], synced=True)
+    w.proc = w.start_link()
+    until(lambda: health(w, cid).get("time_servers") == "10.152.0.1", "the network's time server in the health report")
+    assert w.device.ntp["serversSource"] == "DHCP"
+
+
+def test_a_controller_whose_clock_is_wrong_is_told_and_its_time_servers_are_checked(world):
+    w = world
+    cid = claim(w)
+    until(lambda: health(w, cid).get("time_synced"), "the first time servers")
+    w.device.ntp.update(serversSource="DHCP", advertisedServers=["10.152.0.1"], staticServers=[], synced=False)      # one that does not answer
+    w.cloud.link.clock = lambda: datetime.now(timezone.utc) - timedelta(hours=2)
+    until(lambda: health(w, cid).get("clock_refused_at"), "the refusal on the controller's record")
+    assert 7190 <= health(w, cid)["clock_ahead_s"] <= 7210
+    until(lambda: w.device.ntp["serversSource"] == "static", "our time servers instead of the one that does not work")
+    assert "clock is wrong" in w.log_path.read_text()
+    w.cloud.link.clock = lambda: datetime.now(timezone.utc)
+    until(lambda: "clock_refused_at" not in health(w, cid), "a sync once the clock is right", timeout=40)
+    assert w.cloud.store.get(cid).state == "claimed"
+
+
+def test_a_command_is_timed_by_the_clouds_clock_not_the_controllers(world):
+    """A controller 40 seconds fast refused every opening from the app: they expire after 15 seconds."""
+    w = world
+    cid = claim(w)
+    slow = lambda: datetime.now(timezone.utc) - timedelta(seconds=40)  # noqa: E731
+    w.cloud.link.clock = slow
+    until(lambda: health(w, cid).get("clock_ahead_s", 0) >= 39, "a sync by the cloud's clock")
+    cmd = w.cloud.store.command(cid, "access", DOOR2, "Jane", slow())
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the opening")
+    assert w.cloud.store.command_state(cmd.id).ok and mode(w, DOOR2) == "Accessed"
+
+
+def test_a_late_command_is_refused_by_a_controller_whose_clock_is_slow(world):
+    """The other way around: by its own clock, 40 seconds slow, a command that ran out on its way here still looks good."""
+    w = world
+    cid = claim(w)
+    fast = lambda: datetime.now(timezone.utc) + timedelta(seconds=40)  # noqa: E731
+    w.cloud.link.clock = fast
+    until(lambda: health(w, cid).get("clock_ahead_s", 0) <= -39, "a sync by the cloud's clock")
+    cmd = w.cloud.store.command(cid, "access", DOOR2, "Jane", fast() - timedelta(seconds=20))            # ran out five seconds ago
+    real = w.cloud.store.due_commands
+    w.cloud.store.due_commands = lambda c, now: real(c, now - timedelta(seconds=20))                     # and yet it arrives
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the refusal")
+    got = w.cloud.store.command_state(cmd.id)
+    assert (got.ok, got.error, mode(w, DOOR2)) == (False, "expired before it arrived", "Locked")
+
+
+def test_nothing_is_written_while_nothing_happens(world):
+    """ENT-14: the state was written to the controller's flash after every poll, once a second for years."""
+    w = world
+    cid = claim(w)
+    publish(w, cid)
+    until(lambda: len(w.cloud.store.events(cid)) == len(w.device.log), "the first events")
+    time.sleep(1)
+    before = (w.state / "state.json").stat().st_mtime_ns
+    time.sleep(1.5)                                                                                      # fifteen polls
+    assert (w.state / "state.json").stat().st_mtime_ns == before
+    with w.device.lock:
+        w.device.set_physical(DOOR2, "Open")
+    until(lambda: (w.state / "state.json").stat().st_mtime_ns != before, "the state after a new event")
+
+
 # ---- the intercoms' endpoint (BUILD-GUIDE §5): unlock from a call, action URLs ----
 
 

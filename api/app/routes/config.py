@@ -20,7 +20,7 @@ from app.deps import Ctx, tenant_ctx
 from app.document import Holiday, Rule, Window
 from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, Lockdown, PendingRepublish, Schedule, Site, SitePublication, utcnow
 from app.routes.common import log, not_found, problem, site_of
-from app import crypto, publishing, sitedoc, templates
+from app import clocks, crypto, publishing, sitedoc, templates
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}")
 VIEW, MANAGE = "entry.view", "entry.config.manage"
@@ -198,7 +198,8 @@ class HolidaysIn(BaseModel):
 def get_holidays(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, VIEW)
     cal = db.get(HolidayCalendar, site.id)
-    return {"days": cal.days if cal else []}
+    days = cal.days if cal else []
+    return {"days": days, "warning": clocks.holidays_end(days, utcnow().date())}
 
 
 @router.put("/holidays")
@@ -291,6 +292,8 @@ def publish(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = De
     """Compile the site for each of its controllers and store a new settings version wherever the settings changed. Nothing is stored when any
     controller's settings cannot be compiled: a site is published whole or not at all."""
     site = site_of(db, ctx, site_id, MANAGE)
+    if clocks.time_zone(site.timezone) is None:
+        raise problem({"code": "invalid", "problems": [clocks.NO_TIME_ZONE]})
     publishing.lock_site(db, site.id)              # no pass or removal may store older settings in between (ENT-A-6)
     try:
         doc = sitedoc.build(db, site)

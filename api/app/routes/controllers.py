@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import crypto, passes, publishing
+from app import clocks, crypto, passes, publishing
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere, tenant_ctx
 from app.link.pgstore import notify
@@ -77,7 +77,7 @@ def view(c: Controller, latest: Optional[int], staff: bool = False) -> Dict[str,
     return {**({"simulated": c.simulated} if staff else {}), "id": str(c.id), "site_id": str(c.site_id), "name": c.name, "state": c.state, "warning": _warning(c), "device": c.device, "inventory": c.inventory,
             "settings": {"latest": latest or 0, "applied": c.applied_version, "error": c.apply_error,
                          "current": (latest or 0) == c.applied_version},
-            "last_seen": c.last_seen.isoformat() if c.last_seen else None, "health": c.health}
+            "last_seen": c.last_seen.isoformat() if c.last_seen else None, "health": c.health, "clock": clocks.problem(c.health)}
 
 
 def _latest(db: Session, controller_id: uuid.UUID) -> Optional[int]:

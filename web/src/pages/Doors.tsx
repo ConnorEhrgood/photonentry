@@ -14,7 +14,11 @@ import { CommissionDialog, CommissioningBadge, HeldBackBanner, RecordDialog } fr
 /** How a controller is doing, in a word: offline, refusing its settings, applying them, or fine. Never colour alone (DESIGN.md). */
 export function controllerState(c: Controller, now = Date.now()): { tone: 'ok' | 'info' | 'warning' | 'error'; text: string } {
   if (c.state === 'disabled') return { tone: 'warning', text: 'Out of service' }
+  if (c.state === 'retiring') return { tone: 'error', text: 'Going out of service: still opens doors for its cards' }
+  // Refused a moment ago because of its clock: it is there, and "offline" would send someone to look for the wrong thing.
+  if (c.clock && c.health.clock_refused_at && now - new Date(c.health.clock_refused_at).getTime() < 120_000) return { tone: 'error', text: 'Wrong clock' }
   if (!c.last_seen || now - new Date(c.last_seen).getTime() > 120_000) return { tone: 'error', text: c.last_seen ? `Offline since ${ago(c.last_seen, now)}` : 'Never connected' }
+  if (c.clock) return { tone: c.clock.severity === 'critical' ? 'error' : 'warning', text: 'Wrong clock' }
   if (c.settings.error) return { tone: 'error', text: 'Settings refused' }
   if (!c.settings.current) return { tone: 'info', text: c.settings.latest === 0 ? 'Not published yet' : 'Applying settings' }
   return { tone: 'ok', text: 'Online' }
@@ -58,7 +62,7 @@ export function OverviewPage() {
                     <td className="pe-who" data-label="Controller"><strong>{c.name || c.device.model}</strong>{c.simulated && <> <StatusBadge tone="info">Simulated</StatusBadge></>}<br /><span className="ph-hint">{c.device.model} {c.device.serial}</span></td>
                     <td data-label="State"><StatusBadge tone={st.tone}>{st.text}</StatusBadge></td>
                     <td data-label="Doors">{c.inventory?.doors.length ?? 0}</td>
-                    <td data-label="Settings">{c.settings.latest ? `version ${c.settings.applied} of ${c.settings.latest}` : 'none yet'}{c.settings.error && <><br /><span className="ph-error">{c.settings.error}</span></>}</td>
+                    <td data-label="Settings">{c.settings.latest ? `version ${c.settings.applied} of ${c.settings.latest}` : 'none yet'}{[c.settings.error, c.clock?.text, c.warning].filter(Boolean).map((x) => <span key={x} className="ph-error"><br />{x}</span>)}</td>
                   </tr>
                 )
               })}

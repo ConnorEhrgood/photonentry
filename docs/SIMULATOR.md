@@ -22,6 +22,7 @@ control. `entry-link` and the cloud are tested against it end to end until real 
 | Decisions | Access point enabled → authentication profiles active by schedule → matching credentials by `IdDataEqual` → credential enabled and valid → its access profiles valid, enabled, active → an access policy for this access point with an active schedule. REX by `OperatorValueEqual` grants anonymously. Reasons as Axis and ONVIF name them |
 | Schedules | Axis's iCalendar subset: local times, `DTSTART`/`DTEND`, whole days, `RRULE` WEEKLY with BYDAY, DAILY, MONTHLY with BYMONTHDAY, YEARLY, INTERVAL, UNTIL, `RDATE` dates; exception definitions; "any active, none excepted" |
 | Events | The event logger's records (`rowid`, `token`, `UUID`, `UtcTime`, `KeyValues` with `topic0..3` and Axis's tags), 30,000-event capacity with the oldest dropped, `axlog:FetchEvents` with `RowID`, `Limit` (at most 1000), `Filters`, `Descending`, `More` |
+| Time | `POST /axis-cgi/time.cgi` (`getDateTimeInfo`, `setTimeZone`) and `/axis-cgi/ntp.cgi` (`getNTPInfo`, `setNTPClientConfiguration`); errors with HTTP 200 and an `error` object |
 | Remote activities | `axtid:IndicateRemoteActivities` (card, PIN, REX), as an IP reader or an intercom's unlock would use it |
 | Test control | `/sim/present` (a credential at a reader), `/sim/door` (open, close), `/sim/clock` (move time), `/sim/offline` (the API answers 503), `/sim/state`. No authentication: the simulator is only ever bound to loopback |
 
@@ -48,6 +49,13 @@ Each is a guess to check on the bench (ARCHITECTURE §3.6).
 12. **After a lockdown is released** the door goes back to the mode it had before it, and a schedule that changed state meanwhile is not applied
     (Axis: next state "typically Locked"; the schedule is not mentioned). `entry-link` therefore locks or unlocks the door itself, by the
     door's schedule at that moment.
+13. **The time zone** a controller comes with, and its time servers: the simulator starts in the site's zone, with a time client that takes its
+    servers from the network and finds none. `entry-link` sets the site's zone, and time servers when there are none
+    (`sim/reference/AXIS-TIME.md`). A changed zone counts at once for every schedule.
+14. **The PIN length** a reader takes: `MinPINSize` 4, `MaxPINSize` 8, `EndOfPIN` `#`. The simulator returns them but does not enforce them.
+15. **A request to exit, or a valid card, at a locked-down door** is logged as granted and the door stays locked (Axis: `AccessDoor` requests are
+    ignored in `LockedDown`; what is logged is not documented). This is why a lockdown leaves doors alone whose exit button or sensor works
+    through the controller.
 
 ## Not simulated
 
