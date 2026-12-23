@@ -18,8 +18,9 @@ export function controllerState(c: Controller, now = Date.now()): { tone: 'ok' |
   // Refused a moment ago because of its clock: it is there, and "offline" would send someone to look for the wrong thing.
   if (c.clock && c.health.clock_refused_at && now - new Date(c.health.clock_refused_at).getTime() < 120_000) return { tone: 'error', text: 'Wrong clock' }
   if (!c.last_seen || now - new Date(c.last_seen).getTime() > 120_000) return { tone: 'error', text: c.last_seen ? `Offline since ${ago(c.last_seen, now)}` : 'Never connected' }
-  if (c.clock) return { tone: c.clock.severity === 'critical' ? 'error' : 'warning', text: 'Wrong clock' }
+  if (c.clock?.severity === 'critical') return { tone: 'error', text: 'Wrong clock' }
   if (c.settings.error) return { tone: 'error', text: 'Settings refused' }
+  if (c.clock) return { tone: 'warning', text: 'Wrong clock' }
   if (!c.settings.current) return { tone: 'info', text: c.settings.latest === 0 ? 'Not published yet' : 'Applying settings' }
   return { tone: 'ok', text: 'Online' }
 }

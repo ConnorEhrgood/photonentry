@@ -31,6 +31,13 @@ export function useActiveLockdowns() {
   return found.data ?? []
 }
 
+/** What a lockdown does not cover (yet), in words for the banner: a door that is not locked down must never look as if it were. */
+function openStill(l: Lockdown): string {
+  const doors = (n: number) => `${n} door${n === 1 ? '' : 's'}`
+  const left = l.skipped?.length ?? 0, waiting = l.doors.filter((d) => d.state !== 'done').length
+  return [left > 0 && `${doors(left)} NOT locked down`, waiting > 0 && `${doors(waiting)} not confirmed yet`].filter(Boolean).join(', ')
+}
+
 /** On every page while a site is locked down: where, why, since when, and by whom. */
 export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
   const { path } = useTenant()
@@ -43,7 +50,8 @@ export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
         </p>
       ) : (
         <p key={l.id}>
-          <strong>{l.site} is locked down</strong>{l.whole_site ? '' : ` (${l.doors.length} door${l.doors.length === 1 ? '' : 's'})`}: {l.reason}.
+          <strong>{l.site} is locked down</strong>{l.whole_site ? '' : ` (${l.doors.length} door${l.doors.length === 1 ? '' : 's'})`}
+          {openStill(l) && <strong>, {openStill(l)}</strong>}: {l.reason}.
           {' '}Since {ago(l.started_at)}, by {l.started_by}. <Link to={path(`/doors?site=${l.site_id}`)}>See the doors</Link>
         </p>
       ))}
@@ -55,7 +63,7 @@ export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
 export function LockdownPanel({ lockdown, canEnd, onEnd }: { lockdown: Lockdown; canEnd: boolean; onEnd: () => void }) {
   return (
     <section className="ph-card pe-lockdown" aria-labelledby="lockdown-h">
-      <h2 id="lockdown-h">Locked down <StatusBadge tone="error">{lockdown.whole_site ? 'Whole site' : 'Some doors'}</StatusBadge></h2>
+      <h2 id="lockdown-h">Locked down <StatusBadge tone="error">{lockdown.whole_site && !lockdown.skipped?.length ? 'Whole site' : 'Some doors'}</StatusBadge></h2>
       <p>{lockdown.reason}. Started {ago(lockdown.started_at)} by {lockdown.started_by}. Credentials, schedules and remote unlocks are ignored
         at these doors until it ends.</p>
       {(lockdown.skipped ?? []).length > 0 && (

@@ -197,6 +197,15 @@ describe('the daily pages', () => {
     expect(within(banner).getByRole('link', { name: 'See the doors' })).toHaveAttribute('href', '/org/t1/doors?site=s1')
   })
 
+  it('the banner never says that a site is locked down without the doors that are not', async () => {
+    const door = (n: number, state: string) => ({ door_id: `d${n}`, door: `Door ${n}`, state, error: '' })
+    const active = [{ id: 'l1', site_id: 's1', site: 'Main office', whole_site: true, reason: 'Threat reported', source: 'app', started_by: 'A Op',
+      started_at: new Date().toISOString(), active: true, ended_at: null, ended_by: null, end_reason: null, doors: [door(1, 'done'), door(2, 'sent'), door(3, 'failed')],
+      skipped: [{ door_id: 'd4', door: 'Lobby', why: 'maglock', detail: 'It has a magnetic lock' }] }]
+    app('/events', { [`GET ${T}/lockdowns/active`]: active, [`GET ${T}/sites/s1/events?limit=200`]: [] })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Main office is locked down, 1 door NOT locked down, 2 doors not confirmed yet: Threat reported.')
+  })
+
   it('a lockdown that ended stays on the banner until every door confirms its release', async () => {
     const releasing = [{ id: 'l1', site_id: 's1', site: 'Main office', whole_site: true, reason: 'Threat reported', source: 'app', started_by: 'A Op',
       started_at: new Date().toISOString(), active: false, releasing: true, ended_at: new Date().toISOString(), ended_by: 'A Op', end_reason: 'Clear',
@@ -338,6 +347,9 @@ describe('words', () => {
     expect(controllerState(ctl({ state: 'disabled' })).text).toBe('Out of service')
     expect(controllerState(ctl({ settings: { latest: 0, applied: 0, error: '', current: false } })).text).toBe('Not published yet')
     expect(controllerState(ctl({ last_seen: new Date(Date.now() - 3600e3).toISOString() })).text).toMatch(/^Offline since/)
+    const slow = { severity: 'warning' as const, text: 'Its clock is 6 seconds slow' }                    // must not hide that a removal was refused
+    expect(controllerState(ctl({ clock: slow, settings: { latest: 2, applied: 1, error: 'refused', current: false } })).text).toBe('Settings refused')
+    expect(controllerState(ctl({ clock: { ...slow, severity: 'critical' }, settings: { latest: 2, applied: 1, error: 'refused', current: false } })).text).toBe('Wrong clock')
     expect(controllerState(ctl()).text).toBe('Online')
   })
 })
