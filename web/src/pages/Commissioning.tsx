@@ -83,6 +83,8 @@ export function RecordDialog({ base, d, choices, canVoid, onClose, onChanged }: 
   )
 }
 
+const NOBODY = 'nobody'
+
 /** The installer records the door (ARCHITECTURE §7.2) and signs it in their own name. */
 export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
   base: string; d: DoorCommissioning; choices: SiteCommissioning; onClose: () => void; onSaved: (settings?: string) => Promise<void>
@@ -102,13 +104,14 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
   const needed = choices.required_license[f.jurisdiction] ?? (f.fire_release === 'tested' ? choices.fire_license?.[f.jurisdiction] : undefined)
   const special = f.lock_type === 'maglock' || f.special_locking !== 'none'
   const usable = (licenses.data?.licenses ?? []).filter((l) => l.state === f.jurisdiction && !l.expired)
-  const paths = Object.entries(choices.exit_paths ?? {})
+  // A vehicle gate is no way out for people: then nothing is recorded, and a lockdown leaves it alone.
+  const paths = Object.entries({ ...(choices.exit_paths ?? {}), ...(choices.exit_paths && f.lock_type === 'gate_operator' ? { [NOBODY]: 'Nobody leaves through it: a vehicle gate with another way out beside it. A lockdown leaves it alone' } : {}) })
   const no = blockers(f, choices)
   const save = async () => {
-    if (paths.length > 0 && !f.exit_path) return setProblems(['Say how people leave through this door: without it, no lockdown can lock it'])
+    if (paths.length > 0 && !paths.some(([k]) => k === f.exit_path)) return setProblems(['Say how people leave through this door: without it, no lockdown can lock it'])
     setProblems([])
     const { exit_path, ...rest } = f
-    const body = { ...rest, ...(paths.length > 0 ? { exit_path } : {}), license_id: f.license_id || null, fire_tested_on: f.fire_release === 'tested' ? f.fire_tested_on || null : null }
+    const body = { ...rest, ...(paths.length > 0 ? { exit_path: exit_path === NOBODY ? '' : exit_path } : {}), license_id: f.license_id || null, fire_tested_on: f.fire_release === 'tested' ? f.fire_tested_on || null : null }
     try {
       const r = await api.post<{ settings: string; settings_problem?: string }>(`${base}/doors/${d.door_id}/commissioning`, body)
       await onSaved(r.settings)

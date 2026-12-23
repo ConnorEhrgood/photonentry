@@ -143,6 +143,24 @@ describe('how people leave, on the sign-off (ENT-1, ENT-8)', () => {
     expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ exit_path: 'mechanical', lock_type: 'strike_fail_secure', exit_lockdown: false })
   })
 
+  it('lets a vehicle gate say that nobody leaves through it', async () => {
+    const user = userEvent.setup()
+    const { calls } = app('/doors', { [`GET ${S}/doors`]: [door('d1', 'Lobby')], [`GET ${S}/commissioning`]: { ...choices, lock_types: { ...choices.lock_types, gate_operator: 'Gate operator' } },
+      [`POST ${S}/doors/d1/commissioning`]: { ...d, settings: 'updated' } })
+    await user.click(await screen.findByRole('button', { name: 'Lobby: commission' }))
+    const dialog = screen.getByRole('dialog', { name: 'Commission Lobby' })
+    expect(within(dialog).queryByLabelText(/Nobody leaves through it/)).not.toBeInTheDocument()          // only for a gate
+    await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'gate_operator')
+    await user.click(within(dialog).getByLabelText(/Nobody leaves through it/))
+    await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'strike_fail_secure')
+    await user.click(within(dialog).getByRole('button', { name: 'Sign and put in service' }))
+    expect(within(dialog).getByText(/Say how people leave through this door/)).toBeInTheDocument()        // it is no gate after all
+    await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'gate_operator')
+    await user.click(within(dialog).getByRole('button', { name: 'Sign and put in service' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ exit_path: '', lock_type: 'gate_operator' })
+  })
+
   it('knows every door that must not pass', () => {
     const ok = { lock_type: 'strike_fail_secure', failure_state: 'fail_secure', special_locking: 'none', fire_release: 'none_present', fire_tested_on: '', exit_path: 'mechanical' }
     const now = Date.parse('2026-12-23T12:00:00Z')
