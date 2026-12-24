@@ -21,7 +21,7 @@ from app.db import get_db
 from app.deps import Ctx, tenant_ctx
 from app.document import Holiday, Rule, Window
 from app.models import AccessGroup, CardholderGroup, Controller, Door, HolidayCalendar, Intercom, Lockdown, PendingRepublish, Schedule, Site, SitePublication, utcnow
-from app.routes.common import log, not_found, problem, site_of, take_away_setup
+from app.routes.common import log, not_empty, not_found, problem, site_of, take_away_setup
 from app import clocks, crypto, pins, publishing, sitedoc, templates
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}")
@@ -101,7 +101,7 @@ def _door(db: Session, site: Site, door_id: uuid.UUID) -> Door:
 def patch_door(site_id: uuid.UUID, door_id: uuid.UUID, body: DoorPatch, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, MANAGE)
     d = _door(db, site, door_id)
-    changes = body.model_dump(exclude_unset=True, exclude={"clear_unlock_schedule"})
+    changes = not_empty(body.model_dump(exclude_unset=True, exclude={"clear_unlock_schedule"}), "name", "access_time_s", "open_too_long_s", "pre_alarm_s")
     if "unlock_schedule_id" in changes:
         _schedule_at(db, site, body.unlock_schedule_id)
     for k, v in changes.items():
@@ -263,7 +263,7 @@ def add_group(site_id: uuid.UUID, body: GroupIn, ctx: Ctx = Depends(tenant_ctx),
     g = AccessGroup(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, name=body.name, rules=_check_rules(db, site, body.rules),
                     for_visitors=body.for_visitors, installer_test=body.installer_test)
     db.add(g)
-    log(db, ctx, "group.add", site_id=site.id, target_type="group", target_id=g.id, name=g.name)
+    log(db, ctx, "group.add", site_id=site.id, target_type="group", target_id=g.id, name=g.name, for_visitors=g.for_visitors, installer_test=g.installer_test)
     db.commit()
     return group_view(g)
 
@@ -275,7 +275,8 @@ def put_group(site_id: uuid.UUID, group_id: uuid.UUID, body: GroupIn, ctx: Ctx =
     if g is None or g.site_id != site.id:
         raise not_found()
     g.name, g.rules, g.for_visitors, g.installer_test = body.name, _check_rules(db, site, body.rules), body.for_visitors, body.installer_test
-    log(db, ctx, "group.change", site_id=site.id, target_type="group", target_id=g.id, name=g.name)
+    # Both switches in words: one lets the front desk give the group away, the other opens doors that nobody signed off.
+    log(db, ctx, "group.change", site_id=site.id, target_type="group", target_id=g.id, name=g.name, for_visitors=g.for_visitors, installer_test=g.installer_test)
     db.commit()
     take_away_setup(ctx, site.id)
     return group_view(g)

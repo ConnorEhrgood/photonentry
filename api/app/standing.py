@@ -10,6 +10,10 @@ still belongs to the organization (`GET /v1/standing`, photonid directory contra
 - **no answer:** nothing changes, the People page says that it is not known yet, and it is asked again every five minutes.
 Once a day it asks for every cardholder linked to a person: somebody who had lost the app access before leaving sends no notice at all.
 
+**Visitors' passes go with their host** (`hosts`): a pass is a way in like a card, and whoever may make them can make their own for next month. When the
+host has left the organization or is disabled, the passes they made that are not over yet end at once. A host who only lost the app, or its role,
+leaves them standing: they were given out rightly, and the front desk can end each.
+
 An organization that switched PhotonEntry off is not asked about (the answer does not list it). If the daily look would suspend most of an
 organization out of the blue (`MANY`: no removal in the feed said so), the directory is not believed: nobody is suspended and an error is logged. A
 suspension is lifted by an admin only, and for somebody who left that stands (`kept`): the daily look does not lock them out again, until they are
@@ -25,15 +29,16 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, revocation
+from app import audit, passes, revocation
 from app.config import settings
-from app.models import Access, Cardholder, Tenant
+from app.models import Access, Cardholder, Person, Site, Tenant, VisitorPass
 from photonid_directory_client import DirectoryError
 
 log = logging.getLogger("photonentry.standing")
 ASK_AGAIN = timedelta(minutes=5)
 MANY = 5                            # from this many people at once, and more than half of them, "left" is not believed without a removal in the feed
 PAGE = 100                          # ids the directory takes in one call
+HOST_LEFT = "the host left the organization in PhotonID"
 WHY = {"left": "left the organization in PhotonID", "app_access": "lost their access to PhotonEntry"}
 
 
@@ -78,8 +83,8 @@ def _ask(client: Any, person_ids: List[uuid.UUID]) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _is_gone(h: Cardholder, answer: Dict[str, Any]) -> bool:
-    return answer["status"] != "active" or str(h.tenant_id) not in answer["organizations"]
+def _is_gone(tenant_id: uuid.UUID, answer: Dict[str, Any]) -> bool:
+    return answer["status"] != "active" or str(tenant_id) not in answer["organizations"]
 
 
 def _suspend(db: Session, h: Cardholder, why: str) -> None:
@@ -103,7 +108,7 @@ def _decide(db: Session, holders: List[Cardholder], client: Any, now: datetime) 
             by_tenant.setdefault(h.tenant_id, []).append(h)
     suspended: Dict[uuid.UUID, List[uuid.UUID]] = {}
     for tenant_id, asked in by_tenant.items():
-        gone = [h for h in asked if _is_gone(h, answers[str(h.person_id)])]
+        gone = [h for h in asked if _is_gone(tenant_id, answers[str(h.person_id)])]
         quiet = [h for h in asked if h.access_lost_why == ""]
         silent = [h for h in gone if h in quiet]
         if len(silent) >= MANY and len(silent) * 2 > len(quiet):
@@ -146,3 +151,28 @@ def daily(db: Session, make_client: Any, now: datetime) -> int:
     """The worker, once a day: everybody with a card and a PhotonID person."""
     holders = list(db.execute(_served()).scalars())
     return _decide(db, holders, make_client(None), now) if holders else 0
+
+
+def hosts(db: Session, make_client: Any, now: datetime) -> int:
+    """The worker, every few minutes: visitors' passes, not over yet, whose host has no access to PhotonEntry any more. The directory says whether the
+    host still belongs to the organization; if not, the passes end. No answer: they stay, and it is asked again. Returns how many ended."""
+    rows = db.execute(select(VisitorPass).join(Tenant, Tenant.id == VisitorPass.tenant_id)
+                      .outerjoin(Access, (Access.person_id == VisitorPass.host_person_id) & (Access.tenant_id == VisitorPass.tenant_id))
+                      .outerjoin(Person, Person.id == VisitorPass.host_person_id)
+                      .where(VisitorPass.revoked_at.is_(None), VisitorPass.valid_to > now, Tenant.status != "removed",
+                             Access.person_id.is_(None) | Person.id.is_(None) | Person.active.is_(False))).scalars().all()
+    if not rows:
+        return 0
+    try:
+        answers = _ask(make_client(None), sorted({p.host_person_id for p in rows}))
+    except (DirectoryError, KeyError, TypeError, ValueError) as e:
+        log.warning("could not ask the directory whether the hosts of %d visitors' passes left: %s", len(rows), e)
+        return 0
+    by_site: Dict[uuid.UUID, List[VisitorPass]] = {}
+    for p in rows:
+        if str(p.host_person_id) in answers and _is_gone(p.tenant_id, answers[str(p.host_person_id)]):
+            by_site.setdefault(p.site_id, []).append(p)
+    for site_id, ended in by_site.items():
+        passes.revoke_all(db, ended, db.get(Site, site_id), by_id=None, by_label="PhotonID directory", actor_source="platform", now=now, reason=HOST_LEFT)
+        db.commit()
+    return sum(len(ended) for ended in by_site.values())

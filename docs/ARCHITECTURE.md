@@ -462,6 +462,9 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 
 - **Kept, append-only:** door events and every configuration change (who changed which cardholder, credential, group, schedule, door or
   lockdown, before and after).
+- **Refused remote actions too** (2026-12-23): opening, unlocking or locking a door, and starting or ending a lockdown, by somebody who sees the site
+  but may not do it, or while the door's or the site's state forbids it (`door.access_refused`, `site.lockdown_refused`, with `why`). At most 60 an
+  hour for one person. A group's two switches, "visitors' passes may use this" and "installer test", are named with every change of the group.
 - The app's database role has INSERT and SELECT only on audit tables; a test fails if it has more.
 - **Built (2026-12-23, audit ENT-16):** the door's and the person's names are stored with each event as it arrives, so renaming or removing somebody
   does not change what the log says; nobody's login can change an event, the system's included. **Export:** Events, "Export": every event of a
@@ -545,7 +548,13 @@ directory organization ── site ─< door ─< reader ; door >── controll
   is asked whether they still belong to the organization. Whoever left it, or was disabled, has their cards suspended there and taken off the doors
   at once, also when they still have access in another organization. An admin can lift that, and it stands until the person is back in the organization. Whoever only lost the app keeps their card, and the People page asks the
   admin to suspend it or keep it. **Open (Connor):** ask, or suspend (`LOST_ACCESS`).
-- **Bulk import:** CSV or paste; HR or identity-provider sync (SCIM) later.
+- **Visitors' passes go with their host** (2026-12-23): when the operator who made a pass has left the organization or is disabled, the pass ends within
+  about five minutes. Without that, somebody could make themself a pass for next month and come in with it after they were let go. A host who only lost
+  the app, or their role in it, leaves their passes standing; the front desk can end each.
+- **What an admin of one site learns about the others:** a card, PIN, employee number or person that is already somebody's is refused in the whole
+  organization, by hand and in the bulk import, without a name or a site. For cards and PINs that is 10 answers a day for each person, and each is in
+  the audit trail.
+- **Bulk import:** CSV or paste; one at a time in an organization; HR or identity-provider sync (SCIM) later.
 
 | Role | Limitable to sites | Can |
 |---|---|---|

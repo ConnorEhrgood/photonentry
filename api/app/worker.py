@@ -33,6 +33,7 @@ DEMO_TRIM_S = 86400
 SWEEP_S = 300
 PRUNE_S = 3600
 STANDING_S = 86400
+HOSTS_S = 300                    # visitors' passes whose host lost their access: did they leave? (app/standing.py)
 STUCK_S = 300
 HEARTBEAT_FILE = os.environ.get("WORKER_HEARTBEAT_FILE", "/tmp/worker.ok")   # the container healthcheck reads its age
 
@@ -111,6 +112,11 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
         gone = (gone or 0) + (run_job("who still belongs", lambda db: standing.daily(db, directory, utcnow())) or 0)
     if gone:
         log.warning("directory: suspended the cards of %d cardholder(s)", gone)
+    if now - state.get("hosts", float("-inf")) >= HOSTS_S:
+        state["hosts"] = now
+        ended = run_job("hosts who left", lambda db: standing.hosts(db, directory, utcnow()))
+        if ended:
+            log.warning("directory: ended %d visitors' pass(es) whose host left", ended)
     if now >= state.get("publish", float("-inf")):
         sent = run_job("role catalog", lambda db: sync.publish_roles(db, directory))
         # Until the directory has accepted the catalog, try again in ten minutes; after that the hash makes an hourly check free.

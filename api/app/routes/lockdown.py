@@ -41,7 +41,7 @@ from app.link.pgstore import new_command, notify
 from app.models import Controller, Door, LinkCommand, Lockdown, Site, utcnow
 from app.routes.actions import command
 from app.routes.commissioning import _newest
-from app.routes.common import log, problem, site_of
+from app.routes.common import log, problem, refusals, site_of
 from app.routes.tenants import PARTNER_LABEL
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
@@ -156,6 +156,13 @@ def _active(db: Session, site_id: uuid.UUID) -> Optional[Lockdown]:
 
 @router.post("/sites/{site_id}/lockdown", status_code=202)
 def lockdown(site_id: uuid.UUID, body: LockdownIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    site = site_of(db, ctx, site_id, "entry.view")
+    with refusals(ctx, "site.lockdown" if body.on else "site.lockdown_end", site_id=site.id, target_type="site", target_id=site.id, reason=body.reason,
+                  **({"doors": [str(d) for d in body.door_ids]} if body.door_ids is not None else {})):
+        return _lockdown(site_id, body, ctx, db)
+
+
+def _lockdown(site_id: uuid.UUID, body: LockdownIn, ctx: Ctx, db: Session) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, LOCK)
     site_name = site.name
     active = _active(db, site.id)

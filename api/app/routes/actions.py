@@ -26,7 +26,7 @@ from app.events import normalize
 from app.deps import Ctx, require, require_somewhere, tenant_ctx
 from app.link.pgstore import new_command, notify
 from app.models import AuditLog, CallMatch, Controller, Door, DoorEvent, DoorEventPerson, LinkCommand, Lockdown, Site, utcnow
-from app.routes.common import log, not_found, problem, site_of
+from app.routes.common import log, not_found, problem, refusals, site_of
 from app.routes.tenants import PARTNER_LABEL
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
@@ -56,6 +56,11 @@ def door_action(door_id: uuid.UUID, body: DoorAction, ctx: Ctx = Depends(tenant_
     d = db.get(Door, door_id)
     if d is None or d.tenant_id != ctx.tenant_id:
         raise not_found()
+    with refusals(ctx, f"door.{body.action}", site_id=d.site_id, target_type="door", target_id=d.id, **({"override_lockdown": True} if body.override_lockdown else {})):
+        return _door_action(db, ctx, d, body)
+
+
+def _door_action(db: Session, ctx: Ctx, d: Door, body: DoorAction) -> Dict[str, Any]:
     site_of(db, ctx, d.site_id, "entry.door.unlock")
     override = body.action in ("access", "unlock") and _may_open(db, ctx, d, body)
     out = command(db, ctx, d, "override_access" if override else body.action)

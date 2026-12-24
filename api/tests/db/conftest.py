@@ -24,7 +24,7 @@ from app.main import create_app
 from app.models import Base
 from app.oidc import TokenVerifier
 from app.link import service
-from app.routes import cardholders, controllers, directory_notify
+from app.routes import cardholders, common, controllers, directory_notify
 from app.routes import passes as passes_route
 from tests.fake_directory import FakeDirectory
 
@@ -58,6 +58,7 @@ def clean(schema):
     resolve_throttle.hits.clear()
     directory_notify.notify_throttle.hits.clear()
     cardholders.clash_throttle.hits.clear()
+    common.refusal_throttle.hits.clear()
     controllers.claim_throttle.hits.clear()
     service.hello_throttle.hits.clear()
     passes_route.issue_throttle.hits.clear()
