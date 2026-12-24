@@ -51,6 +51,9 @@ export function IntercomsSection({ base, doors }: { base: string; doors: Door[] 
                   <td data-label="Settings">{fetched(i)}
                     {i.address_to_type && <> <StatusBadge tone="error">Type its new address in</StatusBadge></>}
                     {i.sip_seen_at && <> <StatusBadge tone="error">Change its phone password</StatusBadge></>}
+                    {i.relay_tls_state === 'used' && <> <StatusBadge tone="ok">HTTPS</StatusBadge></>}
+                    {(i.relay_tls_state === 'controller' || i.relay_tls_state === 'intercom') && <> <StatusBadge tone="info">{i.relay_tls_state === 'controller' ? 'HTTPS: waiting for the controller' : 'HTTPS: waiting for the intercom'}</StatusBadge></>}
+                    {i.relay_key_was_readable && <> <StatusBadge tone="warning">Make new secrets: its key was readable before HTTPS</StatusBadge></>}
                     {i.own_network === false && <> <StatusBadge tone="warning">Network not confirmed</StatusBadge></>}
                     {!i.relay_target && <span className="ph-hint"> The controller has not said where the intercom reaches it.</span>}</td>
                   <td data-label=""><div className="pe-actions-cell">
@@ -92,13 +95,14 @@ export function IntercomDialog({ base, doors, intercom, onClose, onSaved }: {
     sip_user: intercom?.sip_user ?? '', sip_password: '', relay_address: intercom?.relay_address ?? '', vox_station_id: intercom?.vox_station_id ?? '',
   })
   const [ownNetwork, setOwnNetwork] = useState(intercom?.own_network ?? false)
+  const [https, setHttps] = useState(intercom?.relay_tls ?? 'off')
   const fromVox = !!f.vox_station_id
   const [error, setError] = useState<string | null>(null)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const save = async () => {
     setError(null)
     const { sip_password, sip_port, sip_server, sip_transport, sip_user, ...rest } = f
-    const body: Record<string, unknown> = { ...rest, name: f.name.trim(), own_network: ownNetwork }
+    const body: Record<string, unknown> = { ...rest, name: f.name.trim(), own_network: ownNetwork, ...(intercom?.relay_tls ? { relay_tls: https } : {}) }
     if (!fromVox) {                                                       // a door station's account is PhotonVox's, never typed
       Object.assign(body, { sip_server, sip_transport, sip_user, sip_port: Number(sip_port) })
       if (!intercom || sip_password) body.sip_password = sip_password    // unchanged unless typed
@@ -159,6 +163,13 @@ export function IntercomDialog({ base, doors, intercom, onClose, onSaved }: {
         <div className="ph-field"><label htmlFor="ic-relay">Controller address for unlocking (address:port)</label>
           <input id="ic-relay" className="ph-input" placeholder={intercom?.relay_target || '10.152.0.20:8742'} value={f.relay_address} onChange={set('relay_address')} />
           <span className="ph-hint">Leave empty to use the address the door’s controller reports.</span></div>
+        {intercom?.relay_tls && (
+          <div className="ph-field"><label htmlFor="ic-https">Connection to the door’s controller</label>
+            <select id="ic-https" className="ph-input" value={https} onChange={(e) => setHttps(e.target.value as 'off' | 'on' | 'pinned')}>
+              <option value="off">Not encrypted (HTTP)</option><option value="on">Encrypted (HTTPS)</option><option value="pinned">Encrypted, and only this controller’s certificate</option></select>
+            <span className="ph-hint">{https === 'off' ? 'Whoever listens on its network can read the key that opens the door.' : 'Not tried on a real intercom yet. It switches at its next hourly check; opening from a call works all the while.'}
+              {https === 'pinned' && ' It then accepts no other certificate for anything: if its list is wrong, it cannot fetch its settings any more, and someone has to reset it. Only after “Encrypted” works.'}</span></div>
+        )}
       </details>
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">

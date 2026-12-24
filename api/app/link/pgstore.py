@@ -31,11 +31,12 @@ from app.link.protocol import Command, Event, Inventory
 from app.link.store import (CLAIM_TTL_S, COMMAND_TTL_S, MAX_PENDING, OVERTAKEN, REDELIVER_S, Ambiguous, Controller, Full, NotFound, StoredCommand,
                             overtaken)
 from app.models import Controller as ControllerRow
-from app.models import Cardholder, DoorEvent, DoorEventPerson, DoorState, LinkCommand, SettingsVersion
+from app.models import Cardholder, DoorEvent, DoorEventPerson, DoorState, Intercom, LinkCommand, SettingsVersion
 
 log = logging.getLogger("photonentry.link")
 CHANNEL = "entry_link"
 BEAT_S = 15.0                            # how often the running link says so (app/alerts.py: a silent link is our outage, not the controllers')
+INTERCOM_ENCRYPTED = "PhotonEntry/Intercom/Encrypted"      # an intercom that is to use HTTPS did, for the first time (app/routes/intercoms.py)
 DOOR_STATES = {"Door/State/DoorMode", "Door/State/DoorPhysicalState", "Door/State/DoorAlarm", "Door/State/DoorTamper"}
 
 
@@ -243,6 +244,8 @@ class PgStore:
                     db.add(DoorEventPerson(controller_id=row.id, seq=e.seq, tenant_id=row.tenant_id, site_id=row.site_id, cardholder_id=person, name=names[person]))
                 if e.topic == locktests.ENDED:
                     locktests.note_end(db, row.id, e, now)
+                if e.topic == INTERCOM_ENCRYPTED:
+                    _encrypted(db, row, e, now)
                 if e.topic in DOOR_STATES and e.source.get("DoorToken"):
                     states[(e.source["DoorToken"][:64], e.topic)] = e           # in order: the last one stands
                 ack = e.seq
@@ -307,6 +310,15 @@ class PgStore:
         if self.listener is None:
             return 0                     # no listener: a held sync simply runs to its end (development without LISTEN)
         return self.listener.mark(str(controller_id))
+
+
+def _encrypted(db: Session, row: ControllerRow, e: Event, now: datetime) -> None:
+    try:
+        i = db.get(Intercom, uuid.UUID(e.source.get("IntercomId", "")))
+    except ValueError:
+        return
+    if i is not None and i.site_id == row.site_id and i.relay_tls != "off":
+        i.relay_tls_seen_at = now
 
 
 def forget_pending(db: Session, now: datetime) -> int:

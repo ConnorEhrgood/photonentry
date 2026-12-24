@@ -145,7 +145,7 @@ def compile_controller(doc: SiteDocument, controller_id: str, inventory: Optiona
                           "ScheduleDefinition": ical.weekly(s.windows), "ExceptionScheduleDefinition": exception})
 
     door_tokens = {d.id: d.controller_door for d in doors}
-    intercoms = [{"id": i.id, "name": i.name, "door": door_tokens[i.door_id], "secret_sha256": i.secret_sha256}
+    intercoms = [{"id": i.id, "name": i.name, "door": door_tokens[i.door_id], "secret_sha256": i.secret_sha256, **({"tls": True} if i.tls else {})}
                  for i in sorted(doc.intercoms, key=lambda i: i.id) if i.door_id in door_tokens]
 
     return {"format": FORMAT, "controller_id": controller_id, "site_id": doc.site_id, "timezone": doc.timezone,

@@ -86,7 +86,8 @@
       "type": "object", "additionalProperties": false, "required": ["id", "name", "door", "secret_sha256"],
       "properties": {
         "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$"}, "name": {"$ref": "#/$defs/name"}, "door": {"$ref": "#/$defs/foreign"},
-        "secret_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        "secret_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "tls": {"const": true, "description": "It is to come over HTTPS (entry-link makes the certificate). Once it has, its key is refused over plain HTTP. Absent: plain HTTP"}
       }}}
   }
 }

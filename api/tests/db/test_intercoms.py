@@ -278,3 +278,84 @@ def test_the_installer_says_that_an_intercom_has_a_network_of_its_own(client, wo
     r = client.patch(f"/tenants/{world.a}/sites/{world.a1}/intercoms/{made['id']}", headers=auth("a-admin"), json={"own_network": True})
     assert r.json()["own_network"] is True
     assert add(client, world, ids, mac="0C1105000009", own_network=True).json()["own_network"] is True
+
+
+# ---- HTTPS to entry-link, per intercom (ENT-B-2) ----
+
+
+def report(link, ids, **inventory):
+    link.store.set_inventory(ids["controller"], link.store.get(ids["controller"]).inventory.model_copy(update=inventory))
+
+
+def came_over_https(link, ids, seq, intercom_id):
+    from app.link.protocol import Event
+    link.store.add_events(ids["controller"], [Event(seq=seq, occurred_at=NOW, topic="PhotonEntry/Intercom/Encrypted", source={"IntercomId": intercom_id})], NOW)
+
+
+def test_https_is_switched_on_for_one_intercom_step_by_step(client, world, link, db):
+    from app import akuvox
+    from app.models import SitePublication
+    from app.routes.provision import provision_throttle
+    provision_throttle.hits.clear()
+    pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    ids = setup_site(client, world, link)
+    ic, other = add(client, world, ids).json(), add(client, world, ids, name="Side door intercom", door_id=ids["side"], mac="0C1105AABB02").json()
+    assert (ic["relay_tls"], ic["relay_tls_state"], ic["relay_key_was_readable"]) == ("off", "off", False)
+    base = f"/tenants/{world.a}/sites/{world.a1}/intercoms"
+    url = f"{base}/{ic['id']}"
+    link.store.seen(ids["controller"], NOW, {"local_endpoint": "10.152.0.20:8742"})
+    client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=auth("a-admin"))
+    sent = lambda: {i["id"]: i.get("tls") for i in link.store.latest(ids["controller"])[1]["intercoms"]}  # noqa: E731
+    stored = lambda: crypto.open_json(db.execute(select(SitePublication.document)).scalar_one())["intercoms"]  # noqa: E731
+    assert sent() == {ic["id"]: None, other["id"]: None} and not any("tls" in i for i in stored())      # an older release must be able to read it
+    path = "/" + client.get(f"{url}/setup", headers=auth("a-admin")).json()["provision_url"].split("/", 3)[3]
+    fetched = lambda: client.get(path + "0c1105aabbcc.cfg").text  # noqa: E731
+    state = lambda: next(i for i in client.get(base, headers=auth("a-admin")).json() if i["id"] == ic["id"])  # noqa: E731
+
+    assert client.patch(url, headers=auth("a-admin"), json={"relay_tls": "maybe"}).status_code == 422
+    r = client.patch(url, headers=auth("a-admin"), json={"relay_tls": "pinned"})
+    assert r.status_code == 200, r.text
+    # Its controller hears of it at once, without a publish. Until that has a certificate, the intercom goes on as before.
+    assert r.json()["relay_tls_state"] == "controller" and sent() == {ic["id"]: True, other["id"]: None}
+    assert "http://10.152.0.20:8742/v1/relay" in fetched() and client.get(path + akuvox.certificate_name(pem)).status_code == 404
+    report(link, ids, certificate=pem)
+    assert state()["relay_tls_state"] == "intercom"
+    text_ = fetched()
+    assert "https://10.152.0.20:8742/v1/relay" in text_ and "OnlyAcceptTrusted = 1" in text_ and akuvox.certificate_name(pem) in text_
+    assert client.get(path + akuvox.certificate_name(pem)).text == pem and client.get(path + "ca-1.pem").text.startswith("-----BEGIN")
+    assert client.get(path + "ca-3.pem").status_code == client.get(path + "entry-link-0000000000000000.pem").status_code == 404
+    assert client.get("/provision/v1/wrong/ca-1.pem").status_code == 404
+    # Its controller saw it come over HTTPS. The key was readable until then.
+    came_over_https(link, ids, 1, str(uuid.uuid4()))
+    came_over_https(link, ids, 2, "rubbish")
+    came_over_https(link, ids, 3, other["id"])                                                          # one that is not to use it
+    assert state()["relay_tls_state"] == "intercom"
+    came_over_https(link, ids, 4, ic["id"])
+    assert (state()["relay_tls_state"], state()["relay_key_was_readable"]) == ("used", True)
+    client.post(f"{url}/rotate", headers=auth("a-admin"))
+    assert (state()["relay_tls_state"], state()["relay_key_was_readable"]) == ("used", False) and sent()[ic["id"]] is True
+    # Between the two steps nothing changes at the controller; off again, plain HTTP counts there at once.
+    n = link.store.latest(ids["controller"])[0]
+    assert client.patch(url, headers=auth("a-admin"), json={"relay_tls": "on"}).json()["relay_tls_state"] == "used"
+    assert link.store.latest(ids["controller"])[0] == n
+    path = "/" + client.get(f"{url}/setup", headers=auth("a-admin")).json()["provision_url"].split("/", 3)[3]
+    assert "https://" in fetched() and "OnlyAcceptTrusted = 0" in fetched()
+    assert client.patch(url, headers=auth("a-admin"), json={"relay_tls": "off"}).json()["relay_tls_state"] == "off"
+    assert sent() == {ic["id"]: None, other["id"]: None} and not any("tls" in i for i in stored())
+    assert "http://10.152.0.20:8742/v1/relay" in fetched() and "OnlyAcceptTrusted = 0" in fetched()
+
+
+def test_https_at_a_site_that_was_never_published(client, world, link):
+    ids = setup_site(client, world, link)
+    ic = add(client, world, ids).json()
+    url = f"/tenants/{world.a}/sites/{world.a1}/intercoms/{ic['id']}"
+    assert client.patch(url, headers=auth("a-admin"), json={"relay_tls": "on"}).json()["relay_tls_state"] == "controller"
+    client.post(f"/tenants/{world.a}/sites/{world.a1}/publish", headers=auth("a-admin"))
+    assert link.store.latest(ids["controller"])[1]["intercoms"][0]["tls"] is True
+
+
+def test_only_the_system_says_that_an_intercom_used_https(client, world, link):
+    ids = setup_site(client, world, link)
+    add(client, world, ids)
+    with as_person(world.pid("a-admin")) as s, pytest.raises(ProgrammingError, match="permission denied"):
+        s.execute(text("UPDATE intercom SET relay_tls_seen_at = now()"))

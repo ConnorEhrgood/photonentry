@@ -25,6 +25,7 @@
 #include "queue.h"
 #include "reader.h"
 #include "sign.h"
+#include "tls.h"
 #include "util.h"
 #include "vapix.h"
 
@@ -76,6 +77,10 @@ typedef struct {
     int clock_wrong;                     /* the cloud refused our last request because of the time in it */
     struct { long offset; time_t since; int known; } cloud_clock[2];    /* `cloud_now`: this quarter of an hour, and the one before */
     char local_endpoint[80];             /* "10.152.0.20:8742" while the intercoms' endpoint is open */
+    SSL_CTX *tls;                        /* HTTPS there, for the address `tls_ip`, once an intercom is to use it */
+    char tls_ip[64], certificate[TLS_CERT_MAX];
+    int tls_wanted;                      /* the settings have an intercom that is to use it: then the cloud knows the certificate's field */
+    cJSON *encrypted;                    /* intercoms (ids) that have come over HTTPS as they should, persisted: from then on in no other way */
 } link_state;
 
 /* The cloud's time, which commands expire by. A reply says when it was written, not how long it was on its way (a held request can hang for most
@@ -118,6 +123,7 @@ static void save_state(link_state *s) {
     }
     cJSON_AddItemToObject(o, "locked_down", cJSON_Duplicate(s->locked_down, 1));
     cJSON_AddStringToObject(o, "last_test", s->last_test);
+    cJSON_AddItemToObject(o, "encrypted", cJSON_Duplicate(s->encrypted, 1));
     char *text = cJSON_Print(o);
     char path[1024];
     path_join(path, sizeof path, s->cfg->state_dir, "state.json");
@@ -167,6 +173,8 @@ static int load_state(link_state *s) {
     }
     s->locked_down = cJSON_DetachItemFromObjectCaseSensitive(o, "locked_down");
     if (!cJSON_IsArray(s->locked_down)) { cJSON_Delete(s->locked_down); s->locked_down = cJSON_CreateArray(); }
+    s->encrypted = cJSON_DetachItemFromObjectCaseSensitive(o, "encrypted");
+    if (!cJSON_IsArray(s->encrypted)) { cJSON_Delete(s->encrypted); s->encrypted = cJSON_CreateArray(); }
     s->newest_order = cJSON_CreateObject();
     cJSON_Delete(o);
     /* Events queued but not acknowledged keep their numbers; new ones continue after the highest. */
@@ -736,6 +744,8 @@ static void check_clock(link_state *s, vapix *v) {
     pthread_mutex_unlock(&s->mu);
 }
 
+static void refresh_local(link_state *s);
+
 static void *control_thread(void *arg) {
     link_state *s = arg;
     http_client *http = http_client_new();
@@ -746,6 +756,7 @@ static void *control_thread(void *arg) {
         int claimed = s->claimed;
         pthread_mutex_unlock(&s->mu);
         check_clock(s, &v);
+        if (s->cfg->local_port > 0) refresh_local(s);           /* also with the cloud away: opening from a call does not need it */
         if (!claimed) {
             int rc = hello(s, http);
             if (rc == SYNC_OK) {
@@ -769,6 +780,7 @@ static void *control_thread(void *arg) {
         if (need_inventory) {
             cJSON *inv = read_inventory(&v);
             if (inv && with_pins) readers_report(&v, inv);
+            if (inv && s->tls_wanted && s->certificate[0]) cJSON_AddStringToObject(inv, "certificate", s->certificate);      /* written by this thread only */
             pthread_mutex_lock(&s->mu);
             if (inv) {
                 cJSON_Delete(s->inventory);
@@ -851,9 +863,9 @@ static intercom_call *call_slot(local_ctx *c, const char *id, int make) {
     return oldest;
 }
 
-/* The intercom `id` proves itself with `key` (its relay password; the settings carry only its SHA-256). Copies its door's token into `door`.
- * 1 if it is ours and the key matches. Called with the lock held. */
-static int intercom_ok(link_state *s, const char *id, const char *key, char *door, size_t size) {
+/* The intercom `id` proves itself with `key` (its relay password; the settings carry only its SHA-256). Copies its door's token into `door`; `https`:
+ * whether it is to use HTTPS. 1 if it is ours and the key matches. Called with the lock held. */
+static int intercom_ok(link_state *s, const char *id, const char *key, char *door, size_t size, int *https) {
     if (!id || !key || !id[0] || !key[0]) return 0;
     char hash[65];
     sha256_hex((const unsigned char *)key, strlen(key), hash);
@@ -865,6 +877,7 @@ static int intercom_ok(link_state *s, const char *id, const char *key, char *doo
         if (!cJSON_IsString(i) || !cJSON_IsString(h) || !cJSON_IsString(d) || strcmp(i->valuestring, id) != 0) continue;
         if (strlen(h->valuestring) != 64 || CRYPTO_memcmp(h->valuestring, hash, 64) != 0) return 0;
         snprintf(door, size, "%s", d->valuestring);
+        *https = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ic, "tls"));
         return 1;
     }
     return 0;
@@ -893,7 +906,7 @@ static void local_handle(void *arg, const local_request *req, local_response *re
     const char *key = req->user[0] ? req->pass : local_param(req, "key");
     char door[80] = "";
     pthread_mutex_lock(&s->mu);
-    int ok = intercom_ok(s, id, key, door, sizeof door);
+    int https = 0, ok = intercom_ok(s, id, key, door, sizeof door, &https), known = ok && remembered(s->encrypted, id);
     pthread_mutex_unlock(&s->mu);
     if (!ok) {
         peer_fails *p = peer_slot(c, req->peer, now);
@@ -918,10 +931,34 @@ static void local_handle(void *arg, const local_request *req, local_response *re
     cJSON_AddStringToObject(src, "DoorToken", door);
     cJSON_AddStringToObject(src, "IntercomId", id);
     if (remote && remote[0]) cJSON_AddStringToObject(data, "Caller", remote);
+    if (https && req->secure && !known) {        /* it has its new settings: whoever read its key before cannot use it over plain HTTP any more */
+        cJSON *who = cJSON_CreateObject();
+        cJSON_AddStringToObject(who, "DoorToken", door);
+        cJSON_AddStringToObject(who, "IntercomId", id);
+        pthread_mutex_lock(&s->mu);
+        remember(s->encrypted, id, 1);
+        record_held(s, "PhotonEntry/Intercom/Encrypted", who, cJSON_CreateObject());
+        pthread_mutex_unlock(&s->mu);
+        LOG_INFO("intercom %s uses HTTPS from now on", id);
+    }
+    if (https && known && !req->secure) {
+        LOG_WARN("intercom %s: a request from %s without HTTPS refused", id, req->peer);
+        if (now - c->refused_noted >= 60) {
+            c->refused_noted = now;
+            cJSON_AddStringToObject(data, "Reason", "not_encrypted");
+            cJSON_AddStringToObject(data, "Peer", req->peer);
+            record_local(s, "PhotonEntry/Intercom/Refused", src, data);
+        } else {
+            cJSON_Delete(src);
+            cJSON_Delete(data);
+        }
+        reply(res, 403, "this intercom uses HTTPS");
+        return;
+    }
     if (relay && s->cfg->call_window_s > 0) {
         /* Only during a call the intercom placed, and from the address that reported it (ENT-B-3): a call made *to* the intercom does not
          * let the caller open it. No protection against somebody who read the key off the wire (ENT-B-2): they can report a call with it too.
-         * That needs HTTPS here, or a network that only the intercoms are on. Bench item (GATE H). */
+         * That needs HTTPS (tls.h; switched on per intercom, bench test H8), or a network that only the intercoms are on. */
         intercom_call *call = call_slot(c, id, 0);
         if (!call || !call->at || now - call->at > s->cfg->call_window_s || strcmp(call->peer, req->peer) != 0) {
             LOG_WARN("intercom %s: unlock from %s refused: no call it placed from there in the last %d s", id, req->peer, s->cfg->call_window_s);
@@ -982,6 +1019,49 @@ static void lan_address(char *out, size_t size) {
     freeifaddrs(list);
 }
 
+/* The context for one more connection, or NULL (local.h). */
+static SSL_CTX *local_https(void *arg) {
+    link_state *s = ((local_ctx *)arg)->s;
+    pthread_mutex_lock(&s->mu);
+    SSL_CTX *t = s->tls;
+    if (t) SSL_CTX_up_ref(t);
+    pthread_mutex_unlock(&s->mu);
+    return t;
+}
+
+/* Keep what the cloud and the intercoms are told about the endpoint true: its address, and its certificate as soon as an intercom is to use HTTPS. */
+static void refresh_local(link_state *s) {
+    char ip[64] = "";
+    if (strcmp(s->cfg->local_bind, "0.0.0.0") != 0) snprintf(ip, sizeof ip, "%s", s->cfg->local_bind);
+    else lan_address(ip, sizeof ip);
+    pthread_mutex_lock(&s->mu);
+    if (s->local_endpoint[0] && ip[0]) snprintf(s->local_endpoint, sizeof s->local_endpoint, "%s:%d", ip, s->cfg->local_port);
+    const cJSON *ic, *id, *ics = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(s->settings, "document"), "intercoms");
+    int wanted = 0, before = cJSON_GetArraySize(s->encrypted);
+    cJSON_ArrayForEach(ic, ics) {
+        int https = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ic, "tls"));
+        wanted |= https;
+        id = cJSON_GetObjectItemCaseSensitive(ic, "id");
+        if (!https && cJSON_IsString(id)) remember(s->encrypted, id->valuestring, 0);        /* switched off: plain HTTP counts again */
+    }
+    if (cJSON_GetArraySize(s->encrypted) != before) save_state(s);
+    if (wanted != s->tls_wanted) s->inventory_at = 0;
+    s->tls_wanted = wanted;                                         /* no more: HTTPS stays open for an intercom that has not heard of it yet */
+    int make = wanted && ip[0] && strcmp(ip, s->tls_ip) != 0;
+    pthread_mutex_unlock(&s->mu);
+    if (!make) return;
+    char pem[TLS_CERT_MAX] = "";
+    SSL_CTX *t = tls_server(s->cfg->state_dir, ip, pem);             /* a new key takes seconds on the controller: without the lock */
+    if (!t) return;
+    pthread_mutex_lock(&s->mu);
+    SSL_CTX_free(s->tls);
+    s->tls = t;
+    snprintf(s->tls_ip, sizeof s->tls_ip, "%s", ip);
+    snprintf(s->certificate, sizeof s->certificate, "%s", pem);
+    s->inventory_at = 0;                                            /* tell the cloud, which tells the intercoms */
+    pthread_mutex_unlock(&s->mu);
+}
+
 static void *local_thread(void *arg) {
     link_state *s = arg;
     local_ctx c = {.s = s, .v = {s->cfg->vapix_base, s->cfg->vapix_user, s->cfg->vapix_pass, http_client_new(), ""}};
@@ -992,7 +1072,7 @@ static void *local_thread(void *arg) {
         if (strcmp(s->cfg->local_bind, "0.0.0.0") != 0) snprintf(ip, sizeof ip, "%s", s->cfg->local_bind);
         if (ip[0]) snprintf(s->local_endpoint, sizeof s->local_endpoint, "%s:%d", ip, s->cfg->local_port);
         pthread_mutex_unlock(&s->mu);
-        if (local_serve(s->cfg->local_bind, s->cfg->local_port, local_handle, &c, &stopping) == 0) break;
+        if (local_serve(s->cfg->local_bind, s->cfg->local_port, local_handle, local_https, &c, &stopping) == 0) break;
         pthread_mutex_lock(&s->mu);
         s->local_endpoint[0] = '\0';
         pthread_mutex_unlock(&s->mu);

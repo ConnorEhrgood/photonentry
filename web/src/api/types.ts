@@ -209,6 +209,12 @@ export interface Intercom {
   sip_seen_at?: string | null
   /** The installer says that it is on a network of its own. */
   own_network?: boolean
+  /** How it reaches the door's controller: plain HTTP, HTTPS, or HTTPS with only that controller's certificate accepted (ENT-B-2). */
+  relay_tls?: 'off' | 'on' | 'pinned'
+  /** `controller`: waiting for its certificate; `intercom`: waiting until the intercom has come over HTTPS; `used`. */
+  relay_tls_state?: 'off' | 'controller' | 'intercom' | 'used'
+  /** Its key crossed the network unencrypted before, and is still the same. */
+  relay_key_was_readable?: boolean
   /** The demo's simulated intercoms (docs/DEMO.md); sent to Photon staff only. */
   simulated?: boolean
 }

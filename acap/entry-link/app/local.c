@@ -4,14 +4,15 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -142,50 +143,135 @@ static const char *reason(int status) {
     }
 }
 
-static void respond(int fd, int status, const char *body) {
-    char buf[512];
-    int n = snprintf(buf, sizeof buf, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n%s\r\n%s",
-                     status, reason(status), strlen(body), status == 401 ? "WWW-Authenticate: Basic realm=\"entry-link\"\r\n" : "", body);
-    if (n > 0) {
-        ssize_t w = send(fd, buf, (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1, MSG_NOSIGNAL);
-        (void)w;
+/* -- one connection: plain or TLS, never longer than its deadline -- */
+
+typedef struct {
+    int fd;
+    SSL *ssl;                        /* NULL: plain */
+    long deadline;                   /* ms, monotonic */
+} conn;
+
+static long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Wait until the socket is ready. 0, or -1 when the time is up: a trickle of bytes does not hold the door endpoint. */
+static int wait_for(const conn *c, short events) {
+    long left = c->deadline - now_ms();
+    struct pollfd p = {c->fd, events, 0};
+    return left > 0 && poll(&p, 1, (int)left) == 1 ? 0 : -1;
+}
+
+/* What the socket has to be ready for before the TLS call that returned `rc` can go on, or 0: it failed. */
+static short wants(const conn *c, int rc) {
+    int e = SSL_get_error(c->ssl, rc);
+    return e == SSL_ERROR_WANT_READ ? POLLIN : e == SSL_ERROR_WANT_WRITE ? POLLOUT : 0;
+}
+
+static int handshake(conn *c) {
+    for (;;) {
+        int rc = SSL_accept(c->ssl);
+        short ev = rc == 1 ? 0 : wants(c, rc);
+        if (rc == 1) return 0;
+        if (!ev || wait_for(c, ev) != 0) return -1;
     }
 }
 
-static void serve_one(int fd, const char *peer, local_handler handler, void *ctx) {
-    struct timeval tv = {LOCAL_READ_TIMEOUT_S, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+/* Bytes read, 0 when the other side closed, -1 when the time is up or it failed. */
+static int conn_read(conn *c, char *buf, size_t size) {
+    for (;;) {
+        short ev = POLLIN;
+        if (c->ssl) {
+            int rc = SSL_read(c->ssl, buf, (int)size);
+            if (rc > 0) return rc;
+            if (SSL_get_error(c->ssl, rc) == SSL_ERROR_ZERO_RETURN) return 0;
+            if (!(ev = wants(c, rc))) return -1;
+        } else {
+            ssize_t n = recv(c->fd, buf, size, 0);
+            if (n >= 0) return (int)n;
+            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return -1;
+        }
+        if (wait_for(c, ev) != 0) return -1;
+    }
+}
+
+static void conn_write(conn *c, const char *buf, size_t size) {
+    while (size) {
+        short ev = POLLOUT;
+        long n = c->ssl ? SSL_write(c->ssl, buf, (int)size) : send(c->fd, buf, size, MSG_NOSIGNAL);
+        if (n > 0) {
+            buf += n;
+            size -= (size_t)n;
+            continue;
+        }
+        if (c->ssl ? !(ev = wants(c, (int)n)) : errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return;
+        if (wait_for(c, ev) != 0) return;
+    }
+}
+
+static void respond(conn *c, int status, const char *body) {
+    char buf[512];
+    int n = snprintf(buf, sizeof buf, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n%s\r\n%s",
+                     status, reason(status), strlen(body), status == 401 ? "WWW-Authenticate: Basic realm=\"entry-link\"\r\n" : "", body);
+    c->deadline = now_ms() + LOCAL_READ_TIMEOUT_S * 1000L;
+    if (n > 0) conn_write(c, buf, (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1);
+}
+
+static void answer(conn *c, const char *peer, local_handler handler, void *ctx) {
     char head[LOCAL_MAX_HEAD + 1];
     size_t got = 0;
     int status = 0;
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
     for (;;) {
         if (got == LOCAL_MAX_HEAD) { status = 431; break; }
-        ssize_t n = recv(fd, head + got, LOCAL_MAX_HEAD - got, 0);
+        int n = conn_read(c, head + got, LOCAL_MAX_HEAD - got);
         if (n <= 0) { status = n == 0 ? 400 : 408; break; }
         got += (size_t)n;
         head[got] = '\0';
         if (memmem(head, got, "\r\n\r\n", 4)) break;
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - start.tv_sec >= LOCAL_READ_TIMEOUT_S) { status = 408; break; }   /* a trickle of bytes does not hold the door endpoint */
     }
     local_request req;
     if (!status) status = local_parse(head, got, &req);
     if (status) {
-        respond(fd, status, reason(status));
+        respond(c, status, reason(status));
         return;
     }
     snprintf(req.peer, sizeof req.peer, "%s", peer);
+    req.secure = c->ssl != NULL;
     local_response res = {404, "not found"};
     handler(ctx, &req, &res);
-    respond(fd, res.status, res.body);
+    respond(c, res.status, res.body);
 }
 
-int local_serve(const char *bind_addr, int port, local_handler handler, void *ctx, volatile sig_atomic_t *stop) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+static void serve_one(int fd, const char *peer, local_handler handler, local_tls tls, void *ctx) {
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    conn c = {fd, NULL, now_ms() + LOCAL_READ_TIMEOUT_S * 1000L};
+    unsigned char first = 0;
+    if (wait_for(&c, POLLIN) != 0) {
+        respond(&c, 408, reason(408));
+        return;
+    }
+    SSL_CTX *server = recv(fd, &first, 1, MSG_PEEK) == 1 && first == 0x16 ? tls(ctx) : NULL;
+    if (first == 0x16) {
+        c.deadline = now_ms() + LOCAL_TLS_TIMEOUT_S * 1000L;
+        c.ssl = server ? SSL_new(server) : NULL;
+        SSL_CTX_free(server);                                                    /* ours to give back; the connection holds its own */
+        if (!c.ssl || SSL_set_fd(c.ssl, fd) != 1 || handshake(&c) != 0) {        /* no answer in clear to somebody who wanted none */
+            LOG_WARN("no HTTPS connection with %s: %s", peer, c.ssl ? "the handshake failed" : "HTTPS is not on");
+            SSL_free(c.ssl);
+            ERR_clear_error();
+            return;
+        }
+    }
+    answer(&c, peer, handler, ctx);
+    if (c.ssl) SSL_shutdown(c.ssl);
+    SSL_free(c.ssl);
+    ERR_clear_error();
+}
+
+int local_serve(const char *bind_addr, int port, local_handler handler, local_tls tls, void *ctx, volatile sig_atomic_t *stop) {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
@@ -208,7 +294,7 @@ int local_serve(const char *bind_addr, int port, local_handler handler, void *ct
         if (c < 0) continue;
         char addr[64] = "";
         inet_ntop(AF_INET, &peer.sin_addr, addr, sizeof addr);
-        serve_one(c, addr, handler, ctx);
+        serve_one(c, addr, handler, tls, ctx);
         close(c);
     }
     close(fd);

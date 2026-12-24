@@ -38,7 +38,8 @@ def structure(db: Session, sid: uuid.UUID) -> Dict[str, Any]:
                           for g in db.execute(select(AccessGroup).where(AccessGroup.site_id == sid)).scalars()],
         # Only the hash of each relay password leaves for the controller: entry-link checks the intercom's password against it.
         "intercoms": [{"id": str(i.id), "name": i.name, "door_id": str(i.door_id),
-                       "secret_sha256": hashlib.sha256(crypto.unseal(i.relay_secret_sealed).encode()).hexdigest()}
+                       "secret_sha256": hashlib.sha256(crypto.unseal(i.relay_secret_sealed).encode()).hexdigest(),
+                       **({"tls": True} if i.relay_tls != "off" else {})}            # only when it is so: older settings stay as they are
                       for i in db.execute(select(Intercom).where(Intercom.site_id == sid)).scalars()],
     }
 

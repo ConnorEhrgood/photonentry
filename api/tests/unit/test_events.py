@@ -37,6 +37,8 @@ SCHEMA = json.load(open(os.path.join(ROOT, "contract", "guard", "ingest-event.sc
     ("Door/State/DoorMode", {}, "mode", "info", "Door changed"),
     ("IdPoint/Activity", {"Reason": "CardPresented"}, "other", "info", "Activity"),
     # entry-link's own events for the intercoms at its doors
+    ("PhotonEntry/Intercom/Encrypted", {}, "other", "info", "Intercom uses HTTPS now"),
+    ("PhotonEntry/Intercom/Refused", {"Reason": "not_encrypted"}, "intercom_refused", "warning", "Intercom request refused: not encrypted"),
     ("PhotonEntry/LockdownTest/Started", {"Test": "cmd_1"}, "other", "warning", "Lockdown test began"),
     ("PhotonEntry/LockdownTest/Ended", {"Test": "cmd_1", "Why": "opened"}, "other", "info", "Lockdown test over"),
     ("PhotonEntry/Intercom/Unlock", {"Result": "ok", "Caller": "101"}, "granted", "info", "Opened from the intercom"),

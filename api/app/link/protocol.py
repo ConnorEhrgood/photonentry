@@ -57,6 +57,8 @@ class InventoryDoor(_Msg):
 class Inventory(_Msg):
     """What the controller has, read from its door-control and access-point services. Doors in PhotonEntry are mapped to these tokens."""
     doors: List[InventoryDoor] = Field(default_factory=list)
+    certificate: str = Field(default="", max_length=4000, description="The certificate (PEM) of entry-link's endpoint for the intercoms, once one of them is to "
+                             "use HTTPS (`tls` in the settings)")
 
 
 EVENT_KEYS, EVENT_KEY_LEN, EVENT_VALUE_LEN = 32, 64, 1000      # what one event keeps of what a controller says

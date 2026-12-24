@@ -88,6 +88,10 @@ def _intercom(topic: str, data: Dict[str, str]) -> Normal:
         return Normal("intercom_call", "info", "Intercom call")
     if what == "CallEnded":
         return Normal("intercom_call", "info", "Intercom call ended", state="ended")
+    if what == "Encrypted":
+        return Normal("other", "info", "Intercom uses HTTPS now")
+    if what == "Refused" and data.get("Reason") == "not_encrypted":
+        return Normal("intercom_refused", "warning", "Intercom request refused: not encrypted")
     if what == "Refused":
         return Normal("intercom_refused", "warning", "Intercom request refused: wrong key")
     return Normal("other", "info", what or "Event")

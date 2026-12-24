@@ -150,6 +150,13 @@
       "additionalProperties": false,
       "description": "What the controller has, read from its door-control and access-point services. Doors in PhotonEntry are mapped to these tokens.",
       "properties": {
+        "certificate": {
+          "default": "",
+          "description": "The certificate (PEM) of entry-link's endpoint for the intercoms, once one of them is to use HTTPS (`tls` in the settings)",
+          "maxLength": 4000,
+          "title": "Certificate",
+          "type": "string"
+        },
         "doors": {
           "items": {
             "$ref": "#/$defs/InventoryDoor"
