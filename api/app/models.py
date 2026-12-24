@@ -169,6 +169,7 @@ class LinkCommand(Base):
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     ok: Mapped[Optional[bool]] = mapped_column(Boolean)
     error: Mapped[str] = mapped_column(Text, default="")
+    seconds: Mapped[Optional[int]] = mapped_column(Integer)              # lockdown_test: how long at most
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = ({"implicit_returning": False},)
 
@@ -240,6 +241,9 @@ class Door(Base):
     pre_alarm_s: Mapped[int] = mapped_column(Integer, default=5)
     unlock_schedule_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # One of the organization's own admins agreed that a door in use may be tried with a lockdown test, until then (app/routes/lockdown_test.py).
+    test_allowed_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    test_allowed_by: Mapped[str] = mapped_column(String(200), default="")
     __table_args__ = (UniqueConstraint("controller_id", "controller_door", name="uq_door_controller_door"),)
 
 
@@ -510,6 +514,33 @@ class Lockdown(Base):
     end_notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)
 
 
+class LockdownTest(Base):
+    """A lockdown somebody tried on one door, for a minute, before signing it off (app/routes/lockdown_test.py): who, how it ended (`ended_*` and
+    `opened_after_s`: the controller's word, app/locktests.py), and whether they got out."""
+    __tablename__ = "lockdown_test"
+    id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    door_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    controller_door: Mapped[str] = mapped_column(String(64))
+    exit_path: Mapped[str] = mapped_column(String(12))
+    seconds: Mapped[int] = mapped_column(Integer)
+    allowed_by: Mapped[str] = mapped_column(String(200), default="")             # at a door in use: whoever agreed
+    command: Mapped[str] = mapped_column(String(40))
+    started_by: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    started_by_label: Mapped[str] = mapped_column(String(200))
+    started_by_source: Mapped[str] = mapped_column(String(10), default="direct")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    end_command: Mapped[str] = mapped_column(String(40), default="")             # the newest release sent for it
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    ended_why: Mapped[str] = mapped_column(String(20), default="")               # opened | time | stopped | app/locktests.py CUT_SHORT
+    opened_after_s: Mapped[Optional[int]] = mapped_column(Integer)
+    got_out: Mapped[Optional[bool]] = mapped_column(Boolean)
+    answered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    answered_by_label: Mapped[str] = mapped_column(String(200), default="")
+
+
 # ---- 6. commissioning (Step 6; ARCHITECTURE §7.2, §7.7) ----
 
 
@@ -554,6 +585,8 @@ class Commissioning(Base):
     exit_power_off: Mapped[Optional[bool]] = mapped_column(Boolean)
     exit_controller_off: Mapped[Optional[bool]] = mapped_column(Boolean)
     exit_lockdown: Mapped[Optional[bool]] = mapped_column(Boolean)
+    lockdown_test_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)      # the lockdown test that showed it, and in words; "": the installer's word
+    exit_lockdown_how: Mapped[str] = mapped_column(String(200), default="")
     state_reason: Mapped[str] = mapped_column(String(300), default="")   # why the state is not the one in the site's address
     reader_ul_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     ahj_reference: Mapped[str] = mapped_column(String(128))

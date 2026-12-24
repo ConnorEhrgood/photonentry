@@ -11,7 +11,7 @@ The worker looks every pass (`check`), keeps what it finds in `site_alert` (show
 | `not_sent` | a removal could not even be stored for the controllers for 5 minutes (app/revocation.py `waiting`) | admins |
 | `refused` | a controller refused its settings | admins |
 | `clock` | a controller's clock is off by 30 seconds or more: schedules and remote opens go wrong | admins |
-| `lockdown` | a lockdown, or a release, is not confirmed at a door after a minute; or a door left the lockdown by itself | whoever may lock down |
+| `lockdown` | a lockdown, or a release, is not confirmed at a door after a minute; a door left the lockdown by itself; a lockdown test is not over | whoever may lock down |
 | `forced` | a door was forced open | admins |
 | `held_open` | a door has been held open for 5 minutes, or still stands open 5 minutes after it was forced | admins |
 | `wrong_pins` | 5 wrong PINs within 5 minutes at one reader | admins |
@@ -36,7 +36,7 @@ import httpx
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
-from app import access, doorindex, mail
+from app import access, doorindex, locktests, mail
 from app.access import Grant
 from app.config import settings
 from app.events import normalize
@@ -228,6 +228,12 @@ def _lockdowns(db: Session, w: _World) -> List[Finding]:
             if x["state"] != "done" and x["door"] != "(removed)" and w.now - at > UNCONFIRMED_AFTER:
                 found(lk, x["door_id"], f"Not released yet: {x['door']}", f"{x['by']} took it out of the lockdown {w.at(lk.site_id, at)} ({x['reason']}), but the door has "
                       "not confirmed it: it may still be locked down. If somebody is waiting there, send someone with a key. It is sent again until it confirms.", at)
+    for t in locktests.open_tests(db, None, w.now):
+        door = db.get(Door, t.door_id)
+        if locktests.state(db, t, w.now) == "not_confirmed" and door is not None and t.site_id in w.sites:
+            out.append(Finding(t.site_id, "lockdown", f"test:{t.id}", f"A lockdown test has not ended: {door.name}"[:300], f"It began {w.at(t.site_id, t.started_at)} for "
+                               f"{t.seconds} seconds, and the controller has not said that it is over. It ends by itself there, but look at the door: if it is still locked down, "
+                               "open it with the key and release it at the controller's own page. The release is sent again until the door confirms it.", t.started_at))
     return out
 
 
@@ -268,7 +274,7 @@ def _moments(db: Session, w: _World) -> List[Finding]:
         cursor.seq = c.ack_seq
         for e in new:
             door = w.index.door_of(c.id, e.source)
-            if normalize(e.topic, e.data).kind == "forced" and door is not None:
+            if normalize(e.topic, e.data).kind == "forced" and door is not None and not locktests.during(db, door.id, e.occurred_at):
                 out.append(Finding(door.site_id, "forced", str(door.id), f"{door.name} was forced open",
                                    f"At {w.at(door.site_id, e.occurred_at)}: it opened with nobody let in.", e.occurred_at))
         out += _guessed(db, w, c, [e for e in new if is_wrong_pin(e.topic, e.data)])

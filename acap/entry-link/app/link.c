@@ -19,6 +19,7 @@
 #include "apply.h"
 #include "clock.h"
 #include "door.h"
+#include "doortest.h"
 #include "http.h"
 #include "local.h"
 #include "queue.h"
@@ -36,6 +37,8 @@
 #define REAPPLY_S 3600
 #define CLOCK_S 600                     /* the clock's settings are read this often, and checked at once when the cloud says the clock is wrong */
 #define INVENTORY_S 600
+#define LOCKDOWN_TTL_S 300              /* COMMAND_TTL_S in the cloud: how long a lockdown and its release live, */
+#define TEST_TTL_S 15                   /* and a lockdown test (`superseded`) */
 #define LOCAL_MAX_FAILS 10              /* refused intercom requests per minute before every request is refused for the rest of it */
 
 enum { SYNC_OK = 0, SYNC_NETWORK = -1, SYNC_PENDING = 1, SYNC_DISABLED = 2, SYNC_REFUSED = 3 };
@@ -62,6 +65,8 @@ typedef struct {
     struct { char door[80]; time_t until; } overrides[OVERRIDES];       /* persisted too: a restart must not leave the door released */
     cJSON *locked_down;                  /* the doors locked down by the cloud's order (tokens), persisted: locked down again after a restart */
     cJSON *newest_order;                 /* per door and kind of order, when the newest one carried out expires (`superseded`) */
+    doortest test;                       /* a lockdown somebody tries on one door (doortest.h) */
+    char last_test[48];                  /* its command, persisted: the cloud may hand it out again after a restart that ended it */
     char *inventory_sent;                /* the inventory as last delivered */
     cJSON *inventory;                    /* the inventory as last read */
     time_t inventory_at, started;
@@ -72,25 +77,17 @@ typedef struct {
     char local_endpoint[80];             /* "10.152.0.20:8742" while the intercoms' endpoint is open */
 } link_state;
 
-/* Seconds that only ever go up, for waits and ages: the time server may move the controller's clock by hours at any moment, also backward. The
- * offset keeps "0: do it now" true right after the controller starts. */
-static time_t mono(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + 1000000;
-}
-
 /* The cloud's time, which commands expire by. A reply says when it was written, not how long it was on its way (a held request can hang for most
  * of a minute, and an opening that arrives then must not be carried out): of the replies in the last quarters of an hour, the quickest counts. */
 #define CLOUD_CLOCK_S 900
 
 static void note_cloud_time(link_state *s, time_t cloud) {
-    long offset = (long)(cloud - mono());
-    if (!s->cloud_clock[0].known || mono() - s->cloud_clock[0].since >= CLOUD_CLOCK_S) {
+    long offset = (long)(cloud - mono_now());
+    if (!s->cloud_clock[0].known || mono_now() - s->cloud_clock[0].since >= CLOUD_CLOCK_S) {
         s->cloud_clock[1] = s->cloud_clock[0];
-        if (mono() - s->cloud_clock[1].since >= 2 * CLOUD_CLOCK_S) s->cloud_clock[1].known = 0;         /* nothing heard for long: too old */
+        if (mono_now() - s->cloud_clock[1].since >= 2 * CLOUD_CLOCK_S) s->cloud_clock[1].known = 0;         /* nothing heard for long: too old */
         s->cloud_clock[0].offset = offset;
-        s->cloud_clock[0].since = mono();
+        s->cloud_clock[0].since = mono_now();
         s->cloud_clock[0].known = 1;
     } else if (offset > s->cloud_clock[0].offset) {
         s->cloud_clock[0].offset = offset;
@@ -101,7 +98,7 @@ static time_t cloud_now(const link_state *s) {
     if (!s->cloud_clock[0].known) return time(NULL);
     long offset = s->cloud_clock[0].offset;
     if (s->cloud_clock[1].known && s->cloud_clock[1].offset > offset) offset = s->cloud_clock[1].offset;
-    return mono() + offset;
+    return mono_now() + offset;
 }
 
 /* -- state on disk --------------------------------------------------------------------------------------------------------------------------- */
@@ -119,6 +116,7 @@ static void save_state(link_state *s) {
         if (s->overrides[i].door[0]) cJSON_AddItemToArray(open, cJSON_CreateString(s->overrides[i].door));
     }
     cJSON_AddItemToObject(o, "locked_down", cJSON_Duplicate(s->locked_down, 1));
+    cJSON_AddStringToObject(o, "last_test", s->last_test);
     char *text = cJSON_Print(o);
     char path[1024];
     path_join(path, sizeof path, s->cfg->state_dir, "state.json");
@@ -149,6 +147,8 @@ static int load_state(link_state *s) {
     s->failed_version = num(o, "failed_version", 0);
     const cJSON *e = cJSON_GetObjectItemCaseSensitive(o, "apply_error");
     snprintf(s->apply_error, sizeof s->apply_error, "%s", cJSON_IsString(e) ? e->valuestring : "");
+    const cJSON *lt = cJSON_GetObjectItemCaseSensitive(o, "last_test");
+    snprintf(s->last_test, sizeof s->last_test, "%s", cJSON_IsString(lt) ? lt->valuestring : "");
     const cJSON *c = cJSON_GetObjectItemCaseSensitive(o, "claim_code");
     int rc = 0;
     if (cJSON_IsString(c) && strlen(c->valuestring) == 9) snprintf(s->claim, sizeof s->claim, "%s", c->valuestring);
@@ -263,13 +263,20 @@ static void forget_override(link_state *s, const char *door) {
     for (int i = 0; i < OVERRIDES; i++) if (strcmp(s->overrides[i].door, door) == 0) s->overrides[i].door[0] = '\0';
 }
 
-/* Keep, or drop, a door in the list of the ones that are locked down. Called with the lock held; the caller saves the state. */
-static void remember_lockdown(link_state *s, const char *door, int on) {
-    for (int i = cJSON_GetArraySize(s->locked_down); i-- > 0;) {
-        const cJSON *known = cJSON_GetArrayItem(s->locked_down, i);
-        if (!cJSON_IsString(known) || strcmp(known->valuestring, door) == 0) cJSON_DeleteItemFromArray(s->locked_down, i);
+/* Keep, or drop, a name in a list of them (the doors that are locked down, the intercoms on HTTPS). Called with the lock held; the caller saves the
+ * state. */
+static void remember(cJSON *list, const char *name, int on) {
+    for (int i = cJSON_GetArraySize(list); i-- > 0;) {
+        const cJSON *known = cJSON_GetArrayItem(list, i);
+        if (!cJSON_IsString(known) || strcmp(known->valuestring, name) == 0) cJSON_DeleteItemFromArray(list, i);
     }
-    if (on) cJSON_AddItemToArray(s->locked_down, cJSON_CreateString(door));
+    if (on) cJSON_AddItemToArray(list, cJSON_CreateString(name));
+}
+
+static int remembered(const cJSON *list, const char *name) {
+    const cJSON *known;
+    cJSON_ArrayForEach(known, list) if (cJSON_IsString(known) && strcmp(known->valuestring, name) == 0) return 1;
+    return 0;
 }
 
 static int run_override(link_state *s, vapix *v, const char *door) {
@@ -285,7 +292,7 @@ static int run_override(link_state *s, vapix *v, const char *door) {
         return -1;
     }
     snprintf(s->overrides[slot].door, sizeof s->overrides[slot].door, "%s", door);
-    s->overrides[slot].until = mono() + OVERRIDE_MAX_S;
+    s->overrides[slot].until = mono_now() + OVERRIDE_MAX_S;
     save_state(s);                          /* before the door is released: whatever happens next, it is locked down again */
     return door_override(v, door);
 }
@@ -293,7 +300,7 @@ static int run_override(link_state *s, vapix *v, const char *door) {
 static void end_overrides(link_state *s, vapix *v) {
     for (int i = 0; i < OVERRIDES; i++) {
         const char *door = s->overrides[i].door;
-        if (!door[0] || (mono() < s->overrides[i].until && door_in_use(v, door))) continue;
+        if (!door[0] || (mono_now() < s->overrides[i].until && door_in_use(v, door))) continue;
         if (door_lockdown(v, door) != 0) {
             LOG_ERR("door %s not locked down again yet: %s", door, v->fault);
             continue;                       /* tried again at the next poll */
@@ -304,6 +311,84 @@ static void end_overrides(link_state *s, vapix *v) {
     }
 }
 
+/* Queue an event of our own (not from the controller's log), numbered with the controller's. Takes ownership of source and data. Called with the
+ * lock held. */
+static void record_held(link_state *s, const char *topic, cJSON *source, cJSON *data) {
+    if (queue_size(&s->queue) >= QUEUE_CAP) {
+        LOG_WARN("event queue full; %s not recorded", topic);
+        cJSON_Delete(source);
+        cJSON_Delete(data);
+        return;
+    }
+    cJSON *ev = cJSON_CreateObject();
+    cJSON_AddNumberToObject(ev, "seq", (double)s->next_seq);
+    char clock[32];
+    now_iso(clock, sizeof clock);
+    cJSON_AddStringToObject(ev, "occurred_at", clock);
+    cJSON_AddStringToObject(ev, "topic", topic);
+    cJSON_AddItemToObject(ev, "source", source);
+    cJSON_AddItemToObject(ev, "data", data);
+    cJSON_AddStringToObject(ev, "ref", "");
+    if (queue_push(&s->queue, ev) == 0) {
+        s->next_seq++;
+        save_state(s);
+    }
+}
+
+static void record_local(link_state *s, const char *topic, cJSON *source, cJSON *data) {
+    pthread_mutex_lock(&s->mu);
+    record_held(s, topic, source, data);
+    pthread_mutex_unlock(&s->mu);
+}
+
+/* -- the installer's lockdown test (doortest.h); all called with the lock held -- */
+
+static void add_number(cJSON *data, const char *key, long n) {
+    char text[24];
+    snprintf(text, sizeof text, "%ld", n);
+    cJSON_AddStringToObject(data, key, text);
+}
+
+static void note_test(link_state *s, const doortest *t, const char *topic, const char *why) {
+    cJSON *source = cJSON_CreateObject(), *data = cJSON_CreateObject();
+    cJSON_AddStringToObject(source, "DoorToken", t->door);
+    cJSON_AddStringToObject(data, "Test", t->id);
+    if (why) cJSON_AddStringToObject(data, "Why", why);
+    if (why && t->started) add_number(data, "After", (long)(mono_now() - t->started));      /* not known after a restart */
+    if (why && t->opened_s >= 0) add_number(data, "OpenedAfter", t->opened_s);
+    record_held(s, topic, source, data);
+}
+
+/* End the test that is on, if there is one. 0 when none is (any more), or -1 with `v->fault` set: the main thread goes on trying. */
+static int end_test(link_state *s, vapix *v, const char *why) {
+    if (!s->test.door[0]) return 0;
+    doortest was = s->test;
+    if (doortest_end(&s->test, s->cfg->state_dir, v, strcmp(why, "lockdown") == 0) != 0) {
+        LOG_ERR("the lockdown test at %s is not over yet: %s", was.door, v->fault);
+        return -1;
+    }
+    LOG_INFO("the lockdown test at %s is over: %s", was.door, why);
+    note_test(s, &was, "PhotonEntry/LockdownTest/Ended", why);
+    return 0;
+}
+
+static int run_test(link_state *s, vapix *v, const char *id, const char *door, int seconds) {
+    /* Also while the emergency override has it open: the end of the test would release the real lockdown. */
+    if (remembered(s->locked_down, door) || overriding(s, door)) {
+        snprintf(v->fault, sizeof v->fault, "the door is locked down already");
+        return -1;
+    }
+    if (strcmp(s->last_test, id) == 0) {
+        snprintf(v->fault, sizeof v->fault, "this test was ended by a restart");
+        return -1;
+    }
+    snprintf(s->last_test, sizeof s->last_test, "%s", id);
+    save_state(s);
+    if (doortest_begin(&s->test, s->cfg->state_dir, v, id, door, seconds) != 0) return -1;
+    note_test(s, &s->test, "PhotonEntry/LockdownTest/Started", NULL);
+    return 0;
+}
+
 /* Whether a newer order of the same kind was carried out at this door already. The cloud hands a command out again when it has no answer, and two
  * requests are open at once, so an old "lock down" can arrive after the release, or an old "unlock" after "lock": carried out, it would undo what
  * somebody wanted last, and nobody would know. Orders of one kind live equally long (COMMAND_TTL_S in the cloud), so the one that expires later is
@@ -311,9 +396,12 @@ static void end_overrides(link_state *s, vapix *v) {
 static int superseded(link_state *s, const char *kind, const char *door, time_t expires) {
     const char *group = strncmp(kind, "lockdown", 8) == 0 ? "lockdown" : strcmp(kind, "lock") == 0 || strcmp(kind, "unlock") == 0 ? "lock" : NULL;
     if (!group) return 0;
+    int test = strcmp(kind, "lockdown_test") == 0;
+    if (test) expires += LOCKDOWN_TTL_S - TEST_TTL_S;                   /* as if it lived as long as the others */
     char key[140];
     snprintf(key, sizeof key, "%s %s", group, door);
     if (num(s->newest_order, key, 0) > (long)expires) return 1;
+    if (test) return 0;                                                 /* a real order that was lost still counts after a test */
     cJSON_DeleteItemFromObjectCaseSensitive(s->newest_order, key);
     if (cJSON_GetArraySize(s->newest_order) < 256) cJSON_AddNumberToObject(s->newest_order, key, (double)expires);
     return 0;
@@ -341,19 +429,29 @@ static void run_command(link_state *s, vapix *v, const cJSON *cmd) {
         add_result(s, id->valuestring, 0, "a newer command was carried out before it arrived");
         return;
     }
-    int rc;
-    if (strcmp(k, "access") == 0) rc = door_access(v, d);
+    int rc, testing = strcmp(s->test.door, d) == 0;
+    /* Anything else that is wanted of a door ends a test there first. Above all a real lockdown (the door stays locked down for it): what ends the
+     * test would end the lockdown too. */
+    if (testing && (strncmp(k, "lockdown", 8) == 0 || strcmp(k, "override_access") == 0) && end_test(s, v, strcmp(k, "lockdown") == 0 ? "lockdown" : "stopped") != 0) {
+        char why[sizeof v->fault];
+        memcpy(why, v->fault, sizeof why);
+        snprintf(v->fault, FAULT_MAX, "a lockdown test there is not over yet: %.400s", why);
+        rc = -1;
+    }
+    else if (strcmp(k, "lockdown_test") == 0) rc = run_test(s, v, id->valuestring, d, (int)num(cmd, "seconds", 60));
+    else if (testing && strcmp(k, "lockdown_release") == 0) rc = 0;          /* the end of the test was all there was to do */
+    else if (strcmp(k, "access") == 0) rc = door_access(v, d);
     else if (strcmp(k, "lock") == 0) rc = door_lock(v, d);
     else if (strcmp(k, "unlock") == 0) rc = door_unlock(v, d);
     else if (strcmp(k, "override_access") == 0) rc = run_override(s, v, d);
     else if (strcmp(k, "lockdown") == 0 || strcmp(k, "lockdown_release") == 0) {
         int down = strcmp(k, "lockdown") == 0;
         forget_override(s, d);
-        if (!down) remember_lockdown(s, d, 0);
+        if (!down) remember(s->locked_down, d, 0);
         save_state(s);
         rc = down ? door_lockdown(v, d) : door_release(v, d);
         if (down && rc == 0) {
-            remember_lockdown(s, d, 1);
+            remember(s->locked_down, d, 1);
             save_state(s);
         }
     } else {
@@ -366,6 +464,7 @@ static void run_command(link_state *s, vapix *v, const cJSON *cmd) {
 
 /* Apply s->settings. Called with the lock held. */
 static void apply_held(link_state *s, vapix *v) {
+    end_test(s, v, "settings");                /* they may change its door; and what takes access away does not wait for a test */
     long version = num(s->settings, "version", 0);
     const cJSON *doc = cJSON_GetObjectItemCaseSensitive(s->settings, "document");
     apply_stats st;
@@ -382,9 +481,9 @@ static void apply_held(link_state *s, vapix *v) {
         LOG_ERR("settings version %ld not applied: %s", version, v->fault);
         s->failed_version = version;
         snprintf(s->apply_error, sizeof s->apply_error, "%s", v->fault);
-        s->failed_at = mono();
+        s->failed_at = mono_now();
     }
-    s->applied_at = mono();
+    s->applied_at = mono_now();
     save_state(s);
 }
 
@@ -434,7 +533,7 @@ static int sync_once(link_state *s, http_client *http, vapix *v, int wait, int w
     s->results = cJSON_CreateArray();
     cJSON_AddItemReferenceToObject(req, "results", results);
     cJSON *health = cJSON_AddObjectToObject(req, "health");
-    cJSON_AddNumberToObject(health, "uptime_s", (double)(mono() - s->started));
+    cJSON_AddNumberToObject(health, "uptime_s", (double)(mono_now() - s->started));
     cJSON_AddNumberToObject(health, "queued_events", queue_size(&s->queue));
     char clock[32];
     now_iso(clock, sizeof clock);
@@ -623,7 +722,7 @@ static void *events_thread(void *arg) {
 /* The controller needs a time server before anything else works: requests more than five minutes off are refused, the first hello too. */
 static void check_clock(link_state *s, vapix *v) {
     pthread_mutex_lock(&s->mu);
-    time_t now = mono();
+    time_t now = mono_now();
     int due = now - s->clock_at >= CLOCK_S, wrong = s->clock_wrong;
     if (due) s->clock_at = now;
     pthread_mutex_unlock(&s->mu);
@@ -660,7 +759,7 @@ static void *control_thread(void *arg) {
             for (int i = 0; i < (rc == SYNC_DISABLED ? 60 : 5) && !stopping; i++) nap_ms(1000);
             continue;
         }
-        time_t now = mono();
+        time_t now = mono_now();
         pthread_mutex_lock(&s->mu);
         int need_inventory = now - s->inventory_at >= INVENTORY_S;
         pthread_mutex_unlock(&s->mu);
@@ -676,7 +775,7 @@ static void *control_thread(void *arg) {
             if (!inv) LOG_WARN("cannot read the controller's doors: %s", v.fault);
         }
         pthread_mutex_lock(&s->mu);
-        if (s->settings && ((s->failed_version && now - s->failed_at >= RETRY_FAILED_S) || now - s->applied_at >= REAPPLY_S)) {
+        if (s->settings && !s->test.door[0] && ((s->failed_version && now - s->failed_at >= RETRY_FAILED_S) || now - s->applied_at >= REAPPLY_S)) {
             apply_held(s, &v);                     /* a retry, or the hourly drift check (apply is a difference: usually nothing to do) */
         }
         pthread_mutex_unlock(&s->mu);
@@ -748,31 +847,6 @@ static intercom_call *call_slot(local_ctx *c, const char *id, int make) {
     return oldest;
 }
 
-/* Queue an event of our own (not from the controller's log), numbered with the controller's. Takes ownership of source and data. */
-static void record_local(link_state *s, const char *topic, cJSON *source, cJSON *data) {
-    pthread_mutex_lock(&s->mu);
-    if (queue_size(&s->queue) >= QUEUE_CAP) {
-        LOG_WARN("event queue full; %s not recorded", topic);
-        cJSON_Delete(source);
-        cJSON_Delete(data);
-    } else {
-        cJSON *ev = cJSON_CreateObject();
-        cJSON_AddNumberToObject(ev, "seq", (double)s->next_seq);
-        char clock[32];
-        now_iso(clock, sizeof clock);
-        cJSON_AddStringToObject(ev, "occurred_at", clock);
-        cJSON_AddStringToObject(ev, "topic", topic);
-        cJSON_AddItemToObject(ev, "source", source);
-        cJSON_AddItemToObject(ev, "data", data);
-        cJSON_AddStringToObject(ev, "ref", "");
-        if (queue_push(&s->queue, ev) == 0) {
-            s->next_seq++;
-            save_state(s);
-        }
-    }
-    pthread_mutex_unlock(&s->mu);
-}
-
 /* The intercom `id` proves itself with `key` (its relay password; the settings carry only its SHA-256). Copies its door's token into `door`.
  * 1 if it is ours and the key matches. Called with the lock held. */
 static int intercom_ok(link_state *s, const char *id, const char *key, char *door, size_t size) {
@@ -809,7 +883,7 @@ static void local_handle(void *arg, const local_request *req, local_response *re
         reply(res, 404, "not found");
         return;
     }
-    time_t now = mono();                    /* a clock that is put right must not make a call last for hours */
+    time_t now = mono_now();                    /* a clock that is put right must not make a call last for hours */
     /* Akuvox's web relay sends the intercom's id and key as the request's login; action URLs carry them as parameters. */
     const char *id = req->user[0] ? req->user : local_param(req, "intercom");
     const char *key = req->user[0] ? req->pass : local_param(req, "key");
@@ -929,6 +1003,12 @@ int link_run(const link_config *cfg) {
     s->cfg = cfg;
     pthread_mutex_init(&s->mu, NULL);
     mkdir(cfg->state_dir, 0700);
+    /* A door that a test locked down before we were cut short is released first, before anything that can keep us from starting. */
+    vapix v = {cfg->vapix_base, cfg->vapix_user, cfg->vapix_pass, http_client_new(), ""};
+    int left = doortest_recover(&s->test, cfg->state_dir);
+    doortest was = s->test;
+    int over = left && doortest_end(&s->test, cfg->state_dir, &v, 0) == 0;
+    if (left && !over) LOG_ERR("the lockdown test at %s is not over yet: %s", was.door, v.fault);
     s->key = key_load_or_create(cfg->state_dir);
     if (!s->key || key_public(s->key, s->pub, s->kid) != 0) {
         LOG_ERR("no identity key; stopping");
@@ -941,7 +1021,7 @@ int link_run(const link_config *cfg) {
     }
     save_state(s);
     s->results = cJSON_CreateArray();
-    s->started = mono();
+    s->started = mono_now();
     s->applied_at = s->started;                    /* the settings on disk were applied before the restart; drift is checked hourly */
     LOG_INFO("entry-link %s, key %s, claim code %s, %d events queued, settings version %ld", APP_VERSION, s->kid, s->claim,
              queue_size(&s->queue), s->applied_version);
@@ -953,11 +1033,26 @@ int link_run(const link_config *cfg) {
     sigaction(SIGINT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
+    if (over) {
+        LOG_INFO("the lockdown test at %s is over: restart", was.door);
+        note_test(s, &was, "PhotonEntry/LockdownTest/Ended", "restart");
+        left = 0;
+    }
     pthread_t a, b, c;
     pthread_create(&a, NULL, control_thread, s);
     pthread_create(&b, NULL, events_thread, s);
     if (cfg->local_port > 0) pthread_create(&c, NULL, local_thread, s);
-    while (!stopping) nap_ms(200);
+    int waited = 0;
+    while (!stopping) {                            /* this thread waits for nobody: not for the cloud, and not for an intercom */
+        pthread_mutex_lock(&s->mu);
+        const char *why = left ? "restart" : doortest_watch(&s->test, &v);
+        if (why && end_test(s, &v, why) == 0) left = 0;
+        int busy = s->test.door[0] != 0;
+        pthread_mutex_unlock(&s->mu);
+        nap_ms(left ? 1000 : busy ? 300 : 200);
+    }
+    while (pthread_mutex_trylock(&s->mu) != 0 && waited++ < 30) usleep(100000);
+    if (waited <= 30) end_test(s, &v, "app_stopped");       /* else the helper does it, and the next start */
     /* Everything that matters is on disk already; a held long-poll is simply abandoned. */
     LOG_INFO("stopping");
     return 0;

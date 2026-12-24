@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import type { CommissioningRecord, DoorCommissioning, Licenses, SiteCommissioning } from '../api/types'
+import type { CommissioningRecord, DoorCommissioning, Licenses, LockdownTest, SiteCommissioning } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
+import { LockdownTestSection, passed } from '../components/LockdownTest'
 import { ConfirmButton, ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
 import { blockers } from '../lib/signoff'
 import { useLoad } from '../lib/useLoad'
@@ -57,9 +58,14 @@ export function RecordDialog({ base, d, choices, canVoid, onClose, onChanged }: 
           {r.exit_path !== undefined && <><dt>How people leave</dt><dd>{r.exit_path_label || (r.lock_type === 'gate_operator' ? 'Nobody leaves through it: a vehicle gate. A lockdown leaves it alone'
             : 'Not recorded: a lockdown leaves this door alone. Sign it off again to record it')}</dd></>}
           {!(r.lock_type === 'gate_operator' && r.exit_path === '') && <><dt>Leaving</dt><dd>{r.exit_power_off && r.exit_controller_off && r.exit_lockdown
-            ? 'Tried with the power off, with the controller off, and during a lockdown' : 'Not recorded (signed before this was asked)'}</dd></>}
+            ? 'Tried with the power off, with the controller off, and during a lockdown' : 'Not recorded (signed before this was asked)'}{r.exit_lockdown_how ? `. ${r.exit_lockdown_how}` : ''}</dd></>}
           {r.notes && <><dt>Notes</dt><dd>{r.notes}</dd></>}
         </dl>
+      )}
+      {canVoid && d.in_service && r?.exit_path && (
+        <details><summary>Try a lockdown at this door</summary>
+          <LockdownTestSection base={`${base}/doors/${d.door_id}/lockdown-test`} door={d.door} exitPath={r.exit_path} />
+        </details>
       )}
       {canVoid && d.in_service && (
         <div className="pe-row">
@@ -97,8 +103,16 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
     jurisdiction: (choices.state_from_address ?? '') as string, state_reason: '', lock_type: '', failure_state: '', egress: '', special_locking: 'none', reader_ul_verified: false,
     fire_release: '', fire_tested_on: '', fire_tested_by: '', rex_checked: false, contact_checked: false,
     exit_path: '', exit_power_off: false, exit_controller_off: false, exit_lockdown: false, ahj_reference: '', installer: '',
-    license_id: '', notes: '',
+    license_id: '', notes: '', lockdown_test_id: '',
   })
+  const [test, setTest] = useState<LockdownTest | null>(null)
+  // The result of a test goes into the form by itself: a tick for one that worked, none for one that did not.
+  const hear = (t: LockdownTest | null) => {
+    setTest(t)
+    if (passed(t)) setF((x) => ({ ...x, exit_lockdown: true, lockdown_test_id: t!.id }))
+    else if (t && t.got_out === false && t.here) setF((x) => ({ ...x, exit_lockdown: false, lockdown_test_id: '' }))
+  }
+  const failed = !!test && test.got_out === false && test.here
   const [problems, setProblems] = useState<string[]>([])
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const tick = (k: 'rex_checked' | 'contact_checked' | 'reader_ul_verified' | 'exit_power_off' | 'exit_controller_off' | 'exit_lockdown') => (e: { target: { checked: boolean } }) => setF({ ...f, [k]: e.target.checked })
@@ -112,8 +126,8 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
   const save = async () => {
     if (paths.length > 0 && !paths.some(([k]) => k === f.exit_path)) return setProblems(['Say how people leave through this door: without it, no lockdown can lock it'])
     setProblems([])
-    const { exit_path, ...rest } = f
-    const body = { ...rest, ...(paths.length > 0 ? { exit_path: exit_path === NOBODY ? '' : exit_path } : {}), license_id: f.license_id || null, fire_tested_on: f.fire_release === 'tested' ? f.fire_tested_on || null : null }
+    const { exit_path, lockdown_test_id, ...rest } = f
+    const body = { ...rest, ...(lockdown_test_id && f.exit_lockdown ? { lockdown_test_id } : {}), ...(paths.length > 0 ? { exit_path: exit_path === NOBODY ? '' : exit_path } : {}), license_id: f.license_id || null, fire_tested_on: f.fire_release === 'tested' ? f.fire_tested_on || null : null }
     try {
       const r = await api.post<{ settings: string; settings_problem?: string }>(`${base}/doors/${d.door_id}/commissioning`, body)
       await onSaved(r.settings)
@@ -179,9 +193,9 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
             <p className="ph-hint">Try each one from the inside. A door people cannot leave through may not go into service.</p>
             <label className="ph-check"><input type="checkbox" checked={f.exit_power_off} onChange={tick('exit_power_off')} /> People can leave with the power off</label>
             <label className="ph-check"><input type="checkbox" checked={f.exit_controller_off} onChange={tick('exit_controller_off')} /> People can leave with the controller off</label>
-            <label className="ph-check"><input type="checkbox" checked={f.exit_lockdown} onChange={tick('exit_lockdown')} /> People can leave during a lockdown</label>
-            {paths.length > 0 && <p className="ph-hint">This app locks a door down only after it is signed off. To try it before that: a lockdown keeps the lock locked and ignores
-              every button and sensor on the controller, so unplug them from the controller, and leave.</p>}
+            <label className="ph-check"><input type="checkbox" checked={f.exit_lockdown} disabled={failed} onChange={tick('exit_lockdown')} /> People can leave during a lockdown
+              {f.exit_lockdown && f.lockdown_test_id && <span className="ph-hint"> (from the test below)</span>}</label>
+            {paths.length > 0 && <LockdownTestSection base={`${base}/doors/${d.door_id}/lockdown-test`} door={d.door} exitPath={f.exit_path === NOBODY ? '' : f.exit_path} onTest={hear} />}
           </>
         )}
       </fieldset>

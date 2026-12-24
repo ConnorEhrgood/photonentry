@@ -105,11 +105,13 @@ class Settings(_Msg):
 
 class Command(_Msg):
     id: str
-    kind: Literal["access", "lock", "unlock", "lockdown", "lockdown_release", "override_access"] = Field(
-        description="override_access: open a locked-down door once: release it, open it for its access time, lock it down again")
+    kind: Literal["access", "lock", "unlock", "lockdown", "lockdown_release", "override_access", "lockdown_test"] = Field(
+        description="override_access: open a locked-down door once: release it, open it for its access time, lock it down again. lockdown_test: lock the "
+                    "door down for `seconds` at most, to see whether people still get out; the controller's side ends it by itself, whatever happens")
     door: str = Field(description="The controller's door token")
     expires_at: datetime = Field(description="Not carried out after this time: a late unlock is worse than none")
     actor: str = Field(default="", description="Who asked, for the controller's own log")
+    seconds: Optional[int] = Field(default=None, ge=1, le=120, description="lockdown_test: how long at most")
 
 
 class SyncResponse(_Msg):

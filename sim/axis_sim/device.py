@@ -352,7 +352,9 @@ class Device:
                 break
         if wanted and wanted != rt.schedule_state:
             rt.schedule_state = wanted
-            if not rt.sticky and wanted in ("Lock", "Unlock", "Block", "DoubleLock"):
+            # INFERRED: Axis lists LockDownRelease (and NoAction) among the enter actions and does not say more. entry-link's lockdown test uses them
+            # (acap/entry-link/app/doortest.c). Bench item.
+            if (not rt.sticky and wanted in ("Lock", "Unlock", "Block", "DoubleLock")) or (rt.sticky == "LockedDown" and wanted == "LockDownRelease"):
                 self.door_action(door, wanted)
 
     # -- schedules ----------------------------------------------------------------------------------------------------------------------------

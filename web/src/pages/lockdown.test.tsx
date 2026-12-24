@@ -2,9 +2,10 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Lockdown, LockdownDoor, Me } from '../api/types'
+import type { DoorCommissioning, Lockdown, LockdownDoor, LockdownTest, LockdownTestInfo, Me, SiteCommissioning } from '../api/types'
 import { App } from '../App'
-import { meWith, OPERATOR, renderApp, VIEWER } from '../test/helpers'
+import { TEST_POLL_MS } from '../components/LockdownTest'
+import { meWith, OPERATOR, OWNER, renderApp, TECH_A, VIEWER } from '../test/helpers'
 import { LOCKDOWN_PAGE_POLL_MS } from './Doors'
 
 const T = '/tenants/t1'
@@ -53,17 +54,20 @@ describe('one door out of a lockdown', () => {
   it('says what is so while the controller is offline: on the page, in the dialog and on the banner', async () => {
     const user = userEvent.setup()
     const gone = minutes(10)
-    const now = lk({ doors: [at(1, 'Lobby', 'done', gone), at(3, 'Dock', 'sent', gone), at(4, 'Gym', 'left')], released: [out(at(2, 'Side', 'expired', gone)), out(at(5, 'Hall', 'expired', gone), false)] })
+    const now = lk({ doors: [at(1, 'Lobby', 'done', gone), at(3, 'Dock', 'sent', gone), at(4, 'Gym', 'left'), at(6, 'Yard', 'left', gone)], released: [out(at(2, 'Side', 'expired', gone)), out(at(5, 'Hall', 'expired', gone), false)] })
     app('/doors', { [`GET ${S}/lockdowns`]: [now], [`GET ${T}/lockdowns/active`]: [now],
       [`POST ${S}/lockdown/release`]: new Response(JSON.stringify({ detail: { code: 'already_released', detail: 'Released already' } }), { status: 409 }) })
-    expect(await screen.findByText('Confirmed, but its controller went offline 10 minutes ago: nobody knows how it is now')).toBeInTheDocument()
-    expect(screen.getByText('Not locked down: its controller went offline 10 minutes ago. It is sent when it is back')).toBeInTheDocument()
-    expect(screen.getByText('STILL LOCKED DOWN: its controller went offline 10 minutes ago. The release is sent when it is back')).toBeInTheDocument()
-    expect(screen.getByText('Release not confirmed: its controller went offline 10 minutes ago. The release is sent when it is back')).toBeInTheDocument()
-    expect(screen.getByText('Not locked down any more')).toBeInTheDocument()
+    const item = (name: string) => screen.getAllByRole('listitem').find((x) => x.textContent?.startsWith(name))
+    await screen.findByText('Confirmed, then offline')
+    expect(item('Lobby')).toHaveTextContent('Confirmed, then offline Its controller went offline 10 minutes ago: nobody knows how the door is now.')
+    expect(item('Dock')).toHaveTextContent('Not confirmed: treat it as open Its controller went offline 10 minutes ago. The lockdown is sent when it is back.')
+    expect(item('Side')).toHaveTextContent('STILL LOCKED DOWN Its controller went offline 10 minutes ago. The release is sent when it is back.')
+    expect(item('Hall')).toHaveTextContent('Release not confirmed Its controller went offline 10 minutes ago. The release is sent when it is back.')
+    expect(item('Yard')).toHaveTextContent('Not locked down any more Its controller went offline 10 minutes ago.')
+    expect(item('Gym')).toHaveTextContent('Not locked down any more')
     expect(screen.getByRole('button', { name: 'Lock down Gym again' })).toBeInTheDocument()
     const banner = screen.getByText(/is locked down/, { selector: 'strong' }).closest('p')!
-    expect(banner).toHaveTextContent('Main office is locked down, 1 door NOT locked down, 1 door not confirmed yet, 1 door confirmed by a controller that is offline now, Side, Hall: release not confirmed yet: Threat.')
+    expect(banner).toHaveTextContent('Main office is locked down, 2 doors NOT locked down, 1 door not confirmed yet, 1 door confirmed by a controller that is offline now, Side, Hall: release not confirmed yet: Threat.')
     await user.click(screen.getByRole('button', { name: 'Release Lobby' }))
     const dialog = screen.getByRole('dialog', { name: 'Release Lobby from the lockdown' })
     expect(within(dialog).getByRole('status')).toHaveTextContent('Its controller is offline, so the door stays locked down until it is back')
@@ -110,5 +114,146 @@ describe('the Doors page during a lockdown', () => {
     const n = asked()
     await later()
     expect(asked()).toBe(n)                                                                             // nothing under way: no more questions
+  })
+})
+
+describe('trying a lockdown before the sign-off', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const X = `${S}/doors/d1/lockdown-test`
+  const PATHS = { mechanical: 'The door’s own hardware opens it', power_cut: 'A button cuts the lock’s power directly', controller: 'A button works through the controller' }
+  const unsigned: DoorCommissioning = { door_id: 'd1', door: 'Lobby', in_service: false, why: 'never', record: null }
+  const choices = (d: DoorCommissioning): SiteCommissioning => ({ jurisdiction: 'PA', state_from_address: 'PA', required_license: {}, fire_test_days: 90, exit_paths: PATHS,
+    lock_types: { strike_fail_secure: 'Strike' }, special_locking: { none: 'None' }, doors: [d] })
+  const test = (o: Partial<LockdownTest> = {}): LockdownTest => ({ id: 't1', state: 'running', seconds: 60, error: '', why: '', opened_after_s: null, cut_short: '', got_out: null,
+    started_at: new Date().toISOString(), by: 'Tech', here: true, ...o })
+  const info = (t: LockdownTest | null, o: Partial<LockdownTestInfo> = {}): LockdownTestInfo => ({ test: t, seconds: 60, in_use: false, may_start: true, needs_consent: false,
+    may_allow: false, allowed_until: null, ...o })
+  const form = async (routes: Parameters<typeof renderApp>[1]['routes'], me = meWith(TECH_A), d = unsigned) => {
+    const r = app('/doors', { [`GET ${S}/lockdowns`]: [], [`GET ${S}/intercoms`]: [], [`GET ${S}/commissioning`]: choices(d), [`GET ${T}/licenses`]: { kinds: {}, licenses: [] }, ...routes }, me)
+    await screen.findByRole('button', { name: /^Lobby: commission/ }).then((b) => b.click())
+    return { ...r, dialog: await screen.findByRole('dialog', { name: /Commission Lobby|Lobby: commissioning/ }) }
+  }
+  const TICK = /^People can leave during a lockdown/
+
+  it('guides the installer through it, and writes the result into the form', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    let now = info(null)
+    const { calls, dialog } = await form({ [`GET ${X}`]: () => now, [`POST ${X}`]: () => { now = info(test({ state: 'waiting' })); return now },
+      [`POST ${X}/result`]: () => { now = info(test({ state: 'ended', why: 'opened', opened_after_s: 12, got_out: true })); return now },
+      [`POST ${S}/doors/d1/commissioning`]: { ...unsigned, in_service: true, settings: 'updated' } })
+    const inside = within(dialog)
+    const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(TEST_POLL_MS + 50) })
+    expect(await inside.findByText('To try a lockdown at this door, first say how people leave.')).toBeInTheDocument()
+    await user.click(inside.getByLabelText(PATHS.controller))
+    expect(inside.getByText(/it would lock people in/)).toBeInTheDocument()
+    expect(inside.queryByRole('button', { name: /Lock it down/ })).not.toBeInTheDocument()
+    await user.click(inside.getByLabelText(PATHS.mechanical))
+    const go = inside.getByRole('button', { name: 'Lock it down for 60 seconds' })
+    expect(go).toBeDisabled()                                                                        // nobody at the door yet
+    await user.click(inside.getByLabelText(/I am at the door, inside/))
+    expect(go).toBeDisabled()
+    await user.click(inside.getByLabelText(/There is another way out/))
+    await user.click(go)
+    expect(await inside.findByText(/Asking the controller to lock Lobby down/)).toBeInTheDocument()
+    expect(inside.queryByRole('button', { name: 'I cannot get out' })).not.toBeInTheDocument()
+    now = info(test())
+    await poll()
+    expect(await inside.findByText(/Lobby is locked down. Go out now/)).toBeInTheDocument()
+    expect(inside.getByRole('button', { name: 'I cannot get out' })).toBeInTheDocument()
+    expect(inside.getByRole('alert')).toHaveTextContent(/by itself in (59|60) seconds/)
+    now = info(test({ state: 'ended', why: 'opened', opened_after_s: 12 }))
+    await poll()
+    expect(await inside.findByText(/The door opened 12 seconds after it was locked down/)).toBeInTheDocument()
+    expect(inside.getByLabelText(TICK)).not.toBeChecked()                                             // the installer says it, not the controller
+    await user.click(inside.getByRole('button', { name: 'Yes, I got out' }))
+    expect(await inside.findByText('Somebody got out during a lockdown')).toBeInTheDocument()
+    expect(inside.getByLabelText(TICK)).toBeChecked()
+    expect(inside.getByText('(from the test below)')).toBeInTheDocument()
+    await user.click(inside.getByRole('button', { name: 'Sign and put in service' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const posts = calls.filter((c) => c.method === 'POST')
+    expect(posts.map((c) => c.path)).toEqual([X, `${X}/result`, `${S}/doors/d1/commissioning`])
+    expect(posts[0].body).toEqual({ exit_path: 'mechanical', at_door: true, way_out: true })
+    expect(posts[1].body).toEqual({ test_id: 't1', got_out: true })
+    expect(posts[2].body).toMatchObject({ exit_lockdown: true, lockdown_test_id: 't1' })
+  })
+
+  it('somebody cannot get out: ended at once, and the tick stays empty', async () => {
+    const user = userEvent.setup()
+    let now = info(test())
+    const { calls, dialog } = await form({ [`GET ${X}`]: () => now, [`POST ${X}/result`]: () => { now = info(test({ state: 'ended', why: 'stopped', got_out: false })); return now } })
+    await user.click(await within(dialog).findByRole('button', { name: 'I cannot get out' }))
+    expect(await within(dialog).findByText('Somebody did not get out during the last test.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ test_id: 't1', got_out: false })
+    expect(within(dialog).getByLabelText(TICK)).toBeDisabled()
+    await user.click(within(dialog).getByLabelText(PATHS.mechanical))
+    expect(within(dialog).getByRole('button', { name: 'Lock it down for 60 seconds' })).toBeInTheDocument()       // put right, and again
+  })
+
+  it('a phone that loses its connection says that the controller ends it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    let up = true
+    const { dialog } = await form({ [`GET ${X}`]: () => (up ? info(test()) : new Response('{}', { status: 502 })), [`POST ${X}/end`]: () => new Response('{}', { status: 502 }) })
+    expect(await within(dialog).findByText(/Go out now/)).toBeInTheDocument()
+    up = false
+    await act(async () => { await vi.advanceTimersByTimeAsync(TEST_POLL_MS + 50) })
+    expect(await within(dialog).findByText(/the controller ends the test by itself/)).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(within(dialog).getByText(/Its time is up: the controller is releasing it/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'End it now' }))
+    expect(within(dialog).getByText(/Go out now/)).toBeInTheDocument()                                  // never "over" before the controller says so
+  })
+
+  it.each([
+    [{ state: 'refused', error: 'unknown command' }, /The test did not begin, and the door was not locked down: the app on this controller is too old for the test/],
+    [{ state: 'refused', error: 'the door is open: close it first' }, /and the door was not locked down: the door is open: close it first/],
+    [{ state: 'not_delivered' }, /did not get it in time, so nothing was locked down/],
+    [{ state: 'ended', why: 'restart', cut_short: 'the controller’s app was started again' }, /The last test shows nothing: the controller’s app was started again/],
+    [{ state: 'not_confirmed' }, /has not said that the test is over/],
+    [{ state: 'ended', got_out: true, here: false }, /To try a lockdown at this door, first say how/],
+  ] as [Partial<LockdownTest>, RegExp][])('says what became of the last one: %o', async (o, words) => {
+    const { dialog } = await form({ [`GET ${X}`]: info(test(o)) })
+    expect((await within(dialog).findAllByText(words)).length).toBeGreaterThan(0)
+    expect(within(dialog).getByLabelText(TICK)).not.toBeChecked()
+  })
+
+  it('no door open was seen, and trying it once more', async () => {
+    const user = userEvent.setup()
+    let now = info(test({ state: 'ended', why: 'time' }))
+    const { calls, dialog } = await form({ [`GET ${X}`]: () => now, [`POST ${X}/result`]: () => { now = info(test({ state: 'ended', why: 'time', got_out: true })); return now } })
+    expect(await within(dialog).findByText(/did not see the door open: say yes only if/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Yes, I got out' }))
+    expect(await within(dialog).findByText(/the controller did not see the door open/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Try it again' }))
+    expect(within(dialog).getByText('To try a lockdown at this door, first say how people leave.')).toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+  })
+
+  it('an API without it still says how to try it', async () => {
+    const { dialog } = await form({ [`GET ${X}`]: new Response(JSON.stringify({ detail: 'Not Found' }), { status: 404 }) })
+    expect(await within(dialog).findByText(/unplug them from the controller, and leave/)).toBeInTheDocument()
+  })
+
+  it('at a door in use: their own admin allows it, the installer asks for that', async () => {
+    const user = userEvent.setup()
+    const record = { id: 'r1', door_id: 'd1', jurisdiction: 'PA', lock_type: 'strike_fail_secure', lock_type_label: 'Strike', failure_state: 'fail_secure', egress: 'Lever', exit_path: 'mechanical',
+      exit_path_label: 'By its own hardware', special_locking: 'none', fire_release: 'none_present', rex_checked: true, contact_checked: true, exit_power_off: true, exit_controller_off: true, exit_lockdown: true,
+      exit_lockdown_how: 'Tried Dec 23, 3:42 PM EST with a lockdown test of 60 s: Ann got out; the door opened 12 s into it', reader_ul_verified: false, ahj_reference: 'P', installer: 'Ann', license: null,
+      notes: '', signed_by: 'Ann', signed_at: '2026-12-23T15:00:00Z', voided_at: null } as unknown as DoorCommissioning['record']
+    const served: DoorCommissioning = { door_id: 'd1', door: 'Lobby', in_service: true, why: '', record }
+    const partner = await form({ [`GET ${X}`]: info(null, { in_use: true, needs_consent: true }), [`GET ${S}/doors/d1/commissioning`]: [record] }, meWith(TECH_A), served)
+    expect(within(partner.dialog).getByText(/the door opened 12 s into it/)).toBeInTheDocument()
+    await user.click(within(partner.dialog).getByText('Try a lockdown at this door'))
+    expect(await within(partner.dialog).findByText(/Ask one of the organization’s own admins/)).toBeInTheDocument()
+    expect(within(partner.dialog).queryByRole('button', { name: /Lock it down/ })).not.toBeInTheDocument()
+    partner.unmount()
+    let now = info(null, { in_use: true, may_allow: true })
+    const own = await form({ [`GET ${X}`]: () => now, [`POST ${X}/allow`]: () => { now = { ...now, allowed_until: new Date(Date.now() + 3_600_000).toISOString() }; return now },
+      [`GET ${S}/doors/d1/commissioning`]: [record] }, meWith(OWNER), served)
+    await user.click(await within(own.dialog).findByRole('button', { name: 'Allow it for an hour' }))
+    expect(await within(own.dialog).findByText(/Your installer may try a lockdown at this door until/)).toBeInTheDocument()
+    expect(within(own.dialog).getByRole('button', { name: 'Lock it down for 60 seconds' })).toBeInTheDocument()   // or they do it themselves
   })
 })

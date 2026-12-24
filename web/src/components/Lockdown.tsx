@@ -10,7 +10,7 @@ import { ErrorText, Modal, StatusBadge } from './ui'
 /** How often the banner checks for lockdowns: it is a safety notice, so it must not wait for the next page. */
 export const LOCKDOWN_POLL_MS = 15_000
 
-interface Said { tone: 'ok' | 'info' | 'warning' | 'error'; text: string }
+interface Said { tone: 'ok' | 'info' | 'warning' | 'error'; text: string; more?: string }
 const STATE: Record<string, Said> = {
   done: { tone: 'ok', text: 'Confirmed' }, sent: { tone: 'info', text: 'Waiting for the controller' },
   failed: { tone: 'error', text: 'The controller refused; trying again' }, expired: { tone: 'error', text: 'Not confirmed in time; trying again' },
@@ -24,14 +24,16 @@ const RELEASE: Record<string, Said> = {
 /** How a door of the lockdown is, as far as anybody can know: a controller that is away said what it said before it went. */
 export function lockedDoor(d: LockdownDoor): Said {
   if (!d.offline_since) return STATE[d.state] ?? { tone: 'info', text: d.state }
-  if (d.state === 'done') return { tone: 'warning', text: `Confirmed, but its controller went offline ${ago(d.offline_since)}: nobody knows how it is now` }
-  return { tone: 'error', text: d.state === 'left' ? STATE.left.text : `Not locked down: its controller went offline ${ago(d.offline_since)}. It is sent when it is back` }
+  const gone = `Its controller went offline ${ago(d.offline_since)}`
+  if (d.state === 'done') return { tone: 'warning', text: 'Confirmed, then offline', more: `${gone}: nobody knows how the door is now.` }
+  if (d.state === 'left') return { ...STATE.left, more: `${gone}.` }
+  return { tone: 'error', text: 'Not confirmed: treat it as open', more: `${gone}. The lockdown is sent when it is back.` }
 }
 
 /** The same for a door that was taken out: until its controller confirms, it is as locked down as before. */
 export function releasedDoor(d: NonNullable<Lockdown['released']>[number]): Said {
   if (d.state === 'done' || !d.offline_since) return RELEASE[d.state] ?? { tone: 'info', text: d.state }
-  return { tone: 'error', text: `${d.was_locked_down ? 'STILL LOCKED DOWN' : 'Release not confirmed'}: its controller went offline ${ago(d.offline_since)}. The release is sent when it is back` }
+  return { tone: 'error', text: d.was_locked_down ? 'STILL LOCKED DOWN' : 'Release not confirmed', more: `Its controller went offline ${ago(d.offline_since)}. The release is sent when it is back.` }
 }
 
 /** The organization's sites that are locked down now, checked again every few seconds. */
@@ -90,6 +92,8 @@ export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
   )
 }
 
+const State = ({ s }: { s: Said }) => <span><StatusBadge tone={s.tone}>{s.text}</StatusBadge>{s.more && <span className="ph-hint"> {s.more}</span>}</span>
+
 /** The site's lockdown on the Doors page: each door's state, and the way to end it. */
 export function LockdownPanel({ lockdown, canEnd, onEnd, onDoor }: { lockdown: Lockdown; canEnd: boolean; onEnd: () => void; onDoor: (d: LockdownDoor, back: boolean) => void }) {
   const out = lockdown.released ?? []
@@ -109,7 +113,7 @@ export function LockdownPanel({ lockdown, canEnd, onEnd, onDoor }: { lockdown: L
       <ul className="pe-plain">
         {lockdown.doors.map((d) => (
           <li key={d.door_id} className="pe-item"><span>{d.door}</span>
-            <StatusBadge tone={lockedDoor(d).tone}>{lockedDoor(d).text}</StatusBadge>
+            <State s={lockedDoor(d)} />
             {one && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => onDoor(d, d.state === 'left')}>{d.state === 'left' ? `Lock down ${d.door} again` : `Release ${d.door}`}</button>}</li>
         ))}
       </ul>
@@ -119,7 +123,7 @@ export function LockdownPanel({ lockdown, canEnd, onEnd, onDoor }: { lockdown: L
           <ul className="pe-plain">
             {out.map((d) => (
               <li key={d.door_id} className="pe-item"><span>{d.door} <span className="ph-hint">by {d.by}, {ago(d.at)}: {d.reason}</span></span>
-                <StatusBadge tone={releasedDoor(d).tone}>{releasedDoor(d).text}</StatusBadge>
+                <State s={releasedDoor(d)} />
                 {one && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => onDoor(d, true)}>Lock down {d.door} again</button>}</li>
             ))}
           </ul>

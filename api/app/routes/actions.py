@@ -40,13 +40,13 @@ class DoorAction(BaseModel):
     override_lockdown: bool = False
 
 
-def command(db: Session, ctx: Ctx, door: Door, kind: str) -> Dict[str, Any]:
+def command(db: Session, ctx: Ctx, door: Door, kind: str, seconds: Optional[int] = None) -> Dict[str, Any]:
     c = db.get(Controller, door.controller_id)
     if c is None or c.state != "claimed":
         raise problem({"code": "controller_not_in_service", "detail": "This door's controller is not in service"}, 409)
-    cmd = new_command(kind, door.controller_door, ctx.who.label, utcnow())
+    cmd = new_command(kind, door.controller_door, ctx.who.label, utcnow(), seconds)
     db.add(LinkCommand(id=cmd.id, tenant_id=ctx.tenant_id, site_id=door.site_id, controller_id=c.id, kind=kind, door=door.controller_door,
-                       actor=ctx.who.label[:200], actor_person_id=ctx.who.id, expires_at=cmd.expires_at))
+                       actor=ctx.who.label[:200], actor_person_id=ctx.who.id, expires_at=cmd.expires_at, seconds=seconds))
     notify(db, c.id)
     return {"id": cmd.id, "door_id": str(door.id), "kind": kind, "expires_at": cmd.expires_at.isoformat()}
 

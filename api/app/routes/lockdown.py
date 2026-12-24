@@ -40,6 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import commissioning as rules
+from app import locktests
 from app.config import settings
 from app.db import get_db
 from app.deps import Ctx, require_somewhere, tenant_ctx
@@ -162,7 +163,10 @@ def view(db: Session, lk: Lockdown) -> Dict[str, Any]:
 
 
 def holds(db: Session, site_id: uuid.UUID, door_ids: Set[str], releasing: bool = True) -> bool:
-    """Whether one of these doors is locked down; or, with `releasing`, was and has not confirmed its release: something still has to reach it."""
+    """Whether one of these doors is locked down; or, with `releasing`, was and has not confirmed its release: something still has to reach it. A
+    lockdown test counts as well."""
+    if releasing and any(str(t.door_id) in door_ids for t in locktests.open_tests(db, site_id)):
+        return True
     since = utcnow() - RELEASE_FOR
     for lk in db.execute(select(Lockdown).where(Lockdown.site_id == site_id, (Lockdown.ended_at.is_(None)) | (Lockdown.ended_at > since))).scalars():
         if lk.ended_at is None and door_ids & set(lk.door_ids):
@@ -176,14 +180,14 @@ def holds(db: Session, site_id: uuid.UUID, door_ids: Set[str], releasing: bool =
 
 def _split(db: Session, doors: List[Door]) -> Tuple[List[Door], List[Dict[str, str]]]:
     """The doors a lockdown may lock, and the ones it must leave alone, each with why (rules.LOCKDOWN_BLOCKS)."""
-    records = _newest(db, [d.id for d in doors])
+    records, failed = _newest(db, [d.id for d in doors]), locktests.failed(db, doors)
     lock: List[Door] = []
     skipped: List[Dict[str, str]] = []
     for d in doors:
         c = records.get(d.id)
         in_service = c is not None and rules.status(c.controller_door, c.voided_at is not None, d.controller_door).in_service
         why = rules.lockdown_block(in_service, c.exit_path if c else "", c.lock_type if c else "", c.special_locking if c else "",
-                                   settings.lockdown_maglocks)
+                                   settings.lockdown_maglocks, d.id in failed)
         if why:
             skipped.append({"door_id": str(d.id), "why": why})
         else:

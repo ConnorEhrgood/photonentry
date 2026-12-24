@@ -37,6 +37,8 @@ def normalize(topic: str, data: Dict[str, str]) -> Normal:
     state = data.get("State")
     if topic.startswith("PhotonEntry/Intercom/"):
         return _intercom(topic, data)
+    if topic.startswith("PhotonEntry/LockdownTest/"):
+        return Normal("other", "warning", "Lockdown test began") if topic.endswith("/Started") else Normal("other", "info", "Lockdown test over")
     if topic == "AccessControl/AccessGranted/Credential":
         return Normal("granted", "info", "Access granted", method="credential")
     if topic == "AccessControl/AccessGranted/Anonymous":

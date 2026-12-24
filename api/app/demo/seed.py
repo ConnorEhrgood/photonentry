@@ -27,7 +27,7 @@ from app.crypto import unseal
 from app.deps import Ctx, Who
 from app.document import Card, Rule
 from app.models import (AccessGroup, AlertCursor, AuditLog, CallMatch, Cardholder, CardholderGroup, Commissioning, ConsoleFeedToken, Controller,
-                        Credential, Door, DoorAlarm, DoorEvent, DoorEventPerson, DoorState, GuardCursor, GuardLink, HolidayCalendar, Intercom, License, LinkCommand, Lockdown,
+                        Credential, Door, DoorAlarm, DoorEvent, DoorEventPerson, DoorState, GuardCursor, GuardLink, HolidayCalendar, Intercom, License, LinkCommand, Lockdown, LockdownTest,
                         Schedule, SettingsVersion, Site, SiteAlert, SitePublication, Tenant, VisitorPass, VoxLink)
 from app.routes import cardholders as holders_route
 from app.routes import commissioning as commissioning_route
@@ -38,7 +38,7 @@ from app.routes import passes as passes_route
 
 # Every table with the organization's PhotonEntry rows, children first. Not the directory's: tenant, site, access, person.
 OWNED = (DoorEventPerson, DoorEvent, DoorState, DoorAlarm, SiteAlert, AlertCursor, CallMatch, GuardCursor, LinkCommand, SettingsVersion, SitePublication, Commissioning, VisitorPass, Intercom,
-         Credential, CardholderGroup, Cardholder, AccessGroup, Door, Schedule, HolidayCalendar, Lockdown, License, GuardLink, VoxLink,
+         Credential, CardholderGroup, Cardholder, AccessGroup, Door, Schedule, HolidayCalendar, Lockdown, LockdownTest, License, GuardLink, VoxLink,
          ConsoleFeedToken, Controller, AuditLog)
 
 

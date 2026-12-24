@@ -449,6 +449,7 @@ def test_one_door_released_from_a_lockdown_stays_released_and_the_others_locked_
     send(w, cid, front_and_side(w, cid))
     assert carry_out(w, cid, "lockdown", DOOR1).ok and carry_out(w, cid, "lockdown", DOOR2).ok
     w.cloud.stop()
+    time.sleep(2.5)                                                                       # a held sync still gets its answer
     cmd = w.cloud.store.command(cid, "lockdown_release", DOOR1, "Jane", datetime.now(timezone.utc))
     time.sleep(1.5)
     assert (mode(w, DOOR1), mode(w, DOOR2)) == ("LockedDown", "LockedDown")               # asked for, and not so: the app says "not confirmed"
@@ -750,6 +751,7 @@ def test_an_opening_that_hung_on_its_way_is_not_carried_out(world):
     w.proc = w.start_link(ENTRY_LINK_CLOUD=f"http://127.0.0.1:{line.port}")
     seen = w.cloud.store.get(cid).last_seen
     until(lambda: w.cloud.store.get(cid).last_seen > seen, "a sync over the slow line")
+    assert carry_out(w, cid, "lock", DOOR2).ok                                             # an answer has arrived: it knows the cloud's time
     got = carry_out(w, cid, "access", DOOR2, timeout=60)
     assert (got.ok, got.error, mode(w, DOOR2)) == (False, "expired before it arrived", "Locked")
     line.server.close()

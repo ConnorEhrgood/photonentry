@@ -303,6 +303,8 @@ export interface CommissioningRecord {
   exit_power_off?: boolean | null
   exit_controller_off?: boolean | null
   exit_lockdown?: boolean | null
+  /** How that was tried, when it was with the app's lockdown test. */
+  exit_lockdown_how?: string
   /** How people leave: `exit_paths` of the site's choices. A lockdown leaves a door alone whose record does not say it (audit ENT-1). */
   exit_path?: string
   exit_path_label?: string
@@ -318,6 +320,36 @@ export interface CommissioningRecord {
   voided_at: string | null
   voided_by: string | null
   void_reason: string | null
+}
+
+/** A lockdown tried on one door for a minute (api/app/routes/lockdown_test.py). */
+export interface LockdownTest {
+  id: string
+  /** `not_confirmed`: its time is over, and the controller has not said that it ended. */
+  state: 'waiting' | 'running' | 'ended' | 'refused' | 'not_delivered' | 'not_confirmed'
+  seconds: number
+  error: string
+  why: string
+  /** The controller saw the door open this many seconds after it was locked down. */
+  opened_after_s: number | null
+  /** Why it shows nothing: it ended before anybody could try. */
+  cut_short: string
+  got_out: boolean | null
+  started_at: string
+  by: string
+  /** At the controller door that the door is on now. */
+  here: boolean
+}
+
+export interface LockdownTestInfo {
+  test: LockdownTest | null
+  seconds: number
+  in_use: boolean
+  may_start: boolean
+  /** The door is in use: one of the organization's own admins has to agree first. */
+  needs_consent: boolean
+  may_allow: boolean
+  allowed_until: string | null
 }
 
 export interface DoorCommissioning { door_id: string; door: string; in_service: boolean; why: '' | 'never' | 'voided' | 'moved'; record: CommissioningRecord | null }

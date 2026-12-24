@@ -19,6 +19,7 @@ from app import alerts, guard, mail, notify, obs, publishing, revocation, standi
 from app.demo import keep
 from app.link.pgstore import forget_commands, forget_pending
 from app.routes import lockdown as lockdown_route
+from app.routes import lockdown_test as lockdown_test_route
 from app.config import settings
 from app.db import SystemSession
 from app.deps import get_directory
@@ -62,6 +63,9 @@ def tick(state: dict, clock: Callable[[], float] = time.monotonic) -> None:
     again = run_job("lockdown resend", lambda db: lockdown_route.resend(db, utcnow()))
     if again:
         log.warning("lockdown: sent %d command(s) again to doors that had not confirmed", again)
+    released = run_job("lockdown tests", lambda db: lockdown_test_route.release_again(db, utcnow()))
+    if released:
+        log.warning("lockdown tests: released %d door(s) that had not said that their test was over", released)
     sent = run_job("guard", lambda db: sum(r.sent for r in guard.forward_all(db, guard.http_post, utcnow())))
     if sent:
         log.info("guard: sent %d event(s)", sent)

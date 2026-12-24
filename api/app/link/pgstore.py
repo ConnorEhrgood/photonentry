@@ -26,7 +26,7 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app import crypto, doorindex
+from app import crypto, doorindex, locktests
 from app.link.protocol import Command, Event, Inventory
 from app.link.store import (CLAIM_TTL_S, COMMAND_TTL_S, MAX_PENDING, OVERTAKEN, REDELIVER_S, Ambiguous, Controller, Full, NotFound, StoredCommand,
                             overtaken)
@@ -241,6 +241,8 @@ class PgStore:
                 person = doorindex.cardholder_id(e.data)
                 if person in names:
                     db.add(DoorEventPerson(controller_id=row.id, seq=e.seq, tenant_id=row.tenant_id, site_id=row.site_id, cardholder_id=person, name=names[person]))
+                if e.topic == locktests.ENDED:
+                    locktests.note_end(db, row.id, e, now)
                 if e.topic in DOOR_STATES and e.source.get("DoorToken"):
                     states[(e.source["DoorToken"][:64], e.topic)] = e           # in order: the last one stands
                 ack = e.seq
@@ -259,13 +261,13 @@ class PgStore:
 
     # -- commands ----------------------------------------------------------------------------------------------------------------------------
 
-    def command(self, controller_id: str, kind: str, door: str, actor: str, now: datetime) -> Command:
+    def command(self, controller_id: str, kind: str, door: str, actor: str, now: datetime, seconds: Optional[int] = None) -> Command:
         with self.sessions() as db:
             row = self._row(db, controller_id)
             if row.state != "claimed":
                 raise NotFound("the controller is not in service")
-            cmd = new_command(kind, door, actor, now)
-            db.add(LinkCommand(id=cmd.id, tenant_id=row.tenant_id, site_id=row.site_id, controller_id=row.id, kind=kind, door=door, actor=actor,
+            cmd = new_command(kind, door, actor, now, seconds)
+            db.add(LinkCommand(id=cmd.id, tenant_id=row.tenant_id, site_id=row.site_id, controller_id=row.id, kind=kind, door=door, actor=actor, seconds=seconds,
                                expires_at=cmd.expires_at, created_at=now))
             notify(db, controller_id)
             db.commit()
@@ -283,7 +285,7 @@ class PgStore:
                     r.done, r.ok, r.error = True, False, OVERTAKEN
                     continue
                 r.delivered_at = now
-                out.append(Command(id=r.id, kind=r.kind, door=r.door, expires_at=r.expires_at, actor=r.actor))
+                out.append(_command(r))
             db.commit()
             return out
 
@@ -298,7 +300,7 @@ class PgStore:
             r = db.get(LinkCommand, command_id[:40])
             if r is None:
                 raise NotFound(command_id)
-            return StoredCommand(command=Command(id=r.id, kind=r.kind, door=r.door, expires_at=r.expires_at, actor=r.actor),
+            return StoredCommand(command=_command(r),
                                  controller_id=str(r.controller_id), delivered_at=r.delivered_at, done=r.done, ok=r.ok, error=r.error)
 
     def mark(self, controller_id: str) -> int:
@@ -321,14 +323,18 @@ COMMANDS_KEPT = timedelta(days=30)
 def forget_commands(db: Session, now: datetime) -> int:
     """The worker: commands finished or expired more than 30 days ago (the audit trail keeps who sent what). A lockdown's are kept: its record
     shows each door's answer."""
-    n = db.execute(delete(LinkCommand).where(LinkCommand.created_at < now - COMMANDS_KEPT, LinkCommand.kind.notin_(("lockdown", "lockdown_release")),
+    n = db.execute(delete(LinkCommand).where(LinkCommand.created_at < now - COMMANDS_KEPT, LinkCommand.kind.notin_(("lockdown", "lockdown_release", "lockdown_test")),
                                               (LinkCommand.done.is_(True)) | (LinkCommand.expires_at < now))).rowcount
     db.commit()
     return n
 
 
-def new_command(kind: str, door: str, actor: str, now: datetime) -> Command:
-    return Command(id=f"cmd_{secrets.token_hex(8)}", kind=kind, door=door, actor=actor, expires_at=now + timedelta(seconds=COMMAND_TTL_S[kind]))
+def new_command(kind: str, door: str, actor: str, now: datetime, seconds: Optional[int] = None) -> Command:
+    return Command(id=f"cmd_{secrets.token_hex(8)}", kind=kind, door=door, actor=actor, expires_at=now + timedelta(seconds=COMMAND_TTL_S[kind]), seconds=seconds)
+
+
+def _command(r: LinkCommand) -> Command:
+    return Command(id=r.id, kind=r.kind, door=r.door, expires_at=r.expires_at, actor=r.actor, seconds=r.seconds)
 
 
 def conninfo(sqlalchemy_url: str) -> str:

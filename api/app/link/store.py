@@ -26,21 +26,24 @@ from app.link.protocol import Command, Event, Inventory
 
 CLAIM_TTL_S = 24 * 3600
 REDELIVER_S = 10
-# "lock" and "unlock" live equally long, and so do "lockdown" and its release: entry-link tells the newer of two by when they expire.
-COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300, "override_access": 15}
-ORDER_OF = {"lockdown": "lockdown", "lockdown_release": "lockdown", "lock": "lock", "unlock": "lock"}      # each of a group undoes the others
+# "lock" and "unlock" live equally long, and so do "lockdown" and its release: entry-link tells the newer of two by when they expire. A lockdown test
+# is over in a moment or not carried out; entry-link knows both numbers (link.c `superseded`).
+COMMAND_TTL_S = {"access": 15, "lock": 60, "unlock": 60, "lockdown": 300, "lockdown_release": 300, "override_access": 15, "lockdown_test": 15}
+ORDER_OF = {"lockdown": "lockdown", "lockdown_release": "lockdown", "lockdown_test": "lockdown", "lock": "lock", "unlock": "lock"}      # each of a group undoes the others
 OVERTAKEN = "a newer command took its place"
 
 MAX_PENDING = 10_000
 
 
 def overtaken(waiting: List[Tuple[str, str]]) -> List[bool]:
-    """Of commands (kind, door) in the order they were asked for: whether a later one for the same door takes its place."""
+    """Of commands (kind, door) in the order they were asked for: whether a later one for the same door takes its place. A lockdown test takes nobody's
+    place: a real lockdown is not dropped for one."""
     out, newer = [], set()
     for kind, door in reversed(waiting):
         key = (ORDER_OF.get(kind), door)
         out.append(key[0] is not None and key in newer)
-        newer.add(key)
+        if kind != "lockdown_test":
+            newer.add(key)
     return out[::-1]
 
 
@@ -100,7 +103,7 @@ class Store(Protocol):
     def latest(self, controller_id: str) -> Optional[Tuple[int, Dict[str, Any]]]: ...
     def add_events(self, controller_id: str, events: List[Event], now: datetime) -> int: ...
     def events(self, controller_id: str) -> List[Event]: ...
-    def command(self, controller_id: str, kind: str, door: str, actor: str, now: datetime) -> Command: ...
+    def command(self, controller_id: str, kind: str, door: str, actor: str, now: datetime, seconds: Optional[int] = None) -> Command: ...
     def due_commands(self, controller_id: str, now: datetime) -> List[Command]: ...
     def finish_command(self, controller_id: str, command_id: str, ok: bool, error: str) -> None: ...
     def command_state(self, command_id: str) -> StoredCommand: ...
@@ -233,12 +236,12 @@ class MemoryStore:
 
     # -- commands ----------------------------------------------------------------------------------------------------------------------------------
 
-    def command(self, controller_id: str, kind: str, door: str, actor: str, now: datetime) -> Command:
+    def command(self, controller_id: str, kind: str, door: str, actor: str, now: datetime, seconds: Optional[int] = None) -> Command:
         with self._lock:
             c = self._get(controller_id)
             if c.state != "claimed":
                 raise NotFound("the controller is not in service")
-            cmd = Command(id=f"cmd_{secrets.token_hex(8)}", kind=kind, door=door, actor=actor,
+            cmd = Command(id=f"cmd_{secrets.token_hex(8)}", kind=kind, door=door, actor=actor, seconds=seconds,
                           expires_at=now + timedelta(seconds=COMMAND_TTL_S[kind]))
             self._commands[cmd.id] = StoredCommand(command=cmd, controller_id=controller_id)
             self._bump(controller_id)
