@@ -302,6 +302,7 @@ describe('words', () => {
     expect(['cardholder.add', 'site.publish', 'schedule.change', 'intercom.remove', 'holidays.change', 'console_token.revoke', 'door.access'].map(did)).toEqual(
       ['Added a person', 'Published a site’s settings', 'Changed a schedule', 'Removed an intercom', 'Changed the holidays', 'Revoked a PhotonConsole key', 'Asked a door to open, from the app'])
     expect(did('controller.disable')).toBe('Took a controller out of service')
+    expect(['door.access_refused', 'site.lockdown_refused'].map(did)).toEqual(['Refused: asked a door to open, from the app', 'Refused: started a lockdown'])
     expect(did('something_new.happened_here')).toBe('Something new: happened here')
   })
   it('names the door user’s role, and what to do without a role or a card', async () => {

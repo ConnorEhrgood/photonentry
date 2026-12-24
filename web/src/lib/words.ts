@@ -77,6 +77,8 @@ const WHOLE: Record<string, string> = {
 
 /** An audit entry in words: "Changed a schedule", never "schedule.change". One we have no words for (a newer API) is still said, plainly. */
 export function did(action: string): string {
+  // A try that was refused must not read as if it had been done.
+  if (action.endsWith('_refused')) { const what = did(action.slice(0, -'_refused'.length)); return `Refused: ${what[0].toLowerCase()}${what.slice(1)}` }
   if (WHOLE[action]) return WHOLE[action]
   const [thing, verb = ''] = action.split('.')
   const what = THINGS[thing] ?? thing.replace(/_/g, ' ')
