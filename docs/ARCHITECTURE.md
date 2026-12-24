@@ -457,7 +457,7 @@ A record does not expire; records signed before the three exit questions show "N
 
 **Trying a lockdown before signing (built 2026-12-23; `app/routes/lockdown_test.py`, `acap/entry-link/app/doortest.h`).** A lockdown leaves an unsigned
 door alone, and the form asks whether people can leave during one. So the installer, standing at the door with a phone, locks that one door down for
-60 seconds and goes out.
+60 seconds and goes out. **Switched off (`LOCKDOWN_TESTS`) until bench test H15 has passed on a real controller**; the demo's simulated ones can be tried.
 - **It always ends.** Four things end it, and none needs the cloud or another one of them: `entry-link` (when the door opens, or when the time is up,
   by a clock that only goes up); a helper process, when `entry-link` hangs or dies; a door schedule on the controller, with both of those dead; and
   `entry-link`'s next start. All are in place before the door is locked down, or it is not locked down. When the controller has not said that it is over,
@@ -465,8 +465,11 @@ door alone, and the form asks whether people can leave during one. So the instal
 - **Where:** a door that was never in service. At any other door people may be passing: a partner's installer needs the agreement of one of the
   organization's own admins (for an hour, at that door); their own admins agree by starting it. Never where people leave by a button or sensor
   through the controller, during a real lockdown, or at a controller that is offline. A real lockdown that begins meanwhile takes the door over.
-- **The result** is the installer's word next to what the controller saw ("the door opened 12 s into it"), and goes into the form and the record. If
-  somebody did not get out, the door cannot be signed off, and no lockdown locks it, also if it was in service, until a test there succeeds.
+- **The result** is the installer's word and what the controller saw ("the door opened 12 s into it"), and goes into the form and the record. "I got out"
+  counts only when the controller saw the door open **while it was locked down**: whoever pushes for a minute gets through when it is over. The record names
+  only a test of the door as it is now: at this controller, by this way out, and after it last needed commissioning again. "I did not get out" always counts,
+  at a new controller too: the door cannot be signed off, no lockdown locks it, also if it was in service, and a real lockdown that holds it at that moment
+  lets it go, until a test there succeeds.
 - **Open (Connor):** whether the form may still be ticked without the app's test (trying it with the buttons unplugged). Now it may.
 
 ### 7.3 Who may act remotely
@@ -479,7 +482,8 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 - **Kept, append-only:** door events and every configuration change (who changed which cardholder, credential, group, schedule, door or
   lockdown, before and after).
 - **Refused remote actions too** (2026-12-23): opening, unlocking or locking a door, and starting or ending a lockdown, by somebody who sees the site
-  but may not do it, or while the door's or the site's state forbids it (`door.access_refused`, `site.lockdown_refused`, with `why`). At most 60 an
+  but may not do it, or while the door's or the site's state forbids it (`door.access_refused`, `site.lockdown_refused`, with `why`); so are releasing
+  one door from a lockdown, and starting or ending a lockdown test. At most 60 an
   hour for one person. A group's two switches, "visitors' passes may use this" and "installer test", are named with every change of the group.
 - The app's database role has INSERT and SELECT only on audit tables; a test fails if it has more.
 - **Built (2026-12-23, audit ENT-16):** the door's and the person's names are stored with each event as it arrives, so renaming or removing somebody

@@ -11,6 +11,9 @@ const DAY_MS = 86_400_000
 /** The test the sign-off may name: somebody got out, at this door as it is wired now, today. */
 export const passed = (t: LockdownTest | null | undefined, now = Date.now()) => !!t && t.got_out === true && t.here && now - new Date(t.started_at).getTime() < DAY_MS
 
+/** Whether a test says anything about leaving this way ("": not said yet). */
+export const shows = (t: LockdownTest, exitPath: string) => !exitPath || !t.exit_path || t.exit_path === exitPath
+
 const AnotherWay = () => (
   <details><summary>Another way to try it</summary>
     <p className="ph-hint">A lockdown keeps the lock locked and ignores every button and sensor on the controller: unplug them from the controller, and leave.</p></details>
@@ -49,6 +52,8 @@ export function LockdownTestSection({ base, door, exitPath, onTest }: { base: st
     return info.error ? <><p className="ph-hint">The app cannot try a lockdown at this door now: {info.error}</p><AnotherWay /></> : <p className="ph-hint">Looking for lockdown tests…</p>
   }
   const i = info.data
+  // Off, and nothing left of an earlier one: only the way by hand.
+  if (i.on === false && t === null) return <><p className="ph-hint">A lockdown cannot be tried from this app yet.</p><AnotherWay /></>
   const got = (got_out: boolean) => void go('/result', { test_id: t!.id, got_out })
   const stuck = <button className="ph-btn ph-btn-danger" onClick={() => got(false)}>I cannot get out</button>
 
@@ -79,28 +84,42 @@ export function LockdownTestSection({ base, door, exitPath, onTest }: { base: st
       </div>
     )
   }
-  if (t && t.state === 'ended' && t.got_out === null && !t.cut_short && !again) {
+  // Only a door that the controller saw open while it was locked down shows anything: whoever pushed for a minute and got through afterward got out of nothing.
+  if (t && t.state === 'ended' && t.got_out === null && t.opened_after_s === null && (!t.cut_short || t.why === 'lockdown') && !again) {
+    return (
+      <div className="ph-banner ph-banner-warning" role="alert">
+        {t.why === 'lockdown' ? <p><strong>A real lockdown began and took this door over: it does not end after a minute.</strong> If you cannot get out, say so: the door is then
+          released, and no lockdown locks it.</p>
+          : <p><strong>The test is over, and it shows nothing:</strong> the controller did not see the door open while it was locked down. If you could not get out until then, say so.
+            If you did get out, check the door contact. Then try it again.</p>}
+        <div className="ph-actions"><button className="ph-btn ph-btn-danger" onClick={() => got(false)}>I could not get out</button>
+          <button className="ph-btn ph-btn-secondary" onClick={() => setAgain(true)}>Try it again</button></div>
+        <ErrorText>{error}</ErrorText>
+      </div>
+    )
+  }
+  if (t && t.state === 'ended' && t.got_out === null && t.opened_after_s !== null && !t.cut_short && !again) {
     return (
       <div className="ph-banner ph-banner-info" role="status">
-        <p><strong>The test is over.</strong> {t.opened_after_s !== null ? `The door opened ${t.opened_after_s} seconds after it was locked down.`
-          : 'The controller did not see the door open: say yes only if somebody really went through, and check the door contact.'}</p>
+        <p><strong>The test is over.</strong> The door opened {t.opened_after_s} seconds after it was locked down.</p>
         <div className="ph-actions" role="group" aria-label="Did you get out?"><span>Did you get out?</span>
           <button className="ph-btn" onClick={() => got(true)}>Yes, I got out</button><button className="ph-btn ph-btn-danger" onClick={() => got(false)}>No</button></div>
         <ErrorText>{error}</ErrorText>
       </div>
     )
   }
-  const said = !t ? null : t.got_out === true && t.here ? (
+  const fits = t !== null && t.here && shows(t, exitPath)
+  const said = !t ? null : t.got_out === true && fits ? (
     <p><StatusBadge tone="ok">Somebody got out during a lockdown</StatusBadge> <span className="ph-hint">{siteTime(t.started_at, undefined)}, tried by {t.by}
-      {t.opened_after_s !== null ? `; the door opened after ${t.opened_after_s} seconds` : '; the controller did not see the door open'}</span></p>
-  ) : t.got_out === false && t.here ? (
+      {t.opened_after_s !== null && `; the door opened after ${t.opened_after_s} seconds`}</span></p>
+  ) : t.got_out === false ? (
     <p className="ph-banner ph-banner-error" role="alert"><strong>Somebody did not get out during the last test.</strong> Put the door right and try it again. Until then it
       cannot be signed off, and no lockdown locks it.</p>
   ) : t.state === 'refused' ? (
     <p className="ph-error" role="alert">The test did not begin, and the door was not locked down: {t.error === 'unknown command' ? 'the app on this controller is too old for the test. Update it first' : t.error}.</p>
   ) : t.state === 'not_delivered' ? <p className="ph-error" role="alert">The controller did not get it in time, so nothing was locked down. Try again.</p>
     : t.cut_short ? <p className="ph-error" role="alert">The last test shows nothing: {t.cut_short}. Try it again.</p> : null
-  const done = t !== null && t.got_out === true && t.here && !again
+  const done = t !== null && t.got_out === true && fits && !again
   const asks = i.may_start && !done
   return (
     <div className="pe-test">
@@ -110,6 +129,7 @@ export function LockdownTestSection({ base, door, exitPath, onTest }: { base: st
         <p className="ph-hint">{i.allowed_until ? `Your installer may try a lockdown at this door until ${siteTime(i.allowed_until, undefined)}.` : 'People may be using this door, so your installer may try a lockdown here only if one of your own admins agrees.'}{' '}
           {!i.allowed_until && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void go('/allow', {})}>Allow it for an hour</button>}</p>
       )}
+      {i.on === false && <AnotherWay />}
       {asks && (exitPath === '' ? <p className="ph-hint">To try a lockdown at this door, first say how people leave.</p>
         : exitPath === 'controller' ? <p className="ph-hint">No lockdown can be tried here: with a button or sensor through the controller it would lock people in.</p>
           : i.needs_consent ? <p className="ph-banner ph-banner-warning" role="status">People may be using this door. Ask one of the organization’s own admins to open this door here and allow a test; then try it within the hour.</p> : (

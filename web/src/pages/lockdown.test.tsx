@@ -219,21 +219,55 @@ describe('trying a lockdown before the sign-off', () => {
     expect(within(dialog).getByLabelText(TICK)).not.toBeChecked()
   })
 
-  it('no door open was seen, and trying it once more', async () => {
+  it('no door open was seen: it shows nothing, and nobody can say that they got out', async () => {
     const user = userEvent.setup()
-    let now = info(test({ state: 'ended', why: 'time' }))
-    const { calls, dialog } = await form({ [`GET ${X}`]: () => now, [`POST ${X}/result`]: () => { now = info(test({ state: 'ended', why: 'time', got_out: true })); return now } })
-    expect(await within(dialog).findByText(/did not see the door open: say yes only if/)).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Yes, I got out' }))
-    expect(await within(dialog).findByText(/the controller did not see the door open/)).toBeInTheDocument()
+    const { calls, dialog } = await form({ [`GET ${X}`]: info(test({ state: 'ended', why: 'time' })) })
+    expect(await within(dialog).findByText(/the controller did not see the door open while it was locked down/)).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Yes, I got out' })).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Try it again' }))
     expect(within(dialog).getByText('To try a lockdown at this door, first say how people leave.')).toBeInTheDocument()
-    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+  })
+
+  it('a real lockdown took the door over: whoever is stuck can say so, and it does not promise an end', async () => {
+    const user = userEvent.setup()
+    let now = info(test({ state: 'ended', why: 'lockdown', cut_short: 'a real lockdown began, which took the door over' }))
+    const { calls, dialog } = await form({ [`GET ${X}`]: () => now, [`POST ${X}/result`]: () => { now = info(test({ state: 'ended', why: 'lockdown', cut_short: 'x', got_out: false })); return now } })
+    expect(await within(dialog).findByText(/it does not end after a minute/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'I could not get out' }))
+    expect(await within(dialog).findByText('Somebody did not get out during the last test.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ test_id: 't1', got_out: false })
+  })
+
+  it('a test counts for the way out that was tried', async () => {
+    const user = userEvent.setup()
+    const { dialog } = await form({ [`GET ${X}`]: info(test({ state: 'ended', why: 'opened', opened_after_s: 12, got_out: true, exit_path: 'power_cut' })) })
+    await waitFor(() => expect(within(dialog).getByLabelText(TICK)).toBeChecked())
+    await user.click(within(dialog).getByLabelText(PATHS.mechanical))
+    expect(within(dialog).getByLabelText(TICK)).not.toBeChecked()
+    expect(within(dialog).getByRole('button', { name: 'Lock it down for 60 seconds' })).toBeInTheDocument()
+    await user.click(within(dialog).getByLabelText(PATHS.power_cut))
+    expect(within(dialog).getByLabelText(TICK)).toBeChecked()
+    expect(within(dialog).getByText('(from the test below)')).toBeInTheDocument()
+  })
+
+  it('a door somebody did not get out of stays so at a new controller', async () => {
+    const { dialog } = await form({ [`GET ${X}`]: info(test({ state: 'ended', got_out: false, here: false })) })
+    expect(await within(dialog).findByText('Somebody did not get out during the last test.')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText(TICK)).toBeDisabled()
   })
 
   it('an API without it still says how to try it', async () => {
     const { dialog } = await form({ [`GET ${X}`]: new Response(JSON.stringify({ detail: 'Not Found' }), { status: 404 }) })
     expect(await within(dialog).findByText(/unplug them from the controller, and leave/)).toBeInTheDocument()
+  })
+
+  it('is not offered before it was tried on a real controller: only the way by hand', async () => {
+    const { dialog } = await form({ [`GET ${X}`]: info(null, { on: false, may_start: false }) })
+    expect(await within(dialog).findByText('A lockdown cannot be tried from this app yet.')).toBeInTheDocument()
+    expect(within(dialog).getByText(/unplug them from the controller, and leave/)).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /Lock it down/ })).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText(TICK)).toBeEnabled()
   })
 
   it('at a door in use: their own admin allows it, the installer asks for that', async () => {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { CommissioningRecord, DoorCommissioning, Licenses, LockdownTest, SiteCommissioning } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
-import { LockdownTestSection, passed } from '../components/LockdownTest'
+import { LockdownTestSection, passed, shows } from '../components/LockdownTest'
 import { ConfirmButton, ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
 import { blockers } from '../lib/signoff'
 import { useLoad } from '../lib/useLoad'
@@ -109,10 +109,12 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
   // The result of a test goes into the form by itself: a tick for one that worked, none for one that did not.
   const hear = (t: LockdownTest | null) => {
     setTest(t)
-    if (passed(t)) setF((x) => ({ ...x, exit_lockdown: true, lockdown_test_id: t!.id }))
-    else if (t && t.got_out === false && t.here) setF((x) => ({ ...x, exit_lockdown: false, lockdown_test_id: '' }))
+    if (passed(t)) setF((x) => (shows(t!, x.exit_path) ? { ...x, exit_lockdown: true, lockdown_test_id: t!.id } : x))
+    else if (t && t.got_out === false) setF((x) => ({ ...x, exit_lockdown: false, lockdown_test_id: '' }))
   }
-  const failed = !!test && test.got_out === false && test.here
+  const failed = !!test && test.got_out === false                      // wherever the door is connected now (api/app/locktests.py `failed`)
+  // A test shows something about the way out that was tried, and about no other.
+  const leaveBy = (exit_path: string) => setF((x) => ({ ...x, exit_path, ...(passed(test) ? { exit_lockdown: shows(test!, exit_path), lockdown_test_id: shows(test!, exit_path) ? test!.id : '' } : {}) }))
   const [problems, setProblems] = useState<string[]>([])
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const tick = (k: 'rex_checked' | 'contact_checked' | 'reader_ul_verified' | 'exit_power_off' | 'exit_controller_off' | 'exit_lockdown') => (e: { target: { checked: boolean } }) => setF({ ...f, [k]: e.target.checked })
@@ -185,7 +187,7 @@ export function CommissionDialog({ base, d, choices, onClose, onSaved }: {
       <fieldset className="pe-fieldset"><legend>Leaving through this door</legend>
         {paths.length > 0 && (
           <div role="radiogroup" aria-label="How people leave">
-            {paths.map(([k, v]) => <label key={k} className="ph-check"><input type="radio" name="c-exit-path" value={k} checked={f.exit_path === k} onChange={set('exit_path')} /> {v}</label>)}
+            {paths.map(([k, v]) => <label key={k} className="ph-check"><input type="radio" name="c-exit-path" value={k} checked={f.exit_path === k} onChange={() => leaveBy(k)} /> {v}</label>)}
           </div>
         )}
         {!nobody && (

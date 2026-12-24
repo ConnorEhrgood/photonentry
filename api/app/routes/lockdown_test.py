@@ -5,13 +5,18 @@ The sign-off asks whether people can leave during a lockdown, and a lockdown lea
 that one door down for a minute (`TEST_S`), from the phone, standing at it:
 - **Who:** an admin of the site (they sign the record). **Where:** a door that was never in service. At any other door people may be passing: a
   partner's installer needs the agreement of one of the organization's own admins (`allow`, for an hour); their own admins agree by starting it.
-- **Not** where people leave by a button or sensor through the controller: a lockdown would lock them in, and that needs no trying. Not during a
-  real lockdown, not at a controller that is offline, one at a time at a site, and at most `PER_HOUR` an hour at a door.
+- **Not** where people leave by a button or sensor through the controller: a lockdown would lock them in, and that needs no trying. For a door in
+  service its sign-off says how they leave, whatever the request says. Not during a real lockdown, not at a controller that is offline, one at a time at
+  a site, and at most `PER_HOUR` an hour at a door.
 - **It ends by itself**, at the controller, with this app, the link and the API gone (acap/entry-link/app/doortest.h), as soon as the door opens or
   when its time is up. `end` ends it sooner. If the controller has not said that it is over, the worker releases the door (`release_again`), and
   whoever may lock down is mailed (app/alerts.py).
-- **What came of it** is the installer's word (`result`), next to what the controller saw. Got out: the sign-off is filled in with it. Did not get
-  out: the door is not signed off as if it worked, and no lockdown locks it, until a test there succeeds (app/locktests.py `failed`).
+- **What came of it** is the installer's word (`result`) and what the controller saw, both. Got out: only when the controller saw the door open while it
+  was locked down (whoever pushed for a minute and got through when it was over has got out of nothing); the sign-off is filled in with it. Did not get
+  out: always believed. The door is not signed off as if it worked, and no lockdown locks it, until a test there succeeds (app/locktests.py `failed`);
+  and if a real lockdown holds it at that moment, it is taken out of it.
+- **Off by default** (`LOCKDOWN_TESTS`) until the bench has shown on a real controller that it always ends; a simulated one (the demo) can be tried.
+- **Tries that are refused** are in the audit trail too, as for the other remote actions.
 """
 from __future__ import annotations
 
@@ -26,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from app import commissioning as rules
 from app import locktests
+from app.config import settings
 from app.db import get_db
 from app.deps import Ctx, tenant_ctx
 from app.link.pgstore import new_command, notify
@@ -33,13 +39,14 @@ from app.models import Controller, Door, LinkCommand, Lockdown, LockdownTest, Si
 from app.routes import lockdown as real
 from app.routes.actions import command
 from app.routes.commissioning import _door, _newest, _signer
-from app.routes.common import log, problem, site_of
+from app.routes.common import log, problem, refusals, site_of
 
 router = APIRouter(prefix="/tenants/{tenant_id}/sites/{site_id}/doors/{door_id}/lockdown-test")
 MANAGE, LOCK = "entry.config.manage", "entry.lockdown"
 TEST_S = 60
 PER_HOUR = 10
 ALLOWED_FOR = timedelta(hours=1)
+STUCK = "Somebody did not get out during a lockdown test"
 
 
 class TestIn(BaseModel):
@@ -67,6 +74,10 @@ def _allowed_by(ctx: Ctx, door: Door, never: bool, now: datetime) -> Optional[st
     return door.test_allowed_by if door.test_allowed_until is not None and door.test_allowed_until > now else None
 
 
+def _switched_on(db: Session, door: Door) -> bool:
+    return settings.lockdown_tests or db.get(Controller, door.controller_id).simulated
+
+
 def view(db: Session, ctx: Ctx, site: Site, door: Door) -> Dict[str, Any]:
     """The door's newest test, and whether another may begin."""
     now = utcnow()
@@ -76,9 +87,10 @@ def view(db: Session, ctx: Ctx, site: Site, door: Door) -> Dict[str, Any]:
     if t is not None:
         c = db.get(LinkCommand, t.command)
         shown = {**locktests.summary(t), "state": locktests.state(db, t, now), "error": c.error if c.done and not c.ok else "",
-                 "by": _signer(t.started_by_label, t.started_by_source), "here": t.controller_door == door.controller_door}
-    may = ctx.can(MANAGE, site.id)
-    return {"test": shown, "seconds": TEST_S, "in_use": not never, "may_start": may, "needs_consent": may and _allowed_by(ctx, door, never, now) is None,
+                 "by": _signer(t.started_by_label, t.started_by_source), "here": locktests.here(t, door)}
+    on = _switched_on(db, door)
+    may = on and ctx.can(MANAGE, site.id)
+    return {"on": on, "test": shown, "seconds": TEST_S, "in_use": not never, "may_start": may, "needs_consent": may and _allowed_by(ctx, door, never, now) is None,
             "may_allow": may and ctx.source == "direct" and not never,
             "allowed_until": door.test_allowed_until.isoformat() if door.test_allowed_until is not None and door.test_allowed_until > now else None}
 
@@ -104,9 +116,24 @@ def allow(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx)
 
 @router.post("", status_code=202)
 def start(site_id: uuid.UUID, door_id: uuid.UUID, body: TestIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    site = site_of(db, ctx, site_id, "entry.view")
+    with refusals(ctx, "door.lockdown_test", site_id=site.id, target_type="door", target_id=door_id):
+        return _start(site_id, door_id, body, ctx, db)
+
+
+def _start(site_id: uuid.UUID, door_id: uuid.UUID, body: TestIn, ctx: Ctx, db: Session) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, MANAGE)
     ctx.need(LOCK, site.id)
     door, now = _door(db, site, door_id), utcnow()
+    if not _switched_on(db, door):
+        raise problem({"code": "off", "detail": "Trying a lockdown from the app is not switched on yet: it has not been tried on a real controller. Try it by hand"}, 409)
+    record = _newest(db, [door.id]).get(door.id)
+    if record is not None and rules.status(record.controller_door, record.voided_at is not None, door.controller_door).in_service:
+        why = rules.lockdown_block(True, record.exit_path, record.lock_type, record.special_locking, True)
+        if why:                                  # a lockdown never locks this door, so there is nothing to try
+            raise problem({"code": why, "detail": f"No lockdown locks this door, so there is nothing to try. {rules.LOCKDOWN_BLOCKS[why]}"}, 409)
+        if body.exit_path != record.exit_path:
+            raise problem({"code": "not_as_recorded", "detail": "Its sign-off says that people leave another way. If that has changed, the door needs commissioning again"}, 409)
     if body.exit_path == "controller":
         raise problem({"code": "exit_controller", "detail": "People leave this door by a button or sensor through the controller: a lockdown would lock them in. "
                                                               "Wire it to cut the lock's power directly first"})
@@ -114,7 +141,7 @@ def start(site_id: uuid.UUID, door_id: uuid.UUID, body: TestIn, ctx: Ctx = Depen
         raise problem({"code": "exit_unknown", "detail": "Say how people leave through this door first"})
     if not (body.at_door and body.way_out):
         raise problem({"code": "not_ready", "detail": "Be at the door, with nobody else who needs it, and with another way out or somebody with the key"})
-    allowed = _allowed_by(ctx, door, _newest(db, [door.id]).get(door.id) is None, now)
+    allowed = _allowed_by(ctx, door, record is None, now)
     if allowed is None:
         raise problem({"code": "needs_consent", "detail": "People may be using this door: one of the organization's own admins has to agree to a test first"}, 409)
     if locktests.open_tests(db, site.id, now):
@@ -145,6 +172,12 @@ def _end(db: Session, ctx: Ctx, door: Door, t: LockdownTest) -> None:
 @router.post("/end", status_code=202)
 def end(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
     """End it now, as often as somebody asks: whoever may end a lockdown."""
+    site = site_of(db, ctx, site_id, "entry.view")
+    with refusals(ctx, "door.lockdown_test_end", site_id=site.id, target_type="door", target_id=door_id):
+        return _end_now(site_id, door_id, ctx, db)
+
+
+def _end_now(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx, db: Session) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, LOCK)
     door = _door(db, site, door_id)
     t = _latest(db, door)
@@ -171,8 +204,15 @@ def result(site_id: uuid.UUID, door_id: uuid.UUID, body: ResultIn, ctx: Ctx = De
         cut = locktests.summary(t)["cut_short"]
         if state != "ended" or cut:
             raise problem({"code": "not_tried", "detail": f"This test says nothing: {cut}. Try it again" if cut else "The test is not over yet"}, 409)
-    elif state != "ended":                       # somebody is stuck: now, not when the minute is over
-        _end(db, ctx, door, t)
+        if t.opened_after_s is None:             # it opened afterward, or somebody else opened it, or its contact does not work
+            raise problem({"code": "not_seen", "detail": "The controller did not see the door open while it was locked down, so this shows nothing. Check the door "
+                                                          "contact, and try it again"}, 409)
+    else:
+        lk = real._active(db, site.id)
+        if lk is not None and str(door.id) in lk.door_ids:
+            real.take_out(db, ctx, lk, [str(door.id)], STUCK)           # a lockdown that began meanwhile holds a door that people cannot leave through
+        elif state != "ended":                   # somebody is stuck: now, not when the minute is over (and the answer counts if nothing can be sent now)
+            t.end_command = real._send(db, ctx, door, "lockdown_release")["id"] or t.end_command
     t.got_out, t.answered_at, t.answered_by_label = body.got_out, now, _signer(ctx.who.label, ctx.source)[:200]
     log(db, ctx, "door.lockdown_test_result", site_id=site.id, target_type="door", target_id=door.id, door=door.name, got_out=body.got_out,
         **({"opened_after_s": t.opened_after_s} if t.opened_after_s is not None else {}))

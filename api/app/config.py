@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     # Off: a lockdown leaves every magnetic lock alone.
     lockdown_maglocks: bool = False
 
+    # Trying a lockdown on one door from the app (app/routes/lockdown_test.py). Off until bench test H15 has shown on a real controller that it always
+    # ends (docs/BENCH-DAY.md part 4). Simulated controllers (the demo) may be tried either way.
+    lockdown_tests: bool = False
+
     # The link service (controllers): how long a sync with nothing to say is held open.
     link_wait_s: float = 25.0
 

@@ -285,6 +285,12 @@ def _lockdown(site_id: uuid.UUID, body: LockdownIn, ctx: Ctx, db: Session) -> Di
 @router.post("/sites/{site_id}/lockdown/release", status_code=202)
 def release_doors(site_id: uuid.UUID, body: ReleaseIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Take some doors out of the lockdown that is on. A door that is out already is left as it is: its release is sent again by itself."""
+    site = site_of(db, ctx, site_id, "entry.view")
+    with refusals(ctx, "door.lockdown_release", site_id=site.id, target_type="site", target_id=site.id, reason=body.reason, doors=[str(d) for d in body.door_ids]):
+        return _release_doors(site_id, body, ctx, db)
+
+
+def _release_doors(site_id: uuid.UUID, body: ReleaseIn, ctx: Ctx, db: Session) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, LOCK)
     active = _active(db, site.id)
     if active is None:
@@ -296,18 +302,25 @@ def release_doors(site_id: uuid.UUID, body: ReleaseIn, ctx: Ctx = Depends(tenant
     wanted = [d for d in wanted if d in start]
     if not wanted:
         raise problem({"code": "already_released", "detail": "Released already"}, 409)
-    doors = {str(d.id): d for d in db.execute(select(Door).where(Door.site_id == site.id)).scalars()}      # a door in a lockdown cannot be removed
+    cmds = take_out(db, ctx, active, wanted, body.reason)
+    db.commit()
+    return {"lockdown": view(db, active), "commands": cmds}
+
+
+def take_out(db: Session, ctx: Ctx, active: Lockdown, wanted: List[str], reason: str) -> List[Dict[str, Any]]:
+    """Release these doors of a lockdown that is on (`wanted`: all of them in it). The caller commits."""
+    start = dict(zip(active.door_ids, active.start_commands))
+    doors = {str(d.id): d for d in db.execute(select(Door).where(Door.site_id == active.site_id)).scalars()}      # a door in a lockdown cannot be removed
     now = utcnow()
     cmds = [_send(db, ctx, doors[d], "lockdown_release") for d in wanted]
     active.released = active.released + [
         {"door_id": d, "start": start[d], "command": c["id"], "at": now.isoformat(), "by": str(ctx.who.id), "by_label": ctx.who.label[:200],
-         "by_source": ctx.source, "reason": body.reason} for d, c in zip(wanted, cmds)]
+         "by_source": ctx.source, "reason": reason} for d, c in zip(wanted, cmds)]
     active.door_ids, active.start_commands = [d for d in start if d not in wanted], [c for d, c in start.items() if d not in wanted]
     active.skipped = [s for s in active.skipped if s["door_id"] not in wanted]
     for d in wanted:                           # one entry per door: the audit trail and the door's page name it
-        log(db, ctx, "door.lockdown_release", site_id=site.id, target_type="door", target_id=d, door=doors[d].name, reason=body.reason, lockdown=str(active.id))
-    db.commit()
-    return {"lockdown": view(db, active), "commands": cmds}
+        log(db, ctx, "door.lockdown_release", site_id=active.site_id, target_type="door", target_id=d, door=doors[d].name, reason=reason, lockdown=str(active.id))
+    return cmds
 
 
 @router.get("/sites/{site_id}/lockdowns")

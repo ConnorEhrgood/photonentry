@@ -90,7 +90,7 @@ def later(db, seconds):
 def test_an_installer_tries_a_door_before_signing_it_off_and_the_record_says_so(client, world, ids, ctl, db, monkeypatch):
     monkeypatch.setattr(signing, "_today", lambda: date(2026, 11, 14))
     at = look(client, world, ids)
-    assert at == {"test": None, "seconds": 60, "in_use": False, "may_start": True, "needs_consent": False, "may_allow": False, "allowed_until": None}
+    assert at == {"on": True, "test": None, "seconds": 60, "in_use": False, "may_start": True, "needs_consent": False, "may_allow": False, "allowed_until": None}
     # Only with somebody at the door and another way out, and only where a lockdown would not lock people in anyway.
     assert code(start(client, world, ids, at_door=False)) == code(start(client, world, ids, way_out=False)) == "not_ready"
     assert code(start(client, world, ids, exit_path="controller")) == "exit_controller" and code(start(client, world, ids, exit_path="")) == "exit_unknown"
@@ -120,7 +120,19 @@ def test_an_installer_tries_a_door_before_signing_it_off_and_the_record_says_so(
     assert how.startswith("Tried ") and how.endswith("with a lockdown test of 60 s: Partner support got out; the door opened 12 s into it")
     assert str(db.execute(select(Commissioning.lockdown_test_id)).scalar_one()) == t["id"]
     trail = [a.action for a in db.execute(select(AuditLog).order_by(AuditLog.id)).scalars() if "lockdown_test" in a.action]
-    assert trail == ["door.lockdown_test", "door.lockdown_test_result"]
+    assert trail == ["door.lockdown_test_refused", "door.lockdown_test", "door.lockdown_test_result"]    # the operator's try too
+
+
+def test_it_is_off_until_a_real_controller_has_shown_that_it_ends(client, world, ids, ctl, db, monkeypatch):
+    from app.config import Settings, settings
+    assert Settings.model_fields["lockdown_tests"].default is False
+    monkeypatch.setattr(settings, "lockdown_tests", False)
+    at = look(client, world, ids)
+    assert (at["on"], at["may_start"], at["may_allow"]) == (False, False, False)
+    assert code(start(client, world, ids)) == "off" and ctl.take() == []
+    db.execute(text("UPDATE controller SET simulated = true"))                                          # the demo's: nobody stands behind that door
+    db.commit()
+    assert look(client, world, ids)["on"] is True and start(client, world, ids).status_code == 202
 
 
 def test_a_door_in_use_needs_the_agreement_of_one_of_their_own_admins(client, world, ids, ctl, db):
@@ -212,17 +224,72 @@ def test_somebody_does_not_get_out(client, world, ids, ctl, db, monkeypatch):
     assert lock(client, world).json()["lockdown"]["skipped"] == []
 
 
-def test_an_answer_counts_for_the_controller_door_it_was_tried_at(client, world, ids, ctl, db):
+def sign(client, world, ids, test_id, **over):
+    body = {**RECORD, "license_id": lic(client, world).json()["id"], "lockdown_test_id": test_id, **over}
+    return client.post(f"/tenants/{world.a}/sites/{world.a1}/doors/{ids['side']}/commissioning", headers=auth("tech"), json=body)
+
+
+@pytest.mark.parametrize("moved", ["controller_door = 'door3'", "controller_id = gen_random_uuid()"], ids=["another door of it", "another controller"])
+def test_getting_out_counts_where_it_was_tried_and_not_getting_out_everywhere(client, world, ids, ctl, db, moved, monkeypatch):
+    """A new controller has other wiring, so an old success shows nothing. An old failure stands: whatever held the person back may be the door's."""
+    monkeypatch.setattr(signing, "_today", lambda: date(2026, 11, 14))
+    start(client, world, ids)
+    ctl.run(OpenedAfter="4")
+    test_id = look(client, world, ids)["test"]["id"]
+    assert answer(client, world, ids, True).status_code == 200
+    side = lambda: db.get(Door, uuid.UUID(ids["side"]))  # noqa: E731
+    was = (side().controller_id, side().controller_door)
+    db.execute(text(f"UPDATE door SET {moved} WHERE id = :d"), {"d": ids["side"]})
+    db.commit()
+    db.expire_all()
+    assert look(client, world, ids)["test"]["here"] is False and code(sign(client, world, ids, test_id)) == "old_test"
+    db.execute(text("UPDATE door SET controller_id = :c, controller_door = :t WHERE id = :d"), {"c": was[0], "t": was[1], "d": ids["side"]})
+    db.commit()
     start(client, world, ids)
     ctl.run(OpenedAfter="4")
     answer(client, world, ids, False)
-    commission_site(world.a1)
-    side = lambda: db.get(Door, uuid.UUID(ids["side"]))  # noqa: E731
-    assert locktests.failed(db, [side()]) == {side().id}
-    db.execute(text("UPDATE door SET controller_door = 'door3' WHERE id = :d"), {"d": ids["side"]})
+    db.execute(text(f"UPDATE door SET {moved} WHERE id = :d"), {"d": ids["side"]})
     db.commit()
     db.expire_all()
-    assert locktests.failed(db, [side()]) == set() and look(client, world, ids)["test"]["here"] is False
+    assert locktests.failed(db, [side()]) == {side().id}
+
+
+def test_a_record_names_only_a_test_of_the_door_as_it_is_now(client, world, ids, ctl, db, monkeypatch):
+    """Found in review: a success from before the lock was changed, or by another way out, went into the new record as "Tried ... got out"."""
+    monkeypatch.setattr(signing, "_today", lambda: date(2026, 11, 14))
+    start(client, world, ids)
+    ctl.run(OpenedAfter="4")
+    test_id = look(client, world, ids)["test"]["id"]
+    answer(client, world, ids, True)
+    assert code(sign(client, world, ids, test_id, lock_type="strike_fail_safe", failure_state="fail_safe", exit_path="power_cut")) == "old_test"
+    assert sign(client, world, ids, test_id).status_code == 201
+    assert sign(client, world, ids, test_id).status_code == 201                                         # signed again: nothing changed at the door
+    base = f"/tenants/{world.a}/sites/{world.a1}/doors/{ids['side']}/commissioning"
+    assert client.post(f"{base}/void", headers=auth("tech"), json={"reason": "New lock"}).status_code == 200
+    r = sign(client, world, ids, test_id)
+    assert r.status_code == 409 and code(r) == "old_test"
+    assert start(client, world, ids, who="a-admin").status_code == 202
+    ctl.run(OpenedAfter="6")
+    new = look(client, world, ids)["test"]["id"]
+    answer(client, world, ids, True, who="a-admin")
+    assert sign(client, world, ids, new).status_code == 201
+
+
+@pytest.mark.parametrize("record, asked, why", [
+    ({"exit_path": "controller"}, "mechanical", "exit_controller"), ({"special_locking": "delayed_egress", "exit_path": "power_cut"}, "power_cut", "special_locking"),
+    ({"exit_path": ""}, "mechanical", "exit_unknown"), ({"exit_path": "power_cut", "lock_type": "maglock", "special_locking": "sensor_release"}, "mechanical", "not_as_recorded"),
+    ({"exit_path": "power_cut", "lock_type": "maglock", "special_locking": "sensor_release"}, "power_cut", None)])
+def test_a_door_in_service_is_tried_only_as_its_sign_off_says_people_leave(client, world, ids, ctl, db, record, asked, why):
+    """Never where people leave through the controller: the record says so, not the request."""
+    commission_site(world.a1)
+    db.execute(text("UPDATE commissioning SET reader_ul_verified = true, " + ", ".join(f"{k} = :{k}" for k in record)), record)
+    db.commit()
+    r = start(client, world, ids, who="a-admin", exit_path=asked)
+    if why is None:                                      # a magnetic lock may be tried: whether a lockdown locks it is a setting (LOCKDOWN_MAGLOCKS)
+        assert r.status_code == 202, r.text
+        return
+    assert r.status_code == 409 and code(r) == why
+    assert ctl.take() == [] and [a.detail["why"] for a in db.execute(select(AuditLog).where(AuditLog.action == "door.lockdown_test_refused")).scalars()] == [why]
 
 
 @pytest.mark.parametrize("why, said", [("released", "the door left the lockdown before its time was up"), ("restart", "the controller's app was started again"),
@@ -236,12 +303,46 @@ def test_a_test_that_was_cut_short_shows_nothing(client, world, ids, ctl, why, s
     assert answer(client, world, ids, False).status_code == 200                                        # that one did not get out counts in any case
 
 
-def test_the_time_was_up_and_the_controller_saw_no_door_open(client, world, ids, ctl, db):
+@pytest.mark.parametrize("why, data", [("time", {"OpenedAfter": "soon"}), ("time", {}), ("stopped", {})])
+def test_got_out_counts_only_when_the_controller_saw_the_door_open(client, world, ids, ctl, db, why, data):
+    """Found in review: whoever pushes for a minute, and gets through when the door is released, "got out". The door was then signed off and locked down."""
     start(client, world, ids)
-    ctl.run(why="time", OpenedAfter="soon")
-    assert answer(client, world, ids, True).status_code == 200
-    t = db.execute(select(LockdownTest)).scalar_one()
-    assert locktests.how(t, "today") == "Tried today with a lockdown test of 60 s: Partner support got out; the controller did not see the door open"
+    ctl.run(why=why, **data)
+    r = answer(client, world, ids, True)
+    assert code(r) == "not_seen" and "shows nothing" in r.json()["detail"]["detail"]
+    assert db.execute(select(LockdownTest.got_out)).scalar_one() is None
+    assert answer(client, world, ids, False).status_code == 200                                        # that somebody did not is always believed
+    commission_site(world.a1)
+    assert [(s["door"], s["why"]) for s in lock(client, world).json()["lockdown"]["skipped"]] == [("Side door", "test_failed")]
+
+
+def test_somebody_who_is_stuck_when_a_real_lockdown_took_the_door_over(client, world, ids, ctl, db):
+    """Found in review: the answer was refused, or kept and the door left locked down for as long as the lockdown lasts."""
+    commission_site(world.a1)
+    start(client, world, ids, who="a-admin")
+    (cmd,) = ctl.take()
+    lock(client, world)
+    ctl.says(locktests.ENDED, Test=cmd.id, Why="lockdown")
+    assert sorted((c.kind, c.door) for c in ctl.take()) == [("lockdown", "door1"), ("lockdown", "door2")]
+    assert code(answer(client, world, ids, True, who="a-admin")) == "not_tried"
+    assert answer(client, world, ids, False, who="a-admin").status_code == 200
+    assert [(c.kind, c.door) for c in ctl.take()] == [("lockdown_release", "door2")]                    # that door, and no other
+    lk = client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json()[0]
+    assert ([d["door"] for d in lk["doors"]], [(x["door"], x["reason"], x["state"]) for x in lk["released"]]) == (
+        ["Front door"], [("Side door", route.STUCK, "done")])
+    trail = db.execute(select(AuditLog).where(AuditLog.action == "door.lockdown_release")).scalar_one()
+    assert (trail.target_id, trail.detail["reason"]) == (ids["side"], route.STUCK)
+    # Nobody locks it down again by mistake: not with the other doors, and not by name.
+    assert lock(client, world, door_ids=[ids["side"]]).json()["detail"]["code"] == "cannot_lock_down"
+
+
+def test_the_answer_of_somebody_who_is_stuck_counts_also_when_nothing_can_be_sent(client, world, ids, ctl, db):
+    start(client, world, ids)
+    ctl.take()
+    db.execute(text("UPDATE controller SET state = 'disabled'"))
+    db.commit()
+    assert answer(client, world, ids, False).status_code == 200
+    assert locktests.failed(db, [db.get(Door, uuid.UUID(ids["side"]))]) == {uuid.UUID(ids["side"])}
 
 
 def test_a_test_the_controller_refused_or_never_got_locked_nothing(client, world, ids, ctl, link, db):
@@ -366,6 +467,13 @@ def test_row_level_security(client, world, ids, ctl):
         assert s.execute(text("UPDATE lockdown_test SET got_out = true RETURNING id")).all() == []
     with as_person(world.pid("b-owner")) as s:
         assert s.execute(select(LockdownTest)).scalars().all() == []
+    copy = ("INSERT INTO lockdown_test (id, tenant_id, site_id, door_id, controller_id, controller_door, exit_path, seconds, command, started_by, started_by_label) "
+            "SELECT gen_random_uuid(), tenant_id, site_id, {door}, {controller}, controller_door, exit_path, seconds, command, en_pid(), 'x' FROM lockdown_test LIMIT 1")
     with as_person(world.pid("a-op")) as s, pytest.raises(ProgrammingError, match="row-level security"):
-        s.execute(text("INSERT INTO lockdown_test (id, tenant_id, site_id, door_id, controller_id, controller_door, exit_path, seconds, command, started_by, started_by_label) "
-                       "SELECT gen_random_uuid(), tenant_id, site_id, door_id, controller_id, controller_door, exit_path, seconds, command, started_by, 'x' FROM lockdown_test"))
+        s.execute(text(copy.format(door="door_id", controller="controller_id")))
+    # An admin, and a door or a controller that is not this site's, or a controller that is not the door's.
+    for door, controller in (("gen_random_uuid()", "controller_id"), ("door_id", "gen_random_uuid()")):
+        with as_person(world.pid("a-admin")) as s, pytest.raises(ProgrammingError, match="row-level security"):
+            s.execute(text(copy.format(door=door, controller=controller)))
+    with as_person(world.pid("a-admin")) as s:
+        s.execute(text(copy.format(door="door_id", controller="controller_id")))

@@ -24,7 +24,8 @@ OPEN = ("waiting", "running", "not_confirmed")
 # How a test ended when nobody at the door did it: whoever got out then has not tried a lockdown.
 NEVER_BEGAN = ("refused", "not_delivered")
 CUT_SHORT = {"released": "the door left the lockdown before its time was up", "restart": "the controller's app was started again",
-             "app_stopped": "the controller's app was stopped", "settings": "new settings arrived at the controller", "lockdown": "a real lockdown began",
+             "app_stopped": "the controller's app was stopped", "settings": "new settings arrived at the controller",
+             "lockdown": "a real lockdown began, which took the door over",
              "gone": "its controller went out of service"}
 
 
@@ -85,17 +86,19 @@ def settle(db: Session, now: datetime) -> List[LockdownTest]:
 
 
 def newest_answers(db: Session, doors: Iterable[Door]) -> Dict[uuid.UUID, LockdownTest]:
-    """Per door, the newest test that somebody said the result of, at the controller door it is on now."""
-    at = {d.id: d.controller_door for d in doors}
-    out: Dict[uuid.UUID, LockdownTest] = {}
-    for t in db.execute(select(LockdownTest).where(LockdownTest.door_id.in_(list(at)), LockdownTest.got_out.is_not(None)).order_by(LockdownTest.answered_at)).scalars():
-        if at[t.door_id] == t.controller_door:
-            out[t.door_id] = t
-    return out
+    """Per door, the newest test that somebody said the result of."""
+    rows = db.execute(select(LockdownTest).where(LockdownTest.door_id.in_([d.id for d in doors]), LockdownTest.got_out.is_not(None)).order_by(LockdownTest.answered_at))
+    return {t.door_id: t for t in rows.scalars()}
+
+
+def here(t: LockdownTest, door: Door) -> bool:
+    """Whether the door is still at the controller, and at the controller's door, where the test was made."""
+    return (t.controller_id, t.controller_door) == (door.controller_id, door.controller_door)
 
 
 def failed(db: Session, doors: Iterable[Door]) -> Set[uuid.UUID]:
-    """The doors that somebody did not get out of at the last test: no lockdown locks them, and they are not signed off as if it worked."""
+    """The doors that somebody did not get out of at the last test: no lockdown locks them, and they are not signed off as if it worked. A new controller
+    does not change that: whatever held the person back may be the door's. Only a test that somebody gets out of does."""
     return {door_id for door_id, t in newest_answers(db, doors).items() if not t.got_out}
 
 
@@ -107,10 +110,9 @@ def during(db: Session, door_id: uuid.UUID, at: datetime) -> bool:
 
 def how(t: LockdownTest, when: str) -> str:
     """The line the sign-off keeps."""
-    seen = f"the door opened {t.opened_after_s} s into it" if t.opened_after_s is not None else "the controller did not see the door open"
-    return f"Tried {when} with a lockdown test of {t.seconds} s: {t.answered_by_label} got out; {seen}"[:200]
+    return f"Tried {when} with a lockdown test of {t.seconds} s: {t.answered_by_label} got out; the door opened {t.opened_after_s} s into it"[:200]
 
 
 def summary(t: LockdownTest) -> Dict[str, Any]:
-    return {"id": str(t.id), "door_id": str(t.door_id), "seconds": t.seconds, "why": t.ended_why, "opened_after_s": t.opened_after_s, "got_out": t.got_out,
+    return {"id": str(t.id), "door_id": str(t.door_id), "exit_path": t.exit_path, "seconds": t.seconds, "why": t.ended_why, "opened_after_s": t.opened_after_s, "got_out": t.got_out,
             "started_at": t.started_at.isoformat(), "ends_by": ends_by(t).isoformat(), "cut_short": CUT_SHORT.get(t.ended_why, "") if t.opened_after_s is None else ""}

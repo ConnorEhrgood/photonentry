@@ -442,6 +442,16 @@ def test_one_door_is_released_and_put_back_while_the_lockdown_goes_on(client, wo
     assert len(end(client, world).json()["commands"]) == 2
 
 
+def test_a_refused_release_is_in_the_audit_trail(client, world, link, db):
+    ids = setup_site(client, world, link)
+    release(client, world, ids["side"])
+    lock(client, world)
+    release(client, world, ids["side"], who="a-viewer")
+    refused = db.execute(select(AuditLog).where(AuditLog.action == "door.lockdown_release_refused").order_by(AuditLog.id)).scalars().all()
+    assert [(a.actor_label, a.detail["why"], a.detail["doors"]) for a in refused] == [("A Op", "not_locked_down", [ids["side"]]), ("A Viewer", "not_allowed", [ids["side"]])]
+    assert answer(link, ids["controller"]) == [("lockdown", "door1"), ("lockdown", "door2")]
+
+
 def test_the_last_door_of_a_lockdown_can_be_released(client, world, link):
     """A release is never refused because of what is left."""
     ids = setup_site(client, world, link)

@@ -345,11 +345,15 @@ export interface LockdownTest {
   got_out: boolean | null
   started_at: string
   by: string
+  /** How they were to leave: the test says nothing about another way. */
+  exit_path?: string
   /** At the controller door that the door is on now. */
   here: boolean
 }
 
 export interface LockdownTestInfo {
+  /** Whether a lockdown can be tried from the app at all (not before it was tried on a real controller). */
+  on?: boolean
   test: LockdownTest | null
   seconds: number
   in_use: boolean

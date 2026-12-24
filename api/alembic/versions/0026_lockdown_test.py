@@ -4,8 +4,8 @@ agreement to one at a door that is in use, and the test on the sign-off it was m
 Revision ID: 0026
 Revises: 0025
 
-- `lockdown_test`: started by admins at their sites, in their own name; ended by whoever may end a lockdown; how it ended is the controller's word,
-  written by the system only.
+- `lockdown_test`: started by admins at their sites, in their own name, at a door and a controller of that site (as 0024a does for commands); ended by
+  whoever may end a lockdown; how it ended is the controller's word, written by the system only.
 - `link_command`: the new command, and how long it lasts.
 
 Additive only. The release before this one keeps working; its controllers refuse the new command, which then locks nothing.
@@ -21,6 +21,8 @@ KINDS = "'access', 'lock', 'unlock', 'lockdown', 'lockdown_release', 'override_a
 MY_SITES = "site_id IN (SELECT en_sites_with(ARRAY['viewer', 'operator', 'admin', 'owner']))"
 OPERATOR_SITES = "site_id IN (SELECT en_sites_with(ARRAY['operator', 'admin', 'owner']))"
 ADMIN_SITES = "site_id IN (SELECT en_sites_with(ARRAY['admin', 'owner']))"
+OWN_DOOR = ("EXISTS (SELECT 1 FROM door d JOIN controller c ON c.id = d.controller_id WHERE d.id = lockdown_test.door_id AND c.id = lockdown_test.controller_id "
+            "AND d.site_id = lockdown_test.site_id AND c.site_id = lockdown_test.site_id AND c.tenant_id = lockdown_test.tenant_id)")
 TABLE = """
 CREATE TABLE lockdown_test (
   id uuid PRIMARY KEY, tenant_id uuid NOT NULL, site_id uuid NOT NULL, door_id uuid NOT NULL, controller_id uuid NOT NULL, controller_door varchar(64) NOT NULL,
@@ -49,7 +51,7 @@ def upgrade() -> None:
     op.execute("ALTER TABLE lockdown_test ENABLE ROW LEVEL SECURITY")
     op.execute('CREATE POLICY "lockdown_test_system" ON lockdown_test FOR ALL TO entry_system USING (true) WITH CHECK (true)')
     op.execute(f'CREATE POLICY "lockdown_test_read" ON lockdown_test FOR SELECT TO entry_app USING ({MY_SITES})')
-    op.execute(f'CREATE POLICY "lockdown_test_add" ON lockdown_test FOR INSERT TO entry_app WITH CHECK ({ADMIN_SITES} AND started_by = en_pid())')
+    op.execute(f'CREATE POLICY "lockdown_test_add" ON lockdown_test FOR INSERT TO entry_app WITH CHECK ({ADMIN_SITES} AND started_by = en_pid() AND {OWN_DOOR})')
     op.execute(f'CREATE POLICY "lockdown_test_change" ON lockdown_test FOR UPDATE TO entry_app USING ({OPERATOR_SITES}) WITH CHECK ({OPERATOR_SITES})')
     op.execute("ALTER TABLE door ADD COLUMN test_allowed_until timestamptz, ADD COLUMN test_allowed_by varchar(200) NOT NULL DEFAULT ''")
     op.execute("ALTER TABLE commissioning ADD COLUMN lockdown_test_id uuid, ADD COLUMN exit_lockdown_how varchar(200) NOT NULL DEFAULT ''")

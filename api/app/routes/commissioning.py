@@ -239,11 +239,15 @@ def door_history(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tena
     return [record_view(c) for c in rows]
 
 
-def _test_of(db: Session, d: Door, test_id: uuid.UUID) -> LockdownTest:
-    """The door's newest answered lockdown test, which is the one the record names."""
+def _test_of(db: Session, d: Door, test_id: uuid.UUID, exit_path: str) -> LockdownTest:
+    """The door's newest answered lockdown test, which is the one the record names. It shows something about the door as it is now only: at this
+    controller, by this way out, and after the door last needed commissioning again (a new lock, new wiring)."""
     t = locktests.newest_answers(db, [d]).get(d.id)
     if t is None or t.id != test_id or not t.got_out:
         raise problem({"code": "no_such_test", "detail": "That is not this door's newest lockdown test: try it again"}, 409)
+    last = _newest(db, [d.id]).get(d.id)
+    if not locktests.here(t, d) or t.exit_path != exit_path or (last is not None and last.voided_at is not None and t.started_at < last.voided_at):
+        raise problem({"code": "old_test", "detail": "The door was changed after that lockdown test: try it again"}, 409)
     return t
 
 
@@ -261,7 +265,7 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
     found = rules.problems(record, facts, today, site.address)
     if found:
         raise problem({"code": "incomplete", "detail": found[0], "problems": found})
-    test = _test_of(db, d, body.lockdown_test_id) if body.lockdown_test_id is not None else None
+    test = _test_of(db, d, body.lockdown_test_id, body.exit_path) if body.lockdown_test_id is not None else None
     tried = None if rules.no_way_out(body.lock_type, body.exit_path) else True
     c = Commissioning(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, door_id=d.id, controller_door=d.controller_door,
                       jurisdiction=body.jurisdiction, lock_type=body.lock_type, failure_state=body.failure_state, egress=body.egress.strip(),
