@@ -115,7 +115,8 @@ def test_a_visitor_taken_off_by_hand_is_off_the_doors(client, world, link, db, h
     if again:
         publish(client, world)
     url, admin, gone = by_hand(client, world), auth("a-admin"), host["made"][0]["pin"]
-    assert gone in pins(link, host)
+    link.store.set_applied(host["controller"], link.store.latest(host["controller"])[0], "")
+    assert gone in pins(link, host) and client.get(url, headers=admin).json()["doors"] == "current"
     if how == "remove":
         assert client.delete(url, headers=admin).status_code == 204
     elif how == "suspend":
