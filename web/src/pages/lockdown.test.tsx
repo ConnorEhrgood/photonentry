@@ -168,7 +168,7 @@ describe('trying a lockdown before the sign-off', () => {
     expect(inside.getByLabelText(TICK)).not.toBeChecked()                                             // the installer says it, not the controller
     await user.click(inside.getByRole('button', { name: 'Yes, I got out' }))
     expect(await inside.findByText('Somebody got out during a lockdown')).toBeInTheDocument()
-    expect(inside.getByLabelText(TICK)).toBeChecked()
+    await waitFor(() => expect(inside.getByLabelText(TICK)).toBeChecked())
     expect(inside.getByText('(from the test below)')).toBeInTheDocument()
     await user.click(inside.getByRole('button', { name: 'Sign and put in service' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

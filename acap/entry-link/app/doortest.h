@@ -25,6 +25,7 @@ typedef struct {
     time_t started, until, tried, ended;
     long row;                    /* the newest row of the controller's event log that was looked at */
     int released;                /* the door is out of the lockdown; the schedule link is not back yet */
+    int left;                    /* by the controller's log it left the lockdown, and nobody here released it */
     int opened_s;                /* the door was opened this many seconds after it was locked down; -1: not seen */
     pid_t helper;
 } doortest;

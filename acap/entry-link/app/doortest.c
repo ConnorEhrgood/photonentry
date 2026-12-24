@@ -314,17 +314,20 @@ const char *doortest_watch(doortest *t, vapix *v) {
     cJSON_ArrayForEach(row, cJSON_GetObjectItemCaseSensitive(out, "Event")) {
         const cJSON *n = cJSON_GetObjectItemCaseSensitive(row, "rowid");
         if (cJSON_IsNumber(n) && (long)n->valuedouble > t->row) t->row = (long)n->valuedouble;
-        int contact = 0, open = 0, ours = 0;
+        int contact = 0, is_mode = 0, open = 0, down = 0, ours = 0;
         cJSON_ArrayForEach(kv, cJSON_GetObjectItemCaseSensitive(row, "KeyValues")) {
             const char *k = text_of(kv, "Key"), *val = text_of(kv, "Value");
             contact |= strcmp(k, "topic2") == 0 && strcmp(val, "DoorPhysicalState") == 0;
+            is_mode |= strcmp(k, "topic2") == 0 && strcmp(val, "DoorMode") == 0;
             open |= strcmp(k, "State") == 0 && strcmp(val, "Open") == 0;
+            down |= strcmp(k, "State") == 0 && strcmp(val, "LockedDown") == 0;
             ours |= strcmp(k, "DoorToken") == 0 && strcmp(val, t->door) == 0;
         }
-        if (contact && open && ours && t->opened_s < 0) t->opened_s = (int)(mono_now() - t->started);
+        if (is_mode && ours) t->left = !down;                 /* in the log's order: released a moment before it opened is no way out of a lockdown */
+        if (contact && open && ours && t->opened_s < 0 && !t->left) t->opened_s = (int)(mono_now() - t->started);
     }
     cJSON_Delete(out);
-    return t->opened_s >= 0 ? "opened" : NULL;
+    return t->opened_s >= 0 ? "opened" : t->left ? "released" : NULL;
 }
 
 int doortest_recover(doortest *t, const char *state_dir) {

@@ -251,6 +251,27 @@ def test_a_test_that_the_controller_ended_says_so(world):
     clean(w)
 
 
+def test_a_door_released_a_moment_before_it_opens_is_no_way_out_of_a_lockdown(world, monkeypatch):
+    """entry-link asks for the door's mode and then for the log: what happens in between counts in the log's order."""
+    from axis_sim import server
+    w = world
+    cid = claim(w)
+    begin(w, cid)
+    real, done = server.Api.call, []
+
+    def between(api, endpoint, body):
+        out = real(api, endpoint, body)
+        if "tdc:GetDoorState" in body and out["DoorState"]["DoorMode"] == "LockedDown" and not done:
+            done.append(1)
+            w.device.door_action(DOOR2, "LockDownRelease")
+            w.device.set_physical(DOOR2, "Open")
+            w.device.set_physical(DOOR2, "Closed")
+        return out
+    monkeypatch.setattr(server.Api, "call", between)
+    until(lambda: over(w, cid), "the end in the cloud")
+    assert done and over(w, cid)[0].data["Why"] == "released" and "OpenedAfter" not in over(w, cid)[0].data
+
+
 def test_a_real_lockdown_takes_over_and_nothing_of_the_test_ends_it(world):
     w = world
     cid = claim(w)
