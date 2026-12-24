@@ -217,6 +217,34 @@ def test_nobody_buries_the_audit_trail_in_refusals(client, world, link, db, monk
     assert len(audited(db, "door.access_refused")) == 3
 
 
+# ---- a command for somebody else's controller ----
+
+
+def test_a_command_or_settings_only_for_a_controller_of_that_site(world, data, db):  # noqa: F811
+    """No route lets anybody choose the controller. Were one to forget, the link would hand the command, or the settings, to another customer's door."""
+    from app.models import Controller
+    foreign = Controller(id=uuid.uuid4(), key_id=uuid.uuid4().hex[:16], public_key=b"k" * 32, state="claimed", tenant_id=uuid.UUID(world.b), site_id=uuid.UUID(world.b1))
+    db.add(foreign)
+    db.commit()
+    a, a1, a2 = uuid.UUID(world.a), uuid.UUID(world.a1), uuid.UUID(world.a2)
+    me = world.pid("a-owner")
+
+    def command(controller, tenant=a, site=a1):
+        return insert(LinkCommand).values(id=uuid.uuid4().hex[:20], tenant_id=tenant, site_id=site, controller_id=controller, kind="access", door="door1",
+                                          actor_person_id=me, expires_at=NOW + timedelta(seconds=15))
+
+    def settings(controller, tenant=a, site=a1):
+        return insert(SettingsVersion).values(controller_id=controller, version=1, tenant_id=tenant, site_id=site, document={}, created_by=me)
+
+    for row in (command, settings):
+        with as_person(me) as s:
+            s.execute(row(data["main"][0]))
+            s.commit()
+        for wrong in (row(foreign.id), row(data["annex"][0]), row(data["annex"][0], site=a2, tenant=uuid.UUID(world.b))):
+            with as_person(me) as s, pytest.raises((ProgrammingError, DBAPIError)):
+                s.execute(wrong)
+
+
 # ---- the installer test switch: how it is today (a question for Connor) ----
 
 
