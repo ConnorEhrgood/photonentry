@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent as KeyboardEventOf, type MouseEvent as MouseEventOf, type ReactNode } from 'react'
 
-const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, iframe, [tabindex]:not([tabindex="-1"])'
 
-/** What every dialog does: keyboard and screen-reader users land in it when it opens and go back to what they were on when it closes; Tab goes round inside it, never to the page
- *  behind; Escape closes it. A tap beside it closes it too, until something has been typed or chosen in it: a slip of the thumb must not throw a half-filled form away. */
+/** The behavior every dialog has: it takes the focus when it opens and gives it back when it closes, Tab stays inside it, Escape closes it (only the one on
+ * top, if two are open), and a click beside it closes it too, unless something in it was typed or changed: that click would throw it away. */
 function useDialog(onClose: () => void) {
   const dialog = useRef<HTMLDivElement>(null)
   const touched = useRef(false)
@@ -13,18 +13,25 @@ function useDialog(onClose: () => void) {
     return () => before?.focus?.()
   }, [])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const onTop = () => [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) === dialog.current
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && onTop()) onClose() }
+    // A button that had the focus and is gone ("Delete" became "Yes, delete") leaves the browser to go on from its place, which can be out of the dialog
+    // when it was the last thing in it: then the focus comes back in.
+    const onFocus = (e: FocusEvent) => {
+      if (!dialog.current || !onTop() || dialog.current.contains(e.target as Node)) return
+      (dialog.current.querySelector<HTMLElement>(FOCUSABLE) ?? dialog.current).focus()
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('focusin', onFocus)
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('focusin', onFocus) }
   }, [onClose])
   const onKeyDown = (e: KeyboardEventOf<HTMLDivElement>) => {
     if (e.key !== 'Tab' || !dialog.current) return
     const all = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
-    const at = document.activeElement
     const first = all[0], last = all[all.length - 1]
+    const at = document.activeElement
     if (e.shiftKey ? at === first || at === dialog.current : at === last) { e.preventDefault(); (e.shiftKey ? last : first).focus() }
   }
-  // Nothing is needed when the focused button goes away ("Remove" becomes "Yes"): the browser goes on from that place, inside the dialog.
   return {
     backdrop: { onMouseDown: (e: MouseEventOf<HTMLDivElement>) => { if (e.target === e.currentTarget && !touched.current) onClose() } },
     box: { ref: dialog, tabIndex: -1, role: 'dialog', 'aria-modal': true, onKeyDown, onInput: () => { touched.current = true } },

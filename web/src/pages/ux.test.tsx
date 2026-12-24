@@ -276,6 +276,16 @@ describe('a dialog', () => {
     await user.tab({ shift: true })
     expect(screen.getByRole('button', { name: 'Last' })).toHaveFocus()
   })
+  it('fetches back a focus that landed on the page behind, and Escape closes only the dialog on top', async () => {
+    const user = userEvent.setup()
+    const lower = vi.fn(), upper = vi.fn()
+    renderApp(<><button>Behind</button><Modal title="Lower" onClose={lower}><input aria-label="One" /></Modal><Modal title="Upper" onClose={upper}><input aria-label="Two" /></Modal></>, { bare: true, routes: {} })
+    act(() => screen.getByRole('button', { name: 'Behind' }).focus())
+    expect(screen.getByRole('dialog', { name: 'Upper' })).toContainElement(document.activeElement as HTMLElement)
+    await user.keyboard('{Escape}')
+    expect(upper).toHaveBeenCalledTimes(1)
+    expect(lower).not.toHaveBeenCalled()
+  })
   it('a click beside it closes it, but not once something was typed', async () => {
     const user = userEvent.setup()
     const onClose = show()
