@@ -63,7 +63,7 @@ def test_the_demo_from_claim_to_a_live_intercom_unlock(api, tmp_path: Path):
         http = httpx.Client(base_url=api, timeout=10)
 
         def events(site):
-            return http.get(f"/tenants/{demo.ORG}/sites/{site}/events", headers=owner, params={"limit": 500}).json()
+            return http.get(f"/tenants/{demo.ORG}/sites/{site}/events", headers=owner, params={"limit": 1000}).json()
 
         def history_in():
             with SystemSession() as db:
