@@ -21,7 +21,7 @@ from app import commissioning as rules
 from app import locktests, mail
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require, require_somewhere, tenant_ctx
-from app.models import Commissioning, Door, License, LockdownTest, PendingRepublish, Site, SitePublication, Tenant, utcnow
+from app.models import Commissioning, Door, License, Lockdown, LockdownTest, PendingRepublish, Site, SitePublication, Tenant, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.routes.tenants import PARTNER_LABEL
 
@@ -290,7 +290,8 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
 
 @router.post("/sites/{site_id}/doors/{door_id}/commissioning/void")
 def void(site_id: uuid.UUID, door_id: uuid.UUID, body: VoidIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """The door needs commissioning again (new lock, rewired, a failed test), with the reason. The record itself stays."""
+    """The door needs commissioning again (new lock, rewired, a failed test), with the reason. The record itself stays. `locked_down`: a lockdown holds the
+    door now, and with its sign-off gone nothing says any more that people can leave through it. Whoever took it back decides about that at once."""
     site = site_of(db, ctx, site_id, MANAGE)
     d = _door(db, site, door_id)
     c = _newest(db, [d.id]).get(d.id)
@@ -301,5 +302,6 @@ def void(site_id: uuid.UUID, door_id: uuid.UUID, body: VoidIn, ctx: Ctx = Depend
         raise problem({"code": "invalid", "detail": "Say why"})
     c.voided_at, c.voided_by_label, c.void_reason = utcnow(), _signer(ctx.who.label, ctx.source)[:200], reason
     log(db, ctx, "door.commission_void", site_id=site.id, target_type="door", target_id=d.id, record=str(c.id), reason=reason)
+    held = any(str(d.id) in lk.door_ids for lk in db.execute(select(Lockdown).where(Lockdown.site_id == site.id, Lockdown.ended_at.is_(None))).scalars())
     db.commit()
-    return {**door_status(d, c), **_flow(ctx, site)}
+    return {**door_status(d, c), "locked_down": held, **_flow(ctx, site)}

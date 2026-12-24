@@ -40,10 +40,13 @@ export function RecordDialog({ base, d, choices, canVoid, onClose, onChanged }: 
   const history = useLoad(() => api.get<CommissioningRecord[]>(`${base}/doors/${d.door_id}/commissioning`), [api, base, d.door_id])
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [held, setHeld] = useState(false)
   const r = d.record
   return (
     <Modal title={`${d.door}: commissioning`} onClose={onClose} wide>
       <p><CommissioningBadge d={d} /></p>
+      {held && <p className="ph-banner ph-banner-error" role="alert"><strong>{d.door} is locked down right now.</strong> Without a sign-off nobody knows whether people can leave through it. If in doubt,
+        release it from the lockdown: close this, and press “Release {d.door}”.</p>}
       {r && (
         <dl className="pe-setup pe-record">
           <dt>Signed</dt><dd>{day(r.signed_at)} by {r.signed_by}{r.voided_at ? ` · no longer in force (${r.void_reason})` : ''}</dd>
@@ -67,13 +70,13 @@ export function RecordDialog({ base, d, choices, canVoid, onClose, onChanged }: 
           <LockdownTestSection base={`${base}/doors/${d.door_id}/lockdown-test`} door={d.door} exitPath={r.exit_path} />
         </details>
       )}
-      {canVoid && d.in_service && (
+      {canVoid && d.in_service && !held && (
         <div className="pe-row">
           <div className="ph-field"><label htmlFor="void-reason">Needs commissioning again because</label>
             <input id="void-reason" className="ph-input" maxLength={200} placeholder="For example: new lock fitted" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
           <div className="ph-field pe-end">
             <ConfirmButton label="Needs commissioning again" confirm="Take it out of service?" disabled={!reason.trim()}
-              onConfirm={async () => { setError(null); try { await api.post(`${base}/doors/${d.door_id}/commissioning/void`, { reason }); await onChanged(); onClose() } catch (e) { setError(message(e)) } }} />
+              onConfirm={async () => { setError(null); try { const x = await api.post<{ locked_down?: boolean }>(`${base}/doors/${d.door_id}/commissioning/void`, { reason }); await onChanged(); if (x?.locked_down) setHeld(true); else onClose() } catch (e) { setError(message(e)) } }} />
           </div>
         </div>
       )}

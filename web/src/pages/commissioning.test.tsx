@@ -124,6 +124,19 @@ describe('commissioning', () => {
     expect(calls.find((c) => c.path.endsWith('/void'))?.body).toEqual({ reason: 'New lock fitted' })
   })
 
+  it('taken back while the door is locked down: the page says so, and stays', async () => {
+    const user = userEvent.setup()
+    const d = { door_id: 'd1', door: 'Main entrance', in_service: true, why: '' as const, record: RECORD }
+    app('/doors', { [`GET ${S}/commissioning`]: site(d), [`GET ${S}/doors/d1/commissioning`]: [RECORD], [`POST ${S}/doors/d1/commissioning/void`]: { ...d, in_service: false, why: 'voided', locked_down: true } })
+    await user.click(await screen.findByRole('button', { name: 'Main entrance: commissioning record' }))
+    const dialog = screen.getByRole('dialog', { name: 'Main entrance: commissioning' })
+    await user.type(within(dialog).getByLabelText('Needs commissioning again because'), 'The lever sticks')
+    await user.click(within(dialog).getByRole('button', { name: 'Needs commissioning again' }))
+    await user.click(within(screen.getByRole('group', { name: /out of service/ })).getByRole('button', { name: 'Yes' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Main entrance is locked down right now.')
+    expect(within(dialog).queryByLabelText('Needs commissioning again because')).not.toBeInTheDocument()
+  })
+
   it('an operator sees the state but cannot sign', async () => {
     app('/doors', { [`GET ${S}/commissioning`]: site({ door_id: 'd1', door: 'Main entrance', in_service: false, why: 'moved', record: RECORD }),
       [`GET ${S}/doors/d1/commissioning`]: [RECORD] }, meWith(OPERATOR))

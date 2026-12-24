@@ -442,6 +442,15 @@ def test_one_door_is_released_and_put_back_while_the_lockdown_goes_on(client, wo
     assert len(end(client, world).json()["commands"]) == 2
 
 
+def test_a_sign_off_taken_back_during_a_lockdown_says_that_the_door_is_locked_down(client, world, link):
+    """Nobody says any more that people can leave there: the page tells whoever took it back, who can release the door."""
+    ids = setup_site(client, world, link)
+    void = lambda door: client.post(f"/tenants/{world.a}/sites/{world.a1}/doors/{ids[door]}/commissioning/void", headers=auth("a-admin"),  # noqa: E731
+                                    json={"reason": "The lever sticks"}).json()["locked_down"]
+    lock(client, world, door_ids=[ids["side"]])
+    assert (void("front"), void("side")) == (False, True)
+
+
 def test_a_refused_release_is_in_the_audit_trail(client, world, link, db):
     ids = setup_site(client, world, link)
     release(client, world, ids["side"])
