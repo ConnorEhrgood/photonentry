@@ -94,23 +94,30 @@ def _plant_ref_at_a2(client, world, link):
     client.put(f"/tenants/{world.a}/cardholders/{holder['id']}/groups", headers=auth("a-owner"), json={"group_ids": [ids["staff"]]})
 
 
-def test_a_card_or_pin_of_another_site_is_one_counted_answer_with_its_line(client, world, link, db):
-    """The check alone and the real import say the same: one line, nothing after it, no name and no site; and it counts."""
+PIN_TAKEN = ("A PIN in this file already belongs to someone at a site you cannot see, and we do not say which. Leave the pin column empty, and give each person a "
+             "PIN on their own page (Suggest one)")
+
+
+def test_a_card_or_pin_of_another_site_is_one_counted_answer(client, world, link, db):
+    """The check alone and the real import say the same, and it counts. A card: its line, nothing after it, no name and no site. A PIN: not even the line,
+    or a file of guesses would hand out ten a day that open the other building."""
     _plant_pin_at_a2(client, world, link)
     holder = client.post(f"/tenants/{world.a}/cardholders", headers=auth("a-owner"), json={"name": "Second"}).json()
     r = client.post(f"/tenants/{world.a}/cardholders/{holder['id']}/credentials", headers=auth("a-owner"),
                     json={"kind": "card", "card": {"format": "h10301", "facility": 7, "number": 10213}})
     assert r.status_code == 201
-    rows = {"pin": "name,pin\nAda,559123\nMallory,482190\nEve,482190\n",
+    rows = {"pin": "name,pin\nAda,559123\n,1\nMallory,482190\nEve,482190\n",               # a line with problems before it would tell where it is, too
             "card": "name,card_facility,card_number\nAda,7,1\nMallory,7,10213\nEve,7,10213\n"}
     for n, (kind, csv) in enumerate(rows.items()):
         for dry_run in (True, False):
             r = send(client, world, csv, dry_run=dry_run)
-            what = "PIN" if kind == "pin" else "card"
             assert r.status_code == 422 and r.json()["detail"]["problems"] == [
-                f"line 3: that {what} already belongs to someone; nothing after this line was checked"]
+                PIN_TAKEN if kind == "pin" else "line 3: that card already belongs to someone; nothing after this line was checked"]
         assert len(clashes(db)) == hits(world) == 2 * (n + 1) and clashes(db)[-1].detail["kind"] == kind
     assert people(client, world) == ["Annex Only", "Second"]                     # all or nothing
+    # Whoever sees that person is told the line, as ever.
+    r = send(client, world, "name,pin\nAda,559123\nMallory,482190\n", who="a-owner", dry_run=True)
+    assert r.json()["detail"]["problems"] == ["line 3: that PIN already belongs to someone; nothing after this line was checked"]
 
 
 def test_a_reference_of_another_site_names_its_line_and_costs_no_tries(client, world, link, db):
@@ -131,7 +138,7 @@ def test_somebody_given_it_by_hand_while_the_import_runs(client, world, link, db
     owner = auth("a-owner")
     holder = next(h for h in client.get(f"/tenants/{world.a}/cardholders", headers=owner).json() if h["name"] == "Annex Only")
     client.patch(f"/tenants/{world.a}/cardholders/{holder['id']}", headers=owner, json={"ref": "EMP-42"})
-    monkeypatch.setattr(route, "_taken", lambda ctx, issue: (set(), set()))
+    monkeypatch.setattr(route, "_taken", lambda db, ctx, issue: (set(), set(), set()))
     r = send(client, world, csv)
     assert r.status_code == 409 and r.json()["detail"]["code"] == code
     assert len(clashes(db)) == hits(world) == counted and people(client, world) == ["Annex Only"]

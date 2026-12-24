@@ -16,7 +16,7 @@ import re
 import uuid
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
-from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple
+from typing import AbstractSet, Any, Dict, Iterator, List, Literal, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -442,19 +442,21 @@ def _first_line(reader: csv.DictReader) -> List[str]:
         raise problem({"code": "bad_file", "detail": f"This is not a CSV file: {e}"})
 
 
-def _taken(ctx: Ctx, issue: bool) -> Tuple[Set[str], Set[str]]:
-    """The references and the cards and PINs that somebody in the organization has, also people this admin cannot see (at another site). Read under
-    row-level security these were missing: the import then broke at the insert, uncounted, and that alone said that somebody has them."""
+def _taken(db: Session, ctx: Ctx, issue: bool) -> Tuple[Set[str], Set[str], Set[str]]:
+    """The references and the cards and PINs that somebody in the organization has, also people this admin cannot see (at another site); and which of the
+    cards and PINs are those people's. Read under row-level security they were missing: the import then broke at the insert, uncounted, and that alone
+    said that somebody has them."""
+    seen = set(db.execute(select(Credential.fingerprint).where(Credential.tenant_id == ctx.tenant_id)).scalars()) if issue else set()
     with SystemSession() as s:
         refs = set(s.execute(select(Cardholder.ref).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.ref.is_not(None))).scalars())
         prints = set(s.execute(select(Credential.fingerprint).where(Credential.tenant_id == ctx.tenant_id)).scalars()) if issue else set()
-    return refs, prints
+    return refs, prints, prints - seen
 
 
 def _import(db: Session, ctx: Ctx, site: Site, reader: csv.DictReader, issue: bool, dry_run: bool) -> Dict[str, Any]:
     groups = {g.name.lower(): g for g in db.execute(select(AccessGroup).where(AccessGroup.site_id == site.id)).scalars()}
     existing = {h.ref: h for h in db.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.ref.is_not(None))).scalars()}
-    known_refs, known_prints = _taken(ctx, issue)
+    known_refs, known_prints, hidden_prints = _taken(db, ctx, issue)
     plan: List[Dict[str, Any]] = []
     errors: List[str] = []
     seen_refs, seen_prints = set(), set()
@@ -463,13 +465,16 @@ def _import(db: Session, ctx: Ctx, site: Site, reader: csv.DictReader, issue: bo
             if line - 1 > MAX_IMPORT_ROWS:
                 raise problem({"code": "too_many_rows", "detail": f"At most {MAX_IMPORT_ROWS} rows per import"})
             try:
-                planned = _plan_row(_cells(raw), groups, existing, issue, known_refs, known_prints, seen_refs, seen_prints)
+                planned = _plan_row(_cells(raw), groups, existing, issue, known_refs, known_prints, seen_refs, seen_prints, hidden_prints)
                 if planned["holder"] is not None:
                     _may_update(db, ctx, planned["holder"], bool(planned["credentials"]))
                 plan.append(planned)
             except Taken as e:
                 # Stop at the first card, PIN or reference that somebody holds: each such answer says that it is in use (ENT-A-3).
-                detail = {"code": "invalid_rows", "problems": errors + [f"line {line}: {e}; nothing after this line was checked"]}
+                # Not the line, and not the problems before it, when it is the PIN of somebody this admin cannot see: whoever knows a PIN opens that door.
+                # A file of 5,000 guesses would else name one that opens another building, ten times a day.
+                problems = [str(e)] if e.secret else errors + [f"line {line}: {e}; nothing after this line was checked"]
+                detail = {"code": "invalid_rows", "problems": problems}
                 raise problem(detail) if e.kind == "ref" else _clash(db, ctx, None, e.kind, f"import line {line}", detail, 422)
             except ValueError as e:
                 errors.append(f"line {line}: {e}")
@@ -527,10 +532,10 @@ def _cells(raw: Dict[Optional[str], Any]) -> Dict[str, str]:
 
 
 class Taken(ValueError):
-    """A card, PIN or reference (`kind`) of the file that someone in the organization already holds."""
-    def __init__(self, kind: str, message: str) -> None:
+    """A card, PIN or reference (`kind`) of the file that someone in the organization already holds. `secret`: which one is not said."""
+    def __init__(self, kind: str, message: str, secret: bool = False) -> None:
         super().__init__(message)
-        self.kind = kind
+        self.kind, self.secret = kind, secret
 
 
 def _may_update(db: Session, ctx: Ctx, h: Cardholder, credentials: bool) -> None:
@@ -541,7 +546,7 @@ def _may_update(db: Session, ctx: Ctx, h: Cardholder, credentials: bool) -> None
 
 
 def _plan_row(row: Dict[str, str], groups: Dict[str, AccessGroup], existing: Dict[str, Cardholder], issue: bool, known_refs: set,
-              known_prints: set, seen_refs: set, seen_prints: set) -> Dict[str, Any]:
+              known_prints: set, seen_refs: set, seen_prints: set, hidden_prints: AbstractSet[str] = frozenset()) -> Dict[str, Any]:
     name = row.get("name", "")
     if not name or len(name) > 128:
         raise ValueError("a name is required (at most 128 characters)")
@@ -573,6 +578,9 @@ def _plan_row(row: Dict[str, str], groups: Dict[str, AccessGroup], existing: Dic
         what = "card" if c.kind == "card" else "PIN"
         if fp in seen_prints:
             raise ValueError(f"that {what} is on another line of this file")
+        if fp in hidden_prints and c.kind == "pin":
+            raise Taken("pin", "A PIN in this file already belongs to someone at a site you cannot see, and we do not say which. Leave the pin column empty, and "
+                               "give each person a PIN on their own page (Suggest one)", secret=True)
         if fp in known_prints:
             raise Taken(c.kind, f"that {what} already belongs to someone")
         seen_prints.add(fp)

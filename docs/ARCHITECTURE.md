@@ -585,7 +585,8 @@ directory organization ── site ─< door ─< reader ; door >── controll
   the app, or their role in it, leaves their passes standing; the front desk can end each.
 - **What an admin of one site learns about the others:** a card, PIN, employee number or person that is already somebody's is refused in the whole
   organization, by hand and in the bulk import, without a name or a site. For cards and PINs that is 10 answers a day for each person, and each is in
-  the audit trail.
+  the audit trail. The import does not say **which line** has the PIN of somebody at a site that the admin cannot see: one file of 5,000 guesses would
+  name a PIN that opens the other building. (A card's line is named: card numbers mostly run in order, so the answer tells little that a guess does not.)
 - **Bulk import:** CSV or paste; one at a time in an organization; HR or identity-provider sync (SCIM) later.
 
 | Role | Limitable to sites | Can |
