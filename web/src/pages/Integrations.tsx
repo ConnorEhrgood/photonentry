@@ -122,7 +122,7 @@ export function ConsoleSettingsPage() {
         <p>Address: <code className="pe-code">{config.apiUrl}/integrations/console/v1/doors</code></p>
         <div className="pe-row">
           <div className="ph-field"><label htmlFor="feed-name">Name</label><input id="feed-name" className="ph-input" value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <div className="ph-field"><label htmlFor="feed-tenant">PhotonConsole tenant id (optional)</label>
+          <div className="ph-field"><label htmlFor="feed-tenant">PhotonConsole organization ID (optional)</label>
             <input id="feed-tenant" className="ph-input" value={consoleTenant} onChange={(e) => setConsoleTenant(e.target.value)} /></div>
         </div>
         {made && <div className="ph-banner ph-banner-ok" role="status"><p>Copy the token now: it is not shown again.</p><code className="pe-code pe-secret">{made}</code></div>}

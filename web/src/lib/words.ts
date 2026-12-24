@@ -16,8 +16,16 @@ export function days(list: string[]): string {
   return runs.map((r) => (r.length > 2 ? `${DAY_NAMES[r[0]]}–${DAY_NAMES[r[r.length - 1]]}` : r.map((d) => DAY_NAMES[d]).join(', '))).join(', ')
 }
 
+/** "08:00" as people here read it: "8:00 AM". "24:00" is the end of the day. */
+export function clock(t: string): string {
+  const [h, m] = t.split(':').map(Number)
+  if (t === '24:00' || t === '00:00') return 'midnight'
+  if (t === '12:00') return 'noon'
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
 export function windows(ws: Window[]): string {
-  return ws.map((w) => `${days(w.days)} ${w.start}–${w.end}`).join('; ')
+  return ws.map((w) => (w.start === '00:00' && w.end === '24:00' ? `${days(w.days)}, all day` : `${days(w.days)} ${clock(w.start)} – ${clock(w.end)}`)).join('; ')
 }
 
 const REASONS: Record<string, string> = {
@@ -48,4 +56,26 @@ export function describe(e: DoorEvent): { text: string; tone: 'ok' | 'info' | 'w
   if (t === 'Door/State/DoorMode') return { text: `Door ${({ Locked: 'locked', Unlocked: 'unlocked', Accessed: 'unlocked for access', LockedDown: 'locked down', LockedOpen: 'held open', Blocked: 'blocked' } as Record<string, string>)[e.state ?? ''] ?? (e.state ?? '').toLowerCase()}`, tone: e.state === 'LockedDown' ? 'warning' : 'info' }
   if (t === 'Door/State/DoorWarning') return { text: 'Door open too long soon', tone: 'warning' }
   return { text: t.split('/').slice(-2).join(' '), tone: 'info' }
+}
+
+const THINGS: Record<string, string> = { cardholder: 'person', credential: 'card or PIN', console_token: 'PhotonConsole key', group: 'access group', guard: 'PhotonGuard connection',
+  vox: 'PhotonVox connection', pass: 'visitor’s pass', holidays: 'holidays' }
+const DID: Record<string, string> = { add: 'Added', change: 'Changed', remove: 'Removed', rename: 'Renamed', replace: 'Replaced', issue: 'Made', revoke: 'Revoked', connect: 'Made', disconnect: 'Removed',
+  pause: 'Paused', resume: 'Resumed', claim: 'Added', suspend: 'Suspended', disable: 'Took out of service', enable: 'Put back in service' }
+const WHOLE: Record<string, string> = {
+  'cardholder.groups': 'Changed a person’s access groups', 'cardholder.import': 'Imported people', 'cardholder.import_check': 'Checked a list of people to import',
+  'cardholder.keep': 'Kept a person’s cards working', 'cardholder.access_lost': 'A person lost their access to the app', 'credential.clash': 'Tried a PIN or card somebody else has',
+  'credential.issue': 'Gave a person a card or PIN', 'door.commission': 'Signed off a door', 'door.commission_void': 'Took back a door’s sign-off', 'door.open_own': 'Opened a door from My doors',
+  'door.access': 'Opened a door from the app', 'door.lock': 'Locked a door from the app', 'door.unlock': 'Unlocked a door from the app', 'events.export': 'Exported events',
+  'intercom.rotate': 'Changed an intercom’s passwords', 'intercom.setup_view': 'Looked at an intercom’s setup values', 'site.lockdown': 'Started a lockdown', 'site.lockdown_add': 'Locked down more doors',
+  'site.lockdown_end': 'Ended a lockdown', 'site.publish': 'Published to the doors', 'site.template': 'Set up a site from a template',
+}
+
+/** An audit entry in words: "Changed a schedule", never "schedule.change". One we have no words for (a newer API) is still said, plainly. */
+export function did(action: string): string {
+  if (WHOLE[action]) return WHOLE[action]
+  const [thing, verb = ''] = action.split('.')
+  const what = THINGS[thing] ?? thing.replace(/_/g, ' ')
+  if (!DID[verb]) return `${what[0].toUpperCase()}${what.slice(1)}: ${verb.replace(/_/g, ' ')}`
+  return `${DID[verb]} ${what === 'holidays' ? 'the holidays' : /^[aeiou]/.test(what) ? `an ${what}` : `a ${what}`}`
 }

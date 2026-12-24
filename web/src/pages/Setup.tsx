@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom'
 import type { Applied, Controller, Door, Published, Site, SiteTemplate } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
-import { SitePicker, useSite, useSites } from '../components/sites'
-import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
+import { NoSites, SitePicker, useSite, useSites } from '../components/sites'
+import { count, ErrorText, LoadFailed, Loading, PageHeader, StatusBadge } from '../components/ui'
 import { useLoad } from '../lib/useLoad'
 import { windows } from '../lib/words'
 
@@ -17,9 +17,9 @@ export function SetupPage() {
   const sites = useSites()
   const [site, pick] = useSite(sites.data)
   const [step, setStep] = useState(0)
-  if (sites.error) return <ErrorText>{sites.error}</ErrorText>
+  if (sites.error) return <LoadFailed title="Set up a site" error={sites.error} retry={() => void sites.reload()} />
   if (!sites.data) return <Loading what="sites" />
-  if (!site) return <><PageHeader title="Set up a site" /><div className="ph-empty"><p>This organization has no sites yet. Add one in <a href="/">Manage organization</a>.</p></div></>
+  if (!site) return <NoSites title="Set up a site" />
   return (
     <>
       <PageHeader title="Set up a site"><SitePicker sites={sites.data} site={site} onPick={(id) => { pick(id); setStep(0) }} /></PageHeader>
@@ -80,13 +80,13 @@ function ClaimStep({ site, controllers, reload, next }: { site: Site; controller
   return (
     <section className="ph-card" aria-labelledby="claim-h">
       <h2 id="claim-h">Controllers at {site.name}</h2>
-      <p className="ph-hint">Each door controller shows a claim code once it is online. Enter it here to add the controller to this site.</p>
+      <p className="ph-hint">A door controller is the device in the wiring closet that the locks and card readers are connected to. Once it is online it has a claim code: open the controller’s own web page, then Apps, PhotonEntry Link, App log. Enter the code here to add the controller to this site.</p>
       {controllers.length > 0 && (
         <ul className="pe-plain">
           {controllers.map((c) => (
             <li key={c.id} className={`ph-edge ph-edge-${c.inventory ? 'ok' : 'info'} pe-item`}>
               <strong>{c.name || c.device.model || 'Controller'}</strong>{' '}
-              {c.inventory ? <StatusBadge tone="ok">{c.inventory.doors.length} doors reported</StatusBadge> : <StatusBadge tone="info">Waiting for its doors</StatusBadge>}
+              {c.inventory ? <StatusBadge tone="ok">{count(c.inventory.doors.length, 'door')} reported</StatusBadge> : <StatusBadge tone="info">Waiting for its doors</StatusBadge>}
               <span className="ph-hint"> {c.device.model} {c.device.serial}</span>
             </li>
           ))}
@@ -156,14 +156,22 @@ function TemplateStep({ chosen, options, onChoose, setOptions, back, next }: {
 }
 
 /** 3. Each of the template's doors is one of the controllers' doors (or, if it is optional, not at this site). */
-function DoorsStep({ site, template, options, controllers, back, done }: {
-  site: Site; template: SiteTemplate; options: Record<string, boolean>; controllers: Controller[]; back: () => void; done: (a: Applied) => void
-}) {
+interface DoorsStepProps { site: Site; template: SiteTemplate; options: Record<string, boolean>; controllers: Controller[]; back: () => void; done: (a: Applied) => void }
+
+/** The site's doors are read first: a door that is already set up must never be the one suggested. */
+function DoorsStep(props: DoorsStepProps) {
   const { api } = useAuth()
   const { current } = useTenant()
+  const existing = useLoad(() => api.get<Door[]>(`/tenants/${current!.id}/sites/${props.site.id}/doors`), [api, current?.id, props.site.id])
+  if (existing.error) return <><ErrorText>{existing.error}</ErrorText><button className="ph-btn ph-btn-secondary" onClick={() => void existing.reload()}>Try again</button></>
+  return existing.data ? <DoorsForm {...props} existing={existing.data} /> : <Loading what="doors" />
+}
+
+function DoorsForm({ site, template, options, controllers, back, done, existing }: DoorsStepProps & { existing: Door[] }) {
+  const { api } = useAuth()
+  const { current, path } = useTenant()
   const t = current!.id
-  const existing = useLoad(() => api.get<Door[]>(`/tenants/${t}/sites/${site.id}/doors`), [api, t, site.id])
-  const taken = useMemo(() => new Set((existing.data ?? []).map((d) => `${d.controller_id}|${d.controller_door}`)), [existing.data])
+  const taken = useMemo(() => new Set(existing.map((d) => `${d.controller_id}|${d.controller_door}`)), [existing])
   const choices = controllers.flatMap((c) => (c.inventory?.doors ?? []).map((d) => ({
     value: `${c.id}|${d.token}`, label: `${c.name || c.device.model || 'Controller'} · ${d.name || d.token}`,
   }))).filter((o) => !taken.has(o.value))
@@ -197,7 +205,6 @@ function DoorsStep({ site, template, options, controllers, back, done }: {
       setBusy(false)
     }
   }
-  if (!existing.data) return <Loading what="doors" />
   return (
     <section className="ph-card" aria-labelledby="doors-h">
       <h2 id="doors-h">Which door is which</h2>
@@ -223,7 +230,8 @@ function DoorsStep({ site, template, options, controllers, back, done }: {
           </div>
         ))}
       </div>
-      {choices.length === 0 && <p className="ph-banner ph-banner-warning">Every door of these controllers is already a door at this site.</p>}
+      {choices.length === 0 && <p className="ph-banner ph-banner-warning">Every door of these controllers is already a door at this site. For more doors, go back to step 1 and add another controller. To change who can open the doors you have, go to{' '}
+        <Link to={path(`/access?site=${site.id}`)}>Access</Link>.</p>}
       {twice && <ErrorText>One controller door is chosen twice.</ErrorText>}
       <ErrorText>{error}</ErrorText>
       <div className="ph-actions">
@@ -262,7 +270,7 @@ function PeopleStep({ site, template, back, next, applied }: { site: Site; templ
   return (
     <section className="ph-card" aria-labelledby="people-h">
       <h2 id="people-h">People</h2>
-      {applied && <p className="ph-banner ph-banner-ok" role="status">Created {Object.keys(applied.doors).length} doors, {Object.keys(applied.schedules).length} schedules and {Object.keys(applied.groups).length} access groups{applied.holidays_added ? `, and ${applied.holidays_added} holidays` : ''}.</p>}
+      {applied && <p className="ph-banner ph-banner-ok" role="status">Created {count(Object.keys(applied.doors).length, 'door')}, {count(Object.keys(applied.schedules).length, 'schedule')} and {count(Object.keys(applied.groups).length, 'access group')}{applied.holidays_added ? `, and ${count(applied.holidays_added, 'holiday')}` : ''}.</p>}
       <p className="ph-hint">Paste rows from a spreadsheet: a name on each row, a card number or a PIN, and the groups they belong to
         {template ? <> ({template.groups.map((g) => g.name).join(', ')})</> : null}. Nothing is written until the check passes.</p>
       <textarea aria-label="Cardholders as CSV" className="ph-input pe-paste" placeholder={SAMPLE} value={csv} onChange={(e) => { setCsv(e.target.value); setChecked(null); setImported(false) }} />

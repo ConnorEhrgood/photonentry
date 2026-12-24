@@ -152,8 +152,8 @@ export function IntercomDialog({ base, doors, intercom, onClose, onSaved }: {
           </>
         )}
       </fieldset>
-      <label className="ph-check"><input type="checkbox" checked={ownNetwork} onChange={(e) => setOwnNetwork(e.target.checked)} /> It is on a network of its own
-        <span className="ph-hint"> (a VLAN that reaches only the door’s controller, PhotonVox, PhotonEntry’s setup address and a time server: what opens the door crosses that network unencrypted)</span></label>
+      <label className="ph-check"><input type="checkbox" checked={ownNetwork} onChange={(e) => setOwnNetwork(e.target.checked)} />
+        <span>It is on a network of its own <span className="ph-hint">(a VLAN that reaches only the door’s controller, PhotonVox, PhotonEntry’s setup address and a time server: what opens the door crosses that network unencrypted)</span></span></label>
       <details>
         <summary>Advanced</summary>
         <div className="ph-field"><label htmlFor="ic-relay">Controller address for unlocking (address:port)</label>
@@ -169,7 +169,7 @@ export function IntercomDialog({ base, doors, intercom, onClose, onSaved }: {
   )
 }
 
-/** What the installer types into the intercom once. Seeing it is recorded in the audit trail. */
+/** What the installer types into the intercom once. Seeing it is recorded in the audit log. */
 export function SetupDialog({ base, intercom, onClose, onChanged }: { base: string; intercom: Intercom; onClose: () => void; onChanged?: () => Promise<void> }) {
   const { api } = useAuth()
   const [now, setNow] = useState(intercom)

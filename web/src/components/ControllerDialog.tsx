@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Controller, Door } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useLoad } from '../lib/useLoad'
-import { ConfirmButton, ErrorText, Modal } from './ui'
+import { ConfirmButton, count, ErrorText, Modal } from './ui'
 
 /** Taking a controller out of service, saying that one is wiped, and replacing one (audit ENT-5). A controller decides alone, so one that is only cut
  *  off goes on opening its doors for the cards it has: the words here say what each step does to the doors. */
@@ -85,7 +85,7 @@ function Replace({ tenant, old, others, onCancel, onDone }: { tenant: string; ol
           <select id={`r-${d.id}`} className="ph-input" value={map[d.id] ?? ''} onChange={(e) => setMap({ ...map, [d.id]: e.target.value })}><option value="">Choose…</option>
             {free.map((x) => <option key={x.token} value={x.token}>{x.name || x.token}</option>)}</select></div>
       ))}
-      {free.length < mine.length && doors.data && <p className="ph-error" role="alert">The new controller has {free.length} free door(s) for {mine.length}.</p>}
+      {free.length < mine.length && doors.data && <p className="ph-error" role="alert">The new controller has {count(free.length, 'free door')} for {mine.length}.</p>}
       <label className="ph-check"><input type="checkbox" checked={wiped} onChange={(e) => setWiped(e.target.checked)} /> The old one was reset to factory settings or destroyed</label>
       {!wiped && <p className="ph-hint">Otherwise it still opens doors for its cards until it confirms that they are gone.</p>}
       <ErrorText>{doors.error ?? error}</ErrorText>

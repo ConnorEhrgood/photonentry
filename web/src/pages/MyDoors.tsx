@@ -26,8 +26,8 @@ export function MyDoorsPage() {
     <>
       <PageHeader title="My doors" />
       {!mine.data.linked ? (
-        <div className="ph-empty"><p>Your PhotonID account isn’t linked to a cardholder at {current!.name} yet.</p>
-          <p className="ph-hint">Ask whoever manages access there to link it (or to add you with this email address).</p></div>
+        <div className="ph-empty"><p>Nobody at {current!.name} has connected your account to your card or PIN yet, so there are no doors to show.</p>
+          <p className="ph-hint">Ask whoever gives out cards and PINs there to add your email address to your name under People. Your doors then show up here.</p></div>
       ) : mine.data.doors.length === 0 ? (
         <div className="ph-empty"><p>No doors yet: your access doesn’t include any door here.</p></div>
       ) : [...bySite.entries()].map(([site, doors]) => (

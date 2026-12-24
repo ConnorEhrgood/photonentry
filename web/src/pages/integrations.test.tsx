@@ -58,7 +58,7 @@ describe('PhotonConsole settings', () => {
       [`DELETE ${T}/integrations/console/tokens/k0`]: () => { tokens = tokens.filter((t) => t.id !== 'k0'); return null },
     })
     expect(await screen.findByText('Old')).toBeInTheDocument()
-    await user.type(screen.getByLabelText('PhotonConsole tenant id (optional)'), 'ct-1')
+    await user.type(screen.getByLabelText('PhotonConsole organization ID (optional)'), 'ct-1')
     await user.click(screen.getByRole('button', { name: 'Make a token' }))
     expect(await screen.findByText('pent_secret')).toBeInTheDocument()
     expect(screen.getByText('not used yet')).toBeInTheDocument()

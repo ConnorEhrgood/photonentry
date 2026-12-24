@@ -53,7 +53,7 @@ describe('setting up an office, start to finish', () => {
     await user.click(screen.getByRole('button', { name: 'Next: choose a template' }))
     // 2. Template, with its option.
     await user.click(await screen.findByRole('radio', { name: /Office/ }))
-    expect(screen.getByText(/Extended hours \(Mon–Fri 06:00–22:00\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Extended hours \(Mon–Fri 6:00 AM – 10:00 PM\)/)).toBeInTheDocument()
     await user.click(screen.getByLabelText(/Unlock the main entrance/))
     await user.click(screen.getByRole('button', { name: 'Next: which door is which' }))
     // 3. Which door is which: the main entrance is door 1, the server room door 2, named.
@@ -61,7 +61,7 @@ describe('setting up an office, start to finish', () => {
     await user.selectOptions(await screen.findByLabelText('Server room (if there is one)'), 'c1|door2')
     await user.type(screen.getAllByLabelText('Name')[1], 'IT closet')
     await user.click(screen.getByRole('button', { name: 'Create the doors, schedules and groups' }))
-    expect(await screen.findByText(/Created 1 doors, 1 schedules and 1 access groups, and 7 holidays/)).toBeInTheDocument()
+    expect(await screen.findByText(/Created 1 door, 1 schedule and 1 access group, and 7 holidays/)).toBeInTheDocument()
     expect(applied).toEqual({ doors: { main_entrance: { controller_id: 'c1', controller_door: 'door1' }, server_room: { controller_id: 'c1', controller_door: 'door2', name: 'IT closet' } },
       options: { unlock_main: true } })
     // 4. People: check, then import.
@@ -221,7 +221,7 @@ describe('the daily pages', () => {
       doors: [{ door_id: 'd1', door: 'Front', state: 'expired', error: '' }, { door_id: 'd2', door: 'Side', state: 'done', error: '' }] }]
     app('/events', { [`GET ${T}/lockdowns/active`]: releasing, [`GET ${T}/sites/s1/events?limit=200`]: [] })
     const banner = await screen.findByRole('alert')
-    expect(banner).toHaveTextContent('Main office: the lockdown ended, but 1 door(s) have not confirmed the release yet')
+    expect(banner).toHaveTextContent('Main office: the lockdown ended, but 1 door has not confirmed the release yet')
   })
 
   it('doors: a viewer sees them without the buttons; an empty site offers setup', async () => {
@@ -287,11 +287,11 @@ describe('the daily pages', () => {
       [`POST ${T}/sites/s1/publish`]: { controllers: [{ controller_id: 'c1', version: 3, changed: true }] },
     })
     expect(await screen.findByText('A controller is not up to date with the last publish.')).toBeInTheDocument()
-    expect(screen.getByText('Mon–Fri 06:00–22:00; Sat 08:00–14:00', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('Mon–Fri 6:00 AM – 10:00 PM; Sat 8:00 AM – 2:00 PM', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('at all times')).toBeInTheDocument()
     expect(screen.getByText(/Christmas Day/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Publish to the doors' }))
-    expect(await screen.findByText(/Published: 1 controller\(s\) get new settings/)).toBeInTheDocument()
+    expect(await screen.findByText(/Published: 1 controller gets new settings/)).toBeInTheDocument()
   })
 
   it('events: in plain words, with door and person', async () => {
@@ -323,12 +323,12 @@ describe('the daily pages', () => {
     expect(screen.getAllByText('None').length).toBe(1)
   })
 
-  it('settings: the team, and the audit trail for an owner', async () => {
+  it('settings: the team, and the audit log for an owner', async () => {
     app('/settings', { [`GET ${T}/members`]: [{ person_id: 'm1', name: 'Ada Owner', email: 'a@x', role: 'owner', scope: { all: true }, source: 'direct', pending: false }],
       [`GET ${T}/audit`]: [{ at: now, actor: 'Partner support', action: 'site.lockdown', target_type: 'site', target_id: 's1', detail: {} }] }, meWith(OWNER))
-    await userEvent.setup().click(await screen.findByRole('link', { name: 'Audit trail' }))
+    await userEvent.setup().click(await screen.findByRole('link', { name: 'Audit log' }))
     expect(await screen.findByText('Partner support')).toBeInTheDocument()
-    expect(screen.getByText('site: lockdown')).toBeInTheDocument()
+    expect(screen.getByText('Started a lockdown')).toBeInTheDocument()
   })
 
   it('a viewer is told a page is not for them', async () => {
@@ -342,7 +342,7 @@ describe('words', () => {
     expect(days(['mo', 'tu', 'we', 'th', 'fr'])).toBe('Mon–Fri')
     expect(days(['sa', 'su', 'mo', 'tu', 'we', 'th', 'fr'])).toBe('Every day')
     expect(days(['mo', 'we', 'th'])).toBe('Mon, Wed, Thu')
-    expect(windows([{ days: ['sa', 'su'], start: '08:00', end: '12:00' }])).toBe('Sat, Sun 08:00–12:00')
+    expect(windows([{ days: ['sa', 'su'], start: '08:00', end: '12:00' }])).toBe('Sat, Sun 8:00 AM – noon')
   })
 
   it('events', () => {
@@ -361,7 +361,7 @@ describe('words', () => {
   it('controller state', () => {
     expect(controllerState(ctl({ state: 'disabled' })).text).toBe('Out of service')
     expect(controllerState(ctl({ settings: { latest: 0, applied: 0, error: '', current: false } })).text).toBe('Not published yet')
-    expect(controllerState(ctl({ last_seen: new Date(Date.now() - 3600e3).toISOString() })).text).toMatch(/^Offline since/)
+    expect(controllerState(ctl({ last_seen: new Date(Date.now() - 3600e3).toISOString() })).text).toMatch(/^Offline, last seen/)
     const slow = { severity: 'warning' as const, text: 'Its clock is 6 seconds slow' }                    // must not hide that a removal was refused
     expect(controllerState(ctl({ clock: slow, settings: { latest: 2, applied: 1, error: 'refused', current: false } })).text).toBe('Settings refused')
     expect(controllerState(ctl({ clock: { ...slow, severity: 'critical' }, settings: { latest: 2, applied: 1, error: 'refused', current: false } })).text).toBe('Wrong clock')

@@ -2,9 +2,9 @@ import { useState } from 'react'
 import type { Door, DoorEvent, Site } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
-import { SitePicker, useSite, useSites } from '../components/sites'
-import { ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
-import { siteTime } from '../lib/format'
+import { NoSites, SitePicker, useSite, useSites } from '../components/sites'
+import { ErrorText, LoadFailed, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { siteInput, siteTime } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 import { describe } from '../lib/words'
 
@@ -16,8 +16,9 @@ export function EventsPage() {
   const [site, pick] = useSite(sites.data)
   const events = useLoad(() => (site ? api.get<DoorEvent[]>(`/tenants/${current!.id}/sites/${site.id}/events?limit=200`) : Promise.resolve([])), [api, current?.id, site?.id])
   const [exporting, setExporting] = useState(false)
-  if (sites.error || events.error) return <ErrorText>{sites.error || events.error}</ErrorText>
+  if (sites.error || events.error) return <LoadFailed title="Events" error={(sites.error || events.error)!} retry={() => { void sites.reload(); void events.reload() }} />
   if (!sites.data || !events.data) return <Loading what="events" />
+  if (sites.data.length === 0) return <NoSites title="Events" />
   const shown = events.data.filter((e) => !['Door/State/DoorMode', 'Door/State/DoorPhysicalState', 'IdPoint/Activity'].includes(e.topic))
   return (
     <>
@@ -26,9 +27,9 @@ export function EventsPage() {
         {site && <button className="ph-btn ph-btn-secondary" onClick={() => setExporting(true)}>Export</button>}
         <button className="ph-btn ph-btn-secondary" onClick={() => void events.reload()}>Refresh</button>
       </PageHeader>
-      {shown.length > 0 && site && <p className="ph-hint">Times are the site’s ({site.timezone}). Names are the ones people had then. These are the newest; export a period for all of it.</p>}
+      {shown.length > 0 && site && <p className="ph-hint">Times are the site’s ({site.timezone.replace(/_/g, ' ')}). Names are the ones people had then. These are the newest; export a period for all of it.</p>}
       {exporting && site && <ExportDialog base={`/tenants/${current!.id}/sites/${site.id}`} site={site} onClose={() => setExporting(false)} />}
-      {shown.length === 0 ? <div className="ph-empty"><p>Nothing has happened at {site?.name}’s doors yet.</p></div> : (
+      {shown.length === 0 ? <div className="ph-empty"><p>Nothing has happened at {site?.name}’s doors yet.</p><p className="ph-hint">Every card, PIN, exit button and door alarm shows up here once this site’s doors are set up.</p></div> : (
         <div className="ph-table-wrap">
           <table className="ph-table pe-table">
             <thead><tr><th>When</th><th>What</th><th>Door</th><th>Who</th></tr></thead>
@@ -52,10 +53,10 @@ export function EventsPage() {
   )
 }
 
-/** A period of the event log as a spreadsheet, for an investigation or an insurer (audit ENT-16). Exporting is recorded in the audit trail. */
+/** A period of the event log as a spreadsheet, for an investigation or an insurer (audit ENT-16). Exporting is recorded in the audit log. */
 function ExportDialog({ base, site, onClose }: { base: string; site: Site; onClose: () => void }) {
   const { api } = useAuth()
-  const today = new Date().toISOString().slice(0, 10)
+  const today = siteInput(Date.now(), site.timezone).slice(0, 10)      // the site's day: in the evening the UTC one is already tomorrow
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(today)
   const [door, setDoor] = useState('')

@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { ago } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
-import { ErrorText, Modal, StatusBadge } from './ui'
+import { count, ErrorText, Modal, StatusBadge } from './ui'
 
 /** How often the banner checks for lockdowns: it is a safety notice, so it must not wait for the next page. */
 export const LOCKDOWN_POLL_MS = 15_000
@@ -33,7 +33,7 @@ export function useActiveLockdowns() {
 
 /** What a lockdown does not cover (yet), in words for the banner: a door that is not locked down must never look as if it were. */
 function openStill(l: Lockdown): string {
-  const doors = (n: number) => `${n} door${n === 1 ? '' : 's'}`
+  const doors = (n: number) => count(n, 'door')
   const left = l.skipped?.length ?? 0, waiting = l.doors.filter((d) => d.state !== 'done').length
   return [left > 0 && `${doors(left)} NOT locked down`, waiting > 0 && `${doors(waiting)} not confirmed yet`].filter(Boolean).join(', ')
 }
@@ -45,7 +45,7 @@ export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
     <div className="ph-banner ph-banner-error pe-lockdown-banner" role="alert">
       {lockdowns.map((l) => l.releasing ? (
         <p key={l.id}>
-          <strong>{l.site}: the lockdown ended, but {l.doors.filter((d) => d.state !== 'done').length} door(s) have not confirmed the release yet</strong>.
+          <strong>{l.site}: the lockdown ended, but {count(l.doors.filter((d) => d.state !== 'done').length, 'door has', 'doors have')} not confirmed the release yet</strong>.
           {' '}It is sent again until they do. <Link to={path(`/doors?site=${l.site_id}`)}>See the doors</Link>
         </p>
       ) : (
@@ -83,7 +83,7 @@ export function LockdownPanel({ lockdown, canEnd, onEnd }: { lockdown: Lockdown;
   )
 }
 
-/** Start a lockdown (the whole site, or some doors) or end one: both need a reason, kept in the audit trail. */
+/** Start a lockdown (the whole site, or some doors) or end one: both need a reason, kept in the audit log. */
 export function LockdownDialog({ base, siteName, doors, ending, onClose, onDone }: {
   base: string; siteName: string; doors: Door[]; ending: boolean; onClose: () => void; onDone: () => Promise<void>
 }) {
@@ -128,7 +128,7 @@ export function LockdownDialog({ base, siteName, doors, ending, onClose, onDone 
         <label htmlFor="lockdown-reason">{ending ? 'Why it can end' : 'Why'}</label>
         <input id="lockdown-reason" className="ph-input" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)}
           placeholder={ending ? 'For example: all clear from police' : 'For example: threat reported in the parking lot'} />
-        <span className="ph-hint">Kept in the audit trail, and shown to everyone at the site.</span>
+        <span className="ph-hint">Kept in the audit log, and shown to everyone at the site.</span>
       </div>
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">

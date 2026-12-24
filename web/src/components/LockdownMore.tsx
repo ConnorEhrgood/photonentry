@@ -30,7 +30,7 @@ export function MoreDoors({ base, siteName, lockdown, doors, onDone }: { base: s
           </div>
           <div className="ph-field"><label htmlFor="more-reason">Why</label>
             <input id="more-reason" className="ph-input" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
-            <span className="ph-hint">Kept in the audit trail.</span></div>
+            <span className="ph-hint">Kept in the audit log.</span></div>
           <ErrorText>{error}</ErrorText>
           <div className="ph-modal-footer">
             <button className="ph-btn ph-btn-danger" disabled={chosen.length === 0 || !reason.trim()} onClick={() => void go()}>Lock down now</button>

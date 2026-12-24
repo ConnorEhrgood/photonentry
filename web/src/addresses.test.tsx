@@ -78,7 +78,8 @@ describe('addresses', () => {
     const user = userEvent.setup()
     app('/', meWith(CEDAR, BIRCH))
     expect(await screen.findByRole('heading', { name: 'Customers' })).toBeInTheDocument()
-    await user.click(screen.getAllByRole('link', { name: 'Open' })[1])
+    const birch = screen.getAllByRole('row').find((r) => r.textContent?.includes('Birch Co'))!
+    await user.click(within(birch).getByRole('link', { name: 'Open' }))
     expect(await screen.findAllByRole('heading', { name: 'Overview' })).not.toHaveLength(0)
     expect(where()).toBe('/org/birch/overview')
     await user.selectOptions(screen.getByLabelText('Customer'), 't1')

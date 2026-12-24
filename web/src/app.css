@@ -13,8 +13,15 @@
 .pe-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 0.75rem; }
 .pe-paste { width: 100%; min-height: 9rem; font-family: var(--font-mono, monospace); }
 .pe-confirm { display: inline-flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
-.pe-site-picker { width: auto; max-width: 100%; }
-.pe-filter { max-width: 24rem; }
+/* A long site name must not make the page wider than the phone. */
+.pe-site-picker { width: auto; max-width: min(100%, 24rem); min-width: 0; }
+.ph-page-header .ph-actions { min-width: 0; max-width: 100%; }
+.pe-news { position: sticky; top: 0.5rem; z-index: 5; }
+.pe-news .ph-banner { background-color: var(--surface-raised); box-shadow: var(--shadow-md); }
+@media (max-width: 900px) { .pe-news { top: 3.75rem; } }      /* under the phone's top bar */
+.pe-filter { max-width: 24rem; margin-bottom: 1rem; }
+.pe-unpublished p, .pe-lockdown-banner p { overflow-wrap: anywhere; }
+.pe-unpublished details { margin-top: 0.5rem; }
 .pe-fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; margin: 0.5rem 0 1rem; display: grid; gap: 0.25rem; }
 
 /* The setup wizard: its steps as a short numbered line; template choices as cards; door slots in two columns where there is room. */
