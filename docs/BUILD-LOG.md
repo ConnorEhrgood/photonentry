@@ -575,3 +575,15 @@ What the reviews of the December audit left open. No controller, reader or inter
 - **PIN length:** `entry-link` sets the readers, and the Doors page says where that did not work (`acap/entry-link/app/reader.c`, `app/pins.py`).
 - **HTTPS from the intercoms to `entry-link`**, per intercom, with the certificate pinned if wanted (`acap/entry-link/app/tls.c`, migration 0027).
 - New bench tests: H15 (the lockdown test), H16 (PINs); H8 has the steps for HTTPS.
+
+## 2026-12-24: both branches together, reviewed (branch `next`, nothing deployed)
+
+`fix/attack` and `feature/lockdown-followups` on main 4b89d11, migrations in one row: 0024, 0024a, 0025, 0026, 0027. Read line by line by somebody who wrote neither. Changed:
+
+- **The lockdown test:** "I got out" counts only when the controller saw the door open while it was locked down; somebody who is stuck when a real lockdown took the door over is let
+  out; a record names only a test of the door as it is now; it leaves the door's own unlock schedule alone when it does not begin or cannot be ended at once; PhotonGuard hears of no
+  "forced open". **Off by default** (`LOCKDOWN_TESTS`) until bench test H15 has passed on a real controller.
+- **Visitors:** a revoked pass says which doors it may still open while their controller is offline.
+- **Bulk import:** the line with the PIN of somebody at another site is not named.
+- **Intercoms:** "HTTPS" is said again only once the new controller has seen it.
+- **The bench before the first real door** is one plan of half a day: `docs/BENCH-DAY.md`.
