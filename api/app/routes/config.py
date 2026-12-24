@@ -263,7 +263,7 @@ def add_group(site_id: uuid.UUID, body: GroupIn, ctx: Ctx = Depends(tenant_ctx),
     g = AccessGroup(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, name=body.name, rules=_check_rules(db, site, body.rules),
                     for_visitors=body.for_visitors, installer_test=body.installer_test)
     db.add(g)
-    log(db, ctx, "group.add", site_id=site.id, target_type="group", target_id=g.id, name=g.name)
+    log(db, ctx, "group.add", site_id=site.id, target_type="group", target_id=g.id, name=g.name, for_visitors=g.for_visitors, installer_test=g.installer_test)
     db.commit()
     return group_view(g)
 
@@ -275,7 +275,8 @@ def put_group(site_id: uuid.UUID, group_id: uuid.UUID, body: GroupIn, ctx: Ctx =
     if g is None or g.site_id != site.id:
         raise not_found()
     g.name, g.rules, g.for_visitors, g.installer_test = body.name, _check_rules(db, site, body.rules), body.for_visitors, body.installer_test
-    log(db, ctx, "group.change", site_id=site.id, target_type="group", target_id=g.id, name=g.name)
+    # Both switches in words: one lets the front desk give the group away, the other opens doors that nobody signed off.
+    log(db, ctx, "group.change", site_id=site.id, target_type="group", target_id=g.id, name=g.name, for_visitors=g.for_visitors, installer_test=g.installer_test)
     db.commit()
     take_away_setup(ctx, site.id)
     return group_view(g)

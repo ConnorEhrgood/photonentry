@@ -174,3 +174,63 @@ def test_null_for_what_cannot_be_empty_is_refused_and_not_a_server_error(client,
     assert client.patch(f"/tenants/{world.a}/cardholders/{holder}", headers=auth("a-admin"),
                         json={"ref": None, "person_id": None, "valid_from": None, "valid_to": None}).status_code == 200
     assert client.patch(f"/tenants/{world.a}/sites/{world.a1}/doors/{ids['front']}", headers=auth("a-admin"), json={"unlock_schedule_id": None}).status_code == 200
+
+
+# ---- refused remote actions ----
+
+
+def test_a_refused_door_action_is_in_the_audit_trail(client, world, link, db):
+    ids = setup_site(client, world, link)
+    door = f"/tenants/{world.a}/doors/{ids['front']}/action"
+    assert client.post(door, headers=auth("a-viewer"), json={"action": "unlock"}).status_code == 403
+    entry, = audited(db, "door.unlock_refused")
+    assert (entry.actor_label, str(entry.site_id), entry.target_id, entry.detail) == ("A Viewer", world.a1, ids["front"], {"why": "not_allowed"})
+    assert client.post(f"/tenants/{world.a}/sites/{world.a1}/lockdown", headers=auth("a-op"), json={"on": True, "reason": "drill"}).status_code == 202
+    assert client.post(door, headers=auth("a-op"), json={"action": "access", "override_lockdown": True}).status_code == 409
+    assert audited(db, "door.access_refused")[0].detail == {"why": "locked_down", "override_lockdown": True}
+    # Not for somebody who cannot reach the door at all (they get "not found"), and not for one that worked.
+    for who in ("b-owner", "a-viewer-s2", "stranger"):
+        assert client.post(door, headers=auth(who), json={"action": "access"}).status_code in (403, 404)
+    assert client.post(door, headers=auth("a-owner"), json={"action": "access", "override_lockdown": True}).status_code == 202
+    assert len(audited(db, "door.access_refused")) == 1
+
+
+def test_a_refused_lockdown_is_in_the_audit_trail_with_why(client, world, link, db):
+    setup_site(client, world, link, commissioned=False)
+    url = f"/tenants/{world.a}/sites/{world.a1}/lockdown"
+    assert client.post(url, headers=auth("a-viewer"), json={"on": True, "reason": "a joke"}).status_code == 403
+    assert client.post(url, headers=auth("a-op"), json={"on": True, "reason": "someone with a knife"}).status_code == 409         # nobody could leave
+    assert client.post(url, headers=auth("a-op"), json={"on": False, "reason": "over"}).status_code == 409
+    started, ended = audited(db, "site.lockdown_refused"), audited(db, "site.lockdown_end_refused")
+    assert [(e.actor_label, e.detail) for e in started] == [
+        ("A Viewer", {"why": "not_allowed", "reason": "a joke"}), ("A Op", {"why": "cannot_lock_down", "reason": "someone with a knife"})]
+    assert ended[0].detail == {"why": "not_locked_down", "reason": "over"}
+    assert client.post(url, headers=auth("b-owner"), json={"on": True, "reason": "x"}).status_code == 404
+    assert len(audited(db, "site.lockdown_refused")) == 2
+
+
+def test_nobody_buries_the_audit_trail_in_refusals(client, world, link, db, monkeypatch):
+    ids = setup_site(client, world, link)
+    monkeypatch.setattr(common.refusal_throttle, "limit", 3)
+    for _ in range(5):
+        assert client.post(f"/tenants/{world.a}/doors/{ids['front']}/action", headers=auth("a-viewer"), json={}).status_code == 403
+    assert len(audited(db, "door.access_refused")) == 3
+
+
+# ---- the installer test switch: how it is today (a question for Connor) ----
+
+
+def test_the_installer_test_switch_is_named_in_the_audit_trail(client, world, link, db):
+    """Any admin can make any group, everybody in it included, an installer test group: its cards then open doors that nobody signed off. Who did it is on
+    record; whether the switch needs a limit is open (ARCHITECTURE decision 27 says who gets in, not who may say so)."""
+    ids = setup_site(client, world, link, commissioned=False)
+    add_holder(client, world, ids)
+    publish(client, world)
+    assert latest(link, ids)["credentials"] == []
+    url = f"/tenants/{world.a}/sites/{world.a1}/groups/{ids['staff']}"
+    rules = [{"doors": [ids["front"]], "schedule_id": None}]
+    assert client.put(url, headers=auth("a-admin"), json={"name": "Staff", "rules": rules, "installer_test": True}).status_code == 200
+    publish(client, world)
+    assert len(latest(link, ids)["credentials"]) == 1                                                  # Alice, an ordinary member of the staff
+    entry = audited(db, "group.change")[-1]
+    assert entry.actor_label == "A Admin" and entry.detail == {"name": "Staff", "for_visitors": False, "installer_test": True}

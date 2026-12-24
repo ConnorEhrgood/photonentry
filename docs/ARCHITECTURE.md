@@ -462,6 +462,9 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 
 - **Kept, append-only:** door events and every configuration change (who changed which cardholder, credential, group, schedule, door or
   lockdown, before and after).
+- **Refused remote actions too** (2026-12-23): opening, unlocking or locking a door, and starting or ending a lockdown, by somebody who sees the site
+  but may not do it, or while the door's or the site's state forbids it (`door.access_refused`, `site.lockdown_refused`, with `why`). At most 60 an
+  hour for one person. A group's two switches, "visitors' passes may use this" and "installer test", are named with every change of the group.
 - The app's database role has INSERT and SELECT only on audit tables; a test fails if it has more.
 - **Built (2026-12-23, audit ENT-16):** the door's and the person's names are stored with each event as it arrives, so renaming or removing somebody
   does not change what the log says; nobody's login can change an event, the system's included. **Export:** Events, "Export": every event of a
