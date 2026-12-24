@@ -23,6 +23,7 @@
 #include "http.h"
 #include "local.h"
 #include "queue.h"
+#include "reader.h"
 #include "sign.h"
 #include "util.h"
 #include "vapix.h"
@@ -762,9 +763,12 @@ static void *control_thread(void *arg) {
         time_t now = mono_now();
         pthread_mutex_lock(&s->mu);
         int need_inventory = now - s->inventory_at >= INVENTORY_S;
+        /* A cloud from before `pin_digits` knows no such field, and would refuse the whole sync. */
+        int with_pins = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(s->settings, "document"), "pin_digits"));
         pthread_mutex_unlock(&s->mu);
         if (need_inventory) {
             cJSON *inv = read_inventory(&v);
+            if (inv && with_pins) readers_report(&v, inv);
             pthread_mutex_lock(&s->mu);
             if (inv) {
                 cJSON_Delete(s->inventory);

@@ -11,6 +11,7 @@ What each part of the document becomes on the controller:
 | credential | `pacsaxis` Credential `pe-c-<id>`: `Card` (the reader's raw hex) or `PIN`; validity from both the cardholder and the credential; the cardholder's groups as CredentialAccessProfiles |
 | door timings | `axtdc` Door fields AccessTime, OpenTooLongTime, PreAlarmTime of the controller's door |
 | door unlock schedule | `axtdc` DoorScheduleConfiguration `pe-d-<id>` (Unlock during the schedule, Lock otherwise), linked from the door's configuration |
+| how long a PIN may be | `axtid` IdPoint fields MinPINSize, MaxPINSize, EndOfPIN of the doors' readers, widened where they are narrower (`pin_digits`) |
 | intercom | nothing on the controller: `intercoms`, for `entry-link` itself (its id, its door's token and the SHA-256 of its relay password) |
 
 **Only objects whose token starts with `pe-` belong to PhotonEntry.** `entry-link` creates, replaces and removes those, and never touches others
@@ -28,6 +29,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app import pins
 from app.compiler import ical
 from app.compiler.wiegand import card_data
 from app.document import Cardholder, Credential, SiteDocument
@@ -147,6 +149,7 @@ def compile_controller(doc: SiteDocument, controller_id: str, inventory: Optiona
                  for i in sorted(doc.intercoms, key=lambda i: i.id) if i.door_id in door_tokens]
 
     return {"format": FORMAT, "controller_id": controller_id, "site_id": doc.site_id, "timezone": doc.timezone,
+            "pin_digits": pins.reader_digits(len(k.pin) for c in doc.cardholders for k in c.credentials if k.pin),
             "schedules": schedules, "users": users, "access_profiles": profiles, "credentials": credentials,
             "doors": door_settings, "door_schedules": door_schedules, "intercoms": intercoms}
 

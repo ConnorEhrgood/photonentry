@@ -176,7 +176,8 @@ export function DoorsPage() {
             <tbody>
               {doors.data.map((d) => (
                 <tr key={d.id}>
-                  <td className="pe-who" data-label="Door"><strong>{d.name}</strong></td>
+                  <td className="pe-who" data-label="Door"><strong>{d.name}</strong>
+                    {d.pin_problem && <details className="pe-note"><summary><StatusBadge tone="warning">Some PINs do not work here</StatusBadge></summary><span className="ph-hint">{d.pin_problem}.</span></details>}</td>
                   <td data-label="Schedule">{unlocking(d)
                     ? (commissioning.data?.doors.find((x) => x.door_id === d.id)?.in_service === false
                       ? <>{unlocking(d)} <span className="ph-hint">(once commissioned)</span></> : unlocking(d))

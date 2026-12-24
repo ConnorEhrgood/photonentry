@@ -19,6 +19,9 @@
     "controller_id": {"type": "string"},
     "site_id": {"type": "string"},
     "timezone": {"type": "string"},
+    "pin_digits": {"description": "How long a PIN may be: entry-link makes the readers at these doors take at least this (MinPINSize, MaxPINSize, EndOfPIN of their IdPoints). Absent: readers are left alone.",
+      "type": "object", "additionalProperties": false, "required": ["min", "max"],
+      "properties": {"min": {"type": "integer", "minimum": 4, "maximum": 8}, "max": {"type": "integer", "minimum": 4, "maximum": 8}}},
     "schedules": {"type": "array", "items": {
       "type": "object", "additionalProperties": false,
       "required": ["token", "Name", "Description", "Attribute", "ScheduleDefinition", "ExceptionScheduleDefinition"],

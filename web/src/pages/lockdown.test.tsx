@@ -257,3 +257,11 @@ describe('trying a lockdown before the sign-off', () => {
     expect(within(own.dialog).getByRole('button', { name: 'Lock it down for 60 seconds' })).toBeInTheDocument()   // or they do it themselves
   })
 })
+
+describe('PINs that a door does not take (ENT-10)', () => {
+  it('are named at the door', async () => {
+    app('/doors', { [`GET ${S}/lockdowns`]: [], [`GET ${S}/doors`]: [{ ...door('d1', 'Lobby'), pin_problem: 'Its reader takes PINs of at most 4 digits' }, { ...door('d2', 'Side'), pin_problem: null }] })
+    expect(await screen.findAllByText('Some PINs do not work here')).toHaveLength(1)
+    expect(screen.getByText('Its reader takes PINs of at most 4 digits.')).toBeInTheDocument()
+  })
+})

@@ -162,6 +162,7 @@ export function PassPageRoute() {
                   )}
                   <p className="ph-hint">{page.qr ? 'or, at the door’s keypad, enter' : 'At the door’s keypad, enter'}</p>
                   <p className="pe-pass-pin" aria-label="Your PIN">{page.pin}</p>
+                  <p className="ph-hint">Then press #.</p>
                   {page.state === 'upcoming' && <p className="ph-hint">It works from the time above.</p>}
                 </>
               ) : <p className="ph-banner ph-banner-warning" role="status">{page.state === 'revoked' ? 'This pass was revoked.' : 'This pass is over.'}</p>}

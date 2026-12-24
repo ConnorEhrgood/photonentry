@@ -40,10 +40,18 @@ class HelloResponse(_Msg):
     controller_id: Optional[str] = None
 
 
+class PinDigits(_Msg):
+    min: int = Field(ge=0, le=99)
+    max: int = Field(ge=0, le=99, description="0: no reader at this door takes a PIN")
+    end: str = Field(default="", max_length=8, description="The key that ends a PIN; empty when every PIN has the same length")
+
+
 class InventoryDoor(_Msg):
     token: str = Field(max_length=64)
     name: str = Field(default="", max_length=128)
     access_points: List[str] = Field(default_factory=list, description="The access points (reader sides) that open this door")
+    pins: Optional[PinDigits] = Field(default=None, description="How long a PIN its readers take, the narrowest of them. Sent once settings with `pin_digits` "
+                                      "have arrived: a cloud from before knows no such field")
 
 
 class Inventory(_Msg):

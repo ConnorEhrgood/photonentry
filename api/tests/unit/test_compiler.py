@@ -282,4 +282,11 @@ def test_someone_in_no_group_any_more_and_a_new_intercom_key():
 def test_empty_settings_follow_the_contract():
     out = empty("ctl-a", "site-1", "America/New_York")
     jsonschema.validate(out, _schema())
-    assert set(out) == set(compile_controller(site(), "ctl-a", INVENTORY_A)) and not any(v for k, v in out.items() if isinstance(v, list))
+    assert set(out) | {"pin_digits"} == set(compile_controller(site(), "ctl-a", INVENTORY_A)) and not any(v for k, v in out.items() if isinstance(v, list))
+
+
+def test_the_readers_take_every_pin_that_may_be_given_out_or_has_been():
+    """ENT-10: Axis's own setup writes readers for 4 digits, and new PINs have at least 6."""
+    assert compile_controller(site(), "ctl-a", INVENTORY_A)["pin_digits"] == {"min": 4, "max": 8}          # somebody still has one of four
+    short = [c.model_dump() | {"credentials": [k.model_dump() for k in c.credentials if k.pin is None]} for c in site().cardholders]
+    assert compile_controller(site(cardholders=short), "ctl-a", INVENTORY_A)["pin_digits"] == {"min": 6, "max": 8}

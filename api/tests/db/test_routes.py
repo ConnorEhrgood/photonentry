@@ -455,3 +455,14 @@ def test_the_app_says_when_the_holidays_run_out(client, world, link):
     assert "The last holiday in this list is" in client.get(url, headers=h).json()["warning"]
     client.put(url, headers=h, json={"days": [{"day": soon, "name": "x"}, {"day": later, "name": "y"}]})
     assert client.get(url, headers=h).json()["warning"] is None
+
+
+def test_a_door_whose_reader_does_not_take_the_pins_people_get_says_so(client, world, link):
+    """ENT-10: before, a PIN of six digits was given out, and no door ever opened for it."""
+    from app.link.protocol import PinDigits
+    ids = setup_site(client, world, link)
+    doors = lambda: {d["name"]: d["pin_problem"] for d in client.get(f"/tenants/{world.a}/sites/{world.a1}/doors", headers=auth("a-viewer")).json()}  # noqa: E731
+    assert doors() == {"Front door": None, "Side door": None}                                        # the controller has not said
+    said = [PinDigits(min=4, max=8, end="#"), PinDigits(min=4, max=4)]
+    link.store.set_inventory(ids["controller"], Inventory(doors=[d.model_copy(update={"pins": p}) for d, p in zip(INVENTORY.doors, said)]))
+    assert doors()["Front door"] is None and "at most 4 digits" in doors()["Side door"]

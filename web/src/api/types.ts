@@ -62,6 +62,8 @@ export interface Door {
   open_too_long_s: number
   pre_alarm_s: number
   unlock_schedule_id: string | null
+  /** What does not fit between the PINs people get and what this door's readers take (api/app/pins.py). */
+  pin_problem?: string | null
 }
 
 export interface Window { days: string[]; start: string; end: string }

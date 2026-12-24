@@ -1,6 +1,6 @@
 /* Only objects whose token starts with "pe-" belong to PhotonEntry (api/app/compiler/axis.py): they are created, replaced and removed here.
  * Everything else on the controller (Axis's defaults, the doors, access points and readers set up at commissioning) is left alone, except the
- * listed fields of the doors the settings name, and the unlock schedule we gave a door the settings no longer name.
+ * listed fields of the doors the settings name, the PIN length of their readers, and the unlock schedule we gave a door the settings no longer name.
  *
  * Order matters. What takes access away goes first, before anything that can be refused: a person who lost access must not keep it, and a door
  * must not stand open, because of something else in the settings (audit ENT-3). Credentials that are gone are removed; the others lose what the
@@ -20,6 +20,7 @@
 
 #include "clock.h"
 #include "door.h"
+#include "reader.h"
 #include "util.h"
 
 #define BATCH 100
@@ -344,6 +345,7 @@ int apply_settings(vapix *v, const cJSON *settings, apply_stats *st) {
     cJSON_ArrayForEach(want, doors) {
         if (apply_door(v, want, st) != 0 && refused(&r, v) != 0) goto out;
     }
+    readers_take_pins(v, settings);              /* not refused settings: the door's page says what the readers take (reader.h) */
     for (size_t i = NKINDS; i-- > 0;) {
         if (i != CREDENTIALS && current[i] && remove_stale(v, &KINDS[i], desired[i], current[i], st, &r) != 0) goto out;
     }

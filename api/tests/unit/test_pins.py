@@ -43,3 +43,21 @@ def test_the_limits_themselves_are_checked_at_start(low, high, ok):
 
 def test_the_demos_pins_are_allowed():
     assert [p.pin for p in demo.people() if p.pin and pins.problem(p.pin)] == []
+
+
+@pytest.mark.parametrize("takes, words", [
+    (None, None), ({"min": 0, "max": 0, "end": ""}, None),                                       # not said; no reader there takes PINs
+    ({"min": 4, "max": 8, "end": "#"}, None), ({"min": 6, "max": 24, "end": "#"}, None),
+    ({"min": 4, "max": 4, "end": ""}, "at most 4 digits"), ({"min": 7, "max": 8, "end": "#"}, "at least 7 digits"), ({"min": 4, "max": 8, "end": ""}, "no key that ends a PIN"),
+])
+def test_what_a_doors_readers_do_not_take_is_said(takes, words):
+    """ENT-10: what decides it is on the controller, for each reader."""
+    said = pins.reader_problem(takes)
+    assert (said is None) if words is None else (words in said and "at the controller's own page" in said)
+
+
+def test_readers_of_one_length_need_no_end_key(monkeypatch):
+    monkeypatch.setattr(settings, "pin_min_digits", 6)
+    monkeypatch.setattr(settings, "pin_max_digits", 6)
+    assert pins.reader_digits([]) == {"min": 6, "max": 6} and pins.reader_problem({"min": 6, "max": 6, "end": ""}) is None
+    assert pins.reader_digits([4, 8]) == {"min": 4, "max": 8}

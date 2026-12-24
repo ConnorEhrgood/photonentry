@@ -178,6 +178,18 @@
           "title": "Name",
           "type": "string"
         },
+        "pins": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PinDigits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How long a PIN its readers take, the narrowest of them. Sent once settings with `pin_digits` have arrived: a cloud from before knows no such field"
+        },
         "token": {
           "maxLength": 64,
           "title": "Token",
@@ -188,6 +200,37 @@
         "token"
       ],
       "title": "InventoryDoor",
+      "type": "object"
+    },
+    "PinDigits": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "default": "",
+          "description": "The key that ends a PIN; empty when every PIN has the same length",
+          "maxLength": 8,
+          "title": "End",
+          "type": "string"
+        },
+        "max": {
+          "description": "0: no reader at this door takes a PIN",
+          "maximum": 99,
+          "minimum": 0,
+          "title": "Max",
+          "type": "integer"
+        },
+        "min": {
+          "maximum": 99,
+          "minimum": 0,
+          "title": "Min",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "PinDigits",
       "type": "object"
     }
   },
