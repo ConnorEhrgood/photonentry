@@ -24,7 +24,7 @@ export function AuditPage() {
               <tr key={i}>
                 <td className="pe-who" data-label="When">{new Date(e.at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' })}</td>
                 <td data-label="Who">{e.actor}</td>
-                <td data-label="What">{did(e.action)}{typeof e.detail.name === 'string' ? ` (${e.detail.name})` : ''}</td>
+                <td data-label="What">{did(e.action)}{typeof e.detail.name === 'string' ? ` (${e.detail.name})` : ''}{e.detail.override_lockdown === true && ', during a lockdown'}</td>
               </tr>
             ))}
           </tbody>

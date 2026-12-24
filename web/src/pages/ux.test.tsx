@@ -8,7 +8,10 @@ import { FEW } from '../components/Unpublished'
 import { Modal } from '../components/ui'
 import { fromSiteInput, siteInput, siteVisit } from '../lib/format'
 import { did, windows } from '../lib/words'
-import { DOOR_USER, ME, meWith, OPERATOR, renderApp, TECH_A, VIEWER } from '../test/helpers'
+import { DOOR_USER, ME, meWith, OPERATOR, OWNER, renderApp, TECH_A, VIEWER } from '../test/helpers'
+import { ApiError, NO_ANSWER_TO_CHANGE, type Api } from '../api/client'
+import { LOCKDOWN_POLL_MS } from '../components/Lockdown'
+import { LOST_AFTER, outcome } from '../lib/command'
 import { MOST } from './People'
 
 const SITES = [{ id: 's1', slug: 'cw-main', name: 'Main office', address: '', timezone: 'America/New_York' }]
@@ -127,6 +130,23 @@ describe('people', () => {
     await user.type(screen.getByLabelText('Find'), 'zzz')
     expect(screen.getByText(/Nobody matches/)).toBeInTheDocument()
   })
+  it('somebody whose card still works although it should not is never below the cut', async () => {
+    app('/people', { ...base, [`GET ${T}/cardholders`]: Array.from({ length: MOST + 50 }, (_, i) => person(i, i === MOST + 20 ? { doors: 'waiting' } : i === MOST + 30 ? { access_lost_at: '2026-12-20T00:00:00Z' } : {})) })
+    expect(await screen.findByText(/^Showing 200 of 250 people, first the 2 that need someone\./)).toBeInTheDocument()
+    expect(screen.getAllByRole('row').slice(1, 4).map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual([`Person ${MOST + 20}`, `Person ${MOST + 30}`, 'Person 0'])
+  })
+  it('a card that could not be turned off is said to be on, not left without a word', async () => {
+    const user = userEvent.setup()
+    const card = { id: 'k1', kind: 'card', card_format: 'h10301', card_facility: 7, hint: '…213', enabled: true, valid_from: null, valid_to: null }
+    app('/people', { ...base, [`GET ${T}/cardholders`]: [person(1)], [`GET ${T}/cardholders/h1`]: person(1), [`GET ${T}/cardholders/h1/credentials`]: [card],
+      [`PATCH ${T}/cardholders/h1/credentials/k1`]: () => { throw new TypeError('Failed to fetch') }, [`DELETE ${T}/cardholders/h1/credentials/k1`]: () => new Response('{"detail":"Not now."}', { status: 503 }) }, meWith(OWNER))
+    await user.click(await screen.findByRole('button', { name: 'Person 1' }))
+    await user.click(await screen.findByRole('button', { name: 'Turn off' }))
+    expect(await screen.findByText(`This card may still open doors. ${NO_ANSWER_TO_CHANGE}`)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    await user.click(screen.getByRole('button', { name: 'Yes' }))
+    expect(await screen.findByText('This card may still open doors. Not now.')).toBeInTheDocument()
+  })
 })
 
 describe('unpublished changes at many sites', () => {
@@ -151,10 +171,44 @@ describe('the overview left open', () => {
     answer = () => [{ ...c, last_seen: new Date(Date.now() - 600_000).toISOString() }]
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
     expect(await screen.findByText(/Offline, last seen/)).toBeInTheDocument()
+    // Back from another tab: at once.
+    answer = () => [c]
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(100) })
+    expect(await screen.findByText('Online')).toBeInTheDocument()
     answer = () => new Response('{"detail":"Down."}', { status: 503 })
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
     expect(await screen.findByText(/could not be refreshed: what you see may be out of date/)).toBeInTheDocument()
-    expect(screen.getByText(/Offline, last seen/)).toBeInTheDocument()
+    expect(screen.getByText('Front desk')).toBeInTheDocument()
+  })
+})
+
+describe('the connection is lost', () => {
+  const away = () => { throw new TypeError('Failed to fetch') }
+  const lk = { id: 'l1', site_id: 's1', site: 'Main office', whole_site: true, reason: 'Threat', source: 'app', started_by: 'A Op', started_at: new Date().toISOString(), active: true, ended_at: null, ended_by: null, end_reason: null, doors: [] }
+  it('after a door was asked to open: a blink changes nothing, and otherwise nobody says that it stayed shut', async () => {
+    const lost = () => { throw new ApiError(0, 'x') }
+    const get = (...answers: (() => unknown)[]) => ({ get: async () => (answers.length > 1 ? answers.shift()! : answers[0])() }) as unknown as Api
+    const no = async () => {}
+    const open = () => ({ done: true, ok: true, error: '', expires_at: '' })
+    expect(await outcome(get(lost, lost, open), '/x', no)).toMatchObject({ ok: true, known: true })
+    let asked = 0
+    expect(await outcome(get(() => { asked++; return lost() }), '/x', no)).toEqual({ ok: false, known: false, why: 'the connection was lost before its controller answered' })
+    expect(asked).toBe(LOST_AFTER)
+    await expect(outcome(get(() => { throw new ApiError(403, 'No.') }), '/x', no)).rejects.toThrow('No.')
+  })
+  it('during a lockdown: the banner says that it may be old news', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let answer: () => unknown = () => [lk]
+    app('/events', { [`GET ${T}/lockdowns/active`]: () => answer(), [`GET ${T}/sites/s1/events`]: [] })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Main office is locked down')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('out of date')
+    answer = away
+    await act(async () => { await vi.advanceTimersByTimeAsync(LOCKDOWN_POLL_MS + 1000) })
+    expect(await screen.findByRole('alert')).toHaveTextContent(/This may be out of date.*Main office is locked down/)
+  })
+  it('the Doors page says when it cannot tell whether there is a lockdown', async () => {
+    app('/doors', { [`GET ${T}/sites/s1/doors`]: [], [`GET ${T}/sites/s1/schedules`]: [], [`GET ${T}/sites/s1/lockdowns`]: away, [`GET ${T}/sites/s1/commissioning`]: null })
+    expect(await screen.findByText(/We can’t check for a lockdown right now/)).toBeInTheDocument()
   })
 })
 
@@ -246,7 +300,8 @@ describe('words', () => {
   })
   it('says what was done, never the action’s own name', () => {
     expect(['cardholder.add', 'site.publish', 'schedule.change', 'intercom.remove', 'holidays.change', 'console_token.revoke', 'door.access'].map(did)).toEqual(
-      ['Added a person', 'Published to the doors', 'Changed a schedule', 'Removed an intercom', 'Changed the holidays', 'Revoked a PhotonConsole key', 'Opened a door from the app'])
+      ['Added a person', 'Published a site’s settings', 'Changed a schedule', 'Removed an intercom', 'Changed the holidays', 'Revoked a PhotonConsole key', 'Asked a door to open, from the app'])
+    expect(did('controller.disable')).toBe('Took a controller out of service')
     expect(did('something_new.happened_here')).toBe('Something new: happened here')
   })
   it('names the door user’s role, and what to do without a role or a card', async () => {

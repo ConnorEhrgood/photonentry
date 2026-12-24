@@ -62,13 +62,17 @@ const THINGS: Record<string, string> = { cardholder: 'person', credential: 'card
   vox: 'PhotonVox connection', pass: 'visitor’s pass', holidays: 'holidays' }
 const DID: Record<string, string> = { add: 'Added', change: 'Changed', remove: 'Removed', rename: 'Renamed', replace: 'Replaced', issue: 'Made', revoke: 'Revoked', connect: 'Made', disconnect: 'Removed',
   pause: 'Paused', resume: 'Resumed', claim: 'Added', suspend: 'Suspended', disable: 'Took out of service', enable: 'Put back in service' }
+// Written when it was asked for: what the door did is in Events. So "asked a door to lock", never "locked a door".
 const WHOLE: Record<string, string> = {
+  'controller.disable': 'Took a controller out of service', 'controller.enable': 'Put a controller back in service',
   'cardholder.groups': 'Changed a person’s access groups', 'cardholder.import': 'Imported people', 'cardholder.import_check': 'Checked a list of people to import',
   'cardholder.keep': 'Kept a person’s cards working', 'cardholder.access_lost': 'A person lost their access to the app', 'credential.clash': 'Tried a PIN or card somebody else has',
-  'credential.issue': 'Gave a person a card or PIN', 'door.commission': 'Signed off a door', 'door.commission_void': 'Took back a door’s sign-off', 'door.open_own': 'Opened a door from My doors',
-  'door.access': 'Opened a door from the app', 'door.lock': 'Locked a door from the app', 'door.unlock': 'Unlocked a door from the app', 'events.export': 'Exported events',
-  'intercom.rotate': 'Changed an intercom’s passwords', 'intercom.setup_view': 'Looked at an intercom’s setup values', 'site.lockdown': 'Started a lockdown', 'site.lockdown_add': 'Locked down more doors',
-  'site.lockdown_end': 'Ended a lockdown', 'site.publish': 'Published to the doors', 'site.template': 'Set up a site from a template',
+  'credential.issue': 'Gave a person a card or PIN', 'door.commission': 'Signed off a door', 'door.commission_void': 'Took back a door’s sign-off', 'door.open_own': 'Asked a door to open, from My doors',
+  'door.access': 'Asked a door to open, from the app', 'door.lock': 'Asked a door to lock, from the app', 'door.unlock': 'Asked a door to stay unlocked, from the app', 'events.export': 'Exported events',
+  'intercom.rotate': 'Changed an intercom’s passwords', 'intercom.setup_view': 'Looked at an intercom’s setup values', 'site.lockdown': 'Started a lockdown', 'site.lockdown_add': 'Added doors to a lockdown',
+  'site.lockdown_end': 'Ended a lockdown', 'door.lockdown_release': 'Asked for a door to be released from a lockdown',
+  'door.lockdown_test_allow': 'Allowed a lockdown test at a door', 'door.lockdown_test': 'Started a lockdown test at a door', 'door.lockdown_test_end': 'Ended a lockdown test at a door',
+  'door.lockdown_test_result': 'Recorded the result of a lockdown test at a door', 'site.publish': 'Published a site’s settings', 'site.template': 'Set up a site from a template',
 }
 
 /** An audit entry in words: "Changed a schedule", never "schedule.change". One we have no words for (a newer API) is still said, plainly. */

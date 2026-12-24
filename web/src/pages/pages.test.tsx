@@ -171,7 +171,7 @@ describe('the daily pages', () => {
     await user.click(screen.getByRole('button', { name: 'Open now' }))
     expect(await screen.findByText('Main entrance did not open: the door is blocked.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open now' }))
-    expect(await screen.findByText('Main entrance did not open: its controller did not answer in time.')).toBeInTheDocument()
+    expect(await screen.findByText('Main entrance may have opened: its controller did not answer in time. Look at the door, or at Events.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Lock down' }))
     const dialog = screen.getByRole('dialog', { name: 'Lock down Main office' })
     const go = within(dialog).getByRole('button', { name: 'Lock down now' })

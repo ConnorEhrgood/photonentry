@@ -44,8 +44,10 @@ export function OverviewPage() {
   // The page may stay open all day (a front desk, a wall): it asks again by itself, so "Online" is never this morning's.
   const { reload: again } = controllers, { reload: alertsAgain } = alerts
   useEffect(() => {
-    const id = setInterval(() => { if (document.visibilityState !== 'hidden') { void again(); void alertsAgain() } }, OVERVIEW_POLL_MS)
-    return () => clearInterval(id)
+    const look = () => { if (document.visibilityState !== 'hidden') { void again(); void alertsAgain() } }
+    const id = setInterval(look, OVERVIEW_POLL_MS)
+    document.addEventListener('visibilitychange', look)      // back from another tab: at once, not after another half minute of old news
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', look) }
   }, [again, alertsAgain])
   const failed = sites.error || (!controllers.data && controllers.error)
   if (failed) return <LoadFailed title="Overview" error={failed} retry={() => { void sites.reload(); void controllers.reload() }} />
@@ -146,7 +148,7 @@ export function DoorsPage() {
       const { id } = await api.post<{ id: string }>(`/tenants/${t}/doors/${d.id}/action`, { action: 'access', ...(override ? { override_lockdown: true } : {}) })
       const r = await outcome(api, `/tenants/${t}/commands/${id}`)
       setNote(r.ok ? `${d.name}: open for ${d.access_time_s} seconds.` : null)
-      if (!r.ok) setError(`${d.name} did not open: ${r.why || 'its controller refused'}.`)
+      if (!r.ok) setError(r.known ? `${d.name} did not open: ${r.why || 'its controller refused'}.` : `${d.name} may have opened: ${r.why}. Look at the door, or at Events.`)
     } catch (e) { setNote(null); setError(e instanceof Error ? e.message : String(e)) }
   }
   return (
@@ -159,6 +161,8 @@ export function DoorsPage() {
       </PageHeader>
       {/* Stays in view: whoever opens a door far down the list must see whether it opened. */}
       {(note || error) && <div className="pe-news">{note && <p className="ph-banner ph-banner-info" role="status">{note}</p>}{error && <p className="ph-banner ph-banner-error" role="alert">{error}</p>}</div>}
+      {lockdowns.error && <p className="ph-banner ph-banner-warning" role="status">We can’t check for a lockdown right now, so this page may not show how these doors are. {lockdowns.error}{' '}
+        <button className="ph-link-button" onClick={() => void lockdowns.reload()}>Try again</button></p>}
       {commissioning.data && <HeldBackBanner doors={commissioning.data.doors} />}
       {active && <LockdownPanel lockdown={active} canEnd={can('entry.lockdown')} onEnd={() => setDialog('end')} />}
       {active && site && can('entry.lockdown') && <MoreDoors base={`/tenants/${t}/sites/${site.id}`} siteName={site.name} lockdown={active} doors={doors.data} onDone={lockdowns.reload} />}

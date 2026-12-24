@@ -11,6 +11,8 @@ import { useLoad } from '../lib/useLoad'
 
 /** How many people the list shows at once; Find reaches the rest. */
 export const MOST = 200
+/** Somebody has to decide or do something about them: they lost their access to the app but their card works, or a door has not heard of their last change. */
+const needsYou = (p: Cardholder) => !!p.access_lost_at || p.doors === 'waiting'
 
 /** Every site's access groups, for naming a cardholder's groups and choosing them. */
 function useAllGroups(sites: Site[] | null) {
@@ -58,7 +60,9 @@ export function PeoplePage() {
   const groupName = (id: string) => groups.data?.find((g) => g.id === id)
   const multi = (sites.data?.length ?? 0) > 1
   const found = people.data.filter((p) => !filter || `${p.name} ${p.ref ?? ''} ${p.email}`.toLowerCase().includes(filter.toLowerCase()))
-  const shown = found.slice(0, MOST)      // thousands of rows would make every letter typed in Find wait
+  // Thousands of rows would make every letter typed in Find wait. Nobody whose card still works although it should not may end up below the cut.
+  const first = found.length > MOST ? found.filter(needsYou) : []
+  const shown = first.length > 0 ? [...first, ...found.filter((p) => !needsYou(p))].slice(0, MOST) : found.slice(0, MOST)
   return (
     <>
       <PageHeader title="People">
@@ -88,7 +92,7 @@ export function PeoplePage() {
             </tbody>
           </table>
           {found.length === 0 && <p className="ph-hint">Nobody matches “{filter}”.</p>}
-          {found.length > shown.length && <p className="ph-hint" role="status">Showing {shown.length} of {found.length.toLocaleString('en-US')} people. Type a name, reference or email in Find to see the rest.</p>}
+          {found.length > shown.length && <p className="ph-hint" role="status">Showing {shown.length} of {found.length.toLocaleString('en-US')} people{first.length > 0 && `, first the ${first.length.toLocaleString('en-US')} that ${first.length === 1 ? 'needs' : 'need'} someone`}. Type a name, reference or email in Find to see the rest.</p>}
         </div>
       )}
       {open && <PersonDialog person={open === 'new' ? null : open} groups={groups.data ?? []} groupsReady={!!groups.data} sites={sites.data ?? []} multi={multi}
@@ -238,6 +242,16 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
   const [number, setNumber] = useState('')
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  /** Turning one off (or on) or removing it. One that is still on after all must never look as if it were off. */
+  const change = async (c: Credential, off: boolean, go: () => Promise<unknown>) => {
+    setProblem(null)
+    try { await go() } catch (e) {
+      setProblem(`${off ? `This ${c.kind === 'card' ? 'card' : 'PIN'} may still open doors. ` : ''}${e instanceof Error ? e.message : String(e)}`)
+    }
+    await list.reload()
+    await onChanged().catch(() => {})
+  }
   const add = async () => {
     setError(null)
     try {
@@ -257,12 +271,13 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
           <li key={c.id} className="pe-item">
             {c.kind === 'card' ? <>Card {c.card_facility != null ? `facility ${c.card_facility} ` : ''}{c.hint}</> : 'PIN'}{' '}
             <CredentialBadge c={c} holder={holder} />{' '}
-            <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void api.patch(`${base}/${c.id}`, { enabled: !c.enabled }).then(list.reload).then(onChanged)}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
-            <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => api.del(`${base}/${c.id}`).then(list.reload).then(onChanged)} />
+            <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void change(c, c.enabled, () => api.patch(`${base}/${c.id}`, { enabled: !c.enabled }))}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
+            <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => change(c, true, () => api.del(`${base}/${c.id}`))} />
           </li>
         ))}
         {list.data?.length === 0 && <li className="ph-hint">None yet.</li>}
       </ul>
+      <ErrorText>{problem ?? list.error}</ErrorText>
       <div className="pe-row">
         <div className="ph-field"><label htmlFor="c-kind">Add</label>
           <select id="c-kind" className="ph-input" value={kind} onChange={(e) => setKind(e.target.value as 'card' | 'pin')}><option value="card">A card</option><option value="pin">A PIN</option></select></div>

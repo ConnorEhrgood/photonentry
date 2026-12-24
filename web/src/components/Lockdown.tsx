@@ -16,8 +16,8 @@ const STATE: Record<string, { tone: 'ok' | 'info' | 'warning' | 'error'; text: s
   not_sent: { tone: 'error', text: 'Controller out of service' },
 }
 
-/** The organization's sites that are locked down now, checked again every few seconds. */
-export function useActiveLockdowns() {
+/** The organization's sites that are locked down now, checked again every few seconds. `old`: the last look failed, so they may not be any more. */
+export function useActiveLockdowns(): { list: Lockdown[]; old: boolean } {
   const { api } = useAuth()
   const { current, can } = useTenant()
   const allowed = !!current && can('entry.view')
@@ -28,7 +28,7 @@ export function useActiveLockdowns() {
     const t = setInterval(() => void reload(), LOCKDOWN_POLL_MS)
     return () => clearInterval(t)
   }, [allowed, reload])
-  return found.data ?? []
+  return { list: found.data ?? [], old: !!found.error }
 }
 
 /** What a lockdown does not cover (yet), in words for the banner: a door that is not locked down must never look as if it were. */
@@ -39,10 +39,11 @@ function openStill(l: Lockdown): string {
 }
 
 /** On every page while a site is locked down: where, why, since when, and by whom. */
-export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
+export function LockdownBanner({ lockdowns, old = false }: { lockdowns: Lockdown[]; old?: boolean }) {
   const { path } = useTenant()
   return (
     <div className="ph-banner ph-banner-error pe-lockdown-banner" role="alert">
+      {old && <p><strong>This may be out of date: we can’t check the lockdown right now.</strong> Don’t rely on it that these doors are still locked down. We keep trying.</p>}
       {lockdowns.map((l) => l.releasing ? (
         <p key={l.id}>
           <strong>{l.site}: the lockdown ended, but {l.doors.filter((d) => d.state !== 'done').length} door(s) have not confirmed the release yet</strong>.
