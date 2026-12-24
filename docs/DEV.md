@@ -84,6 +84,13 @@ the tests claim through the store (`store.claim`).
   - Remove the rest, in reverse: door schedules, users, access profiles, schedules.
   - The controller checks references when an object is stored or removed, and the simulator checks them strictly.
   - A refused step does not stop the ones after it. Every refusal is in `apply_error`, and the version is tried again after a minute.
+- **A lockdown test** (`doortest.c`): a command of its own (`lockdown_test`, with `seconds`), so that an older `entry-link` refuses it instead of locking
+  the door down for good. `tests/e2e/test_lockdown_test.py` walks through every way it can go wrong; a new way to lock a door down gets the same.
+  `lockdown-test.json` in the state directory says which one is on; whoever ends it holds `lockdown-test.lock`. New settings end a test, and it never
+  holds them up. The events are `PhotonEntry/LockdownTest/Started` and `/Ended` (`Why`: opened, time, stopped, or why it shows nothing).
+- **The readers' PIN length** (`reader.c`): only widened, only at doors in the settings, only where an authentication profile asks for a PIN; not Aperio's
+  or SmartIntego's. What the controller refuses is in the inventory (`pins`), not in `apply_error`.
+- **What only a newer cloud understands** (`pins`, `certificate` in the inventory) is sent only after settings that ask for it.
 - **After a lockdown** `entry-link` puts the door in the state its unlock schedule asks for at that moment (`door.c`, `door_release`). After a
   restart it locks down again every door that was locked down (`state.json`, `locked_down`).
 - **Events:**

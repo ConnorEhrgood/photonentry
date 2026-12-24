@@ -564,3 +564,14 @@ The findings are photon-suite's `audit-2026-12-22/ENT.md`, and PID-12 of `PID.md
 
 Migrations 0020 to 0024, all additive. Tested on a local Postgres and against the simulator and fakes; no controller, intercom, mail service, PhotonID or
 server was involved.
+
+## 2026-12-23: the lockdown's open points (branch `feature/lockdown-followups`, not merged, nothing deployed)
+
+What the reviews of the December audit left open. No controller, reader or intercom was involved: the simulator, and the real `entry-link`.
+
+- **One door out of a lockdown, and in again**, with who and why (`POST .../lockdown/release`); the page and the banner say what is so while a controller is
+  offline, and a door that left the lockdown by itself is told (migration 0025).
+- **The installer's lockdown test** before the sign-off (§7.2): `app/routes/lockdown_test.py`, `app/locktests.py`, `acap/entry-link/app/doortest.c` (migration 0026).
+- **PIN length:** `entry-link` sets the readers, and the Doors page says where that did not work (`acap/entry-link/app/reader.c`, `app/pins.py`).
+- **HTTPS from the intercoms to `entry-link`**, per intercom, with the certificate pinned if wanted (`acap/entry-link/app/tls.c`, migration 0027).
+- New bench tests: H15 (the lockdown test), H16 (PINs); H8 has the steps for HTTPS.

@@ -143,11 +143,16 @@ the December 2026 audit, photon-suite `audit-2026-12-22/ENT.md`). Tick a line wi
 - [ ] Unlock schedule removed, and door removed, during open hours: the door locks.
 - [ ] A schedule removed while still linked to a door: what the controller answers, and that cards are still removed.
 - [ ] Time zone, both daylight-saving changes, a holiday, and the time server unreachable. Clock wrong by 1, 5 and 60 minutes.
-- [ ] PINs of 4, 6 and 8 digits (then set `PIN_MAX_DIGITS` to what the reader takes), and what the controller does after many wrong ones.
+- [ ] PINs of 4, 6 and 8 digits, with and without `#`, after `entry-link` has set the readers (H16; then `PIN_MAX_DIGITS` to what they take), and what
+      the controller does after many wrong ones.
+- [ ] **The lockdown test always ends** (H15), above all the controller's own release with `entry-link` and its helper stopped. Until this is ticked,
+      nobody uses it at a door that people need.
+- [ ] One door released from a running lockdown and put back, with the controller online and offline: the page says what the door does.
 - [ ] Offline for 24 hours with a removal waiting: the card stops within a minute of reconnecting. Also power cycled while offline.
 - [ ] Lockdown across a controller restart, with a valid card, and with the owner's override.
 - [ ] The same card number given to a second person while the controller is offline.
-- [ ] The intercom's web relay over HTTPS (H8). If it does not work: the intercoms are on a network of their own at every site (ENT-B-2).
+- [ ] The intercom's web relay over HTTPS (H8), "Encrypted" and then pinned, by the steps in `sim/reference/AKUVOX-AUTOP.md` §7. If it does not work:
+      the intercoms are on a network of their own at every site (ENT-B-2).
 
 **B. Code, before any customer door:**
 - [ ] ENT-1, ENT-2 and ENT-3 fixed and shown on the bench.

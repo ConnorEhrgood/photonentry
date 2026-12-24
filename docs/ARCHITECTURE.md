@@ -277,12 +277,14 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H5 | Akuvox (S535) as a reader: 34-bit Wiegand into the A1610; a DESFire card with our key, through the encoder; MIFARE and a 125 kHz card; PIN in both modes; card check off; relay idle | The Axis decides every credential; the intercom never fires its relay |
 | H6 | Akuvox calls through a **staging FusionPBX**: audio, DTMF, H.264 to a Grandstream video phone, early video through a ring group, video to a WebRTC softphone | Audio and DTMF through a ring group; video results written down |
 | H7 | Unlock from a call: DTMF → Akuvox web relay → `entry-link` → door, with the internet cut | The door opens; the event names the call |
-| H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4; **and whether the web relay and the action URLs work over HTTPS** with a certificate `entry-link` makes itself (then the opening key is no longer readable on the local network: ENT-B-2) | All settings applied with no web-page visit |
+| H8 | Akuvox auto-provisioning from a staging server: HTTPS, encrypted files, every setting in §3.4; **and HTTPS from the web relay and the action URLs to `entry-link`** (built 2026-12-23, switched on per intercom; steps in sim/reference/AKUVOX-AUTOP.md §7), first "Encrypted", then "only this controller's certificate" (ENT-B-2) | All settings applied with no web-page visit; the door opens from a call over HTTPS; the key is in no packet of a capture; pinned, a fake controller gets no request, and the intercom still fetches its settings and its calls work |
 | H9 | QR visitor pass: a QR code with a credential number read by the Akuvox, passed by Wiegand, accepted by the Axis within its time window | Works offline (needs a QR-to-card model: S539, X915V2 or E16V2) |
 | H10 | Bench door: strike (fail-secure), maglock (fail-safe), lock power supply with fire-alarm input, REX, door contact, simulated fire relay | Fire release drops the maglock whatever the software says |
 | H12 | **Leaving during a lockdown** (sim/reference/AXIS-LOCKDOWN.md §3, 6 to 11): exit button on the controller's REX input, exit button that cuts the power, lever; strike and maglock; a lockdown and a release sent twice; the emergency override; an unlock schedule that ends during the lockdown; a restart and a power cut during it | Written down per lock and exit type; no lockdown on any door where leaving failed |
 | H13 | **The clock** (sim/reference/AXIS-TIME.md): the factory time zone and time servers; the site's zone set by `entry-link`; both daylight-saving changes; a holiday; no time server; the clock wrong by 1, 5 and 60 minutes | Doors unlock at the site's hours; a wrong clock shows in the app within a minute |
 | H14 | **Taking away**: an unlock schedule, and a door, removed during open hours; a schedule still in use removed; a controller taken out of service | The door locks; cards are gone whatever the controller refuses |
+| H15 | **The lockdown test** (§7.2; sim/reference/AXIS-LOCKDOWN.md §4): the whole minute; the door opened; `entry-link` stopped, killed and removed during it; the controller restarted and powered off during it; its clock moved an hour both ways; a real lockdown during it | The door is released every time, within 75 seconds, and says so in the app. If the controller's own release does not work, the test stays off |
+| H16 | **PIN length** (sim/reference/AXIS-PACS.md §7.6): what the readers had; that `entry-link` sets 4 to 8 with `#`; PINs of 4, 6 and 8 digits with and without `#`, on an OSDP and a Wiegand reader and through an Akuvox keypad | Every PIN the app gives out opens the door; the Doors page is right about a reader set back to 4 |
 | H11 | UL Product iQ: A1210 and A1610 listings and their conditions; the -B variants | Written down |
 
 **The bench kit (Connor decides; nothing is bought):**
@@ -453,6 +455,20 @@ not reviewed these rules yet (Connor arranges it), and the attorney's answer on 
 
 A record does not expire; records signed before the three exit questions show "Not recorded".
 
+**Trying a lockdown before signing (built 2026-12-23; `app/routes/lockdown_test.py`, `acap/entry-link/app/doortest.h`).** A lockdown leaves an unsigned
+door alone, and the form asks whether people can leave during one. So the installer, standing at the door with a phone, locks that one door down for
+60 seconds and goes out.
+- **It always ends.** Four things end it, and none needs the cloud or another one of them: `entry-link` (when the door opens, or when the time is up,
+  by a clock that only goes up); a helper process, when `entry-link` hangs or dies; a door schedule on the controller, with both of those dead; and
+  `entry-link`'s next start. All are in place before the door is locked down, or it is not locked down. When the controller has not said that it is over,
+  the app says so, mails whoever may lock down, and sends the release until the door confirms it.
+- **Where:** a door that was never in service. At any other door people may be passing: a partner's installer needs the agreement of one of the
+  organization's own admins (for an hour, at that door); their own admins agree by starting it. Never where people leave by a button or sensor
+  through the controller, during a real lockdown, or at a controller that is offline. A real lockdown that begins meanwhile takes the door over.
+- **The result** is the installer's word next to what the controller saw ("the door opened 12 s into it"), and goes into the form and the record. If
+  somebody did not get out, the door cannot be signed off, and no lockdown locks it, also if it was in service, until a test there succeeds.
+- **Open (Connor):** whether the form may still be ticked without the app's test (trying it with the buttons unplugged). Now it may.
+
 ### 7.3 Who may act remotely
 
 `entry.door.unlock`, `entry.lockdown`, `entry.credential.issue`, `entry.visitors.manage` and `entry.emergency.open` are sensitive capabilities, gated by the partner
@@ -478,7 +494,9 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 - Card numbers are encrypted (Fernet `SECRETS_KEY`).
 - PINs are encrypted in the cloud (Fernet), because the controllers need them in clear; they are never shown again after entry.
 - New PINs have 6 to 8 digits and are not obvious ones (`app/pins.py`, audit 2026-12-22 ENT-10), and 5 wrong PINs within 5 minutes at one
-  reader raise an alert. **Open (Connor):** the minimum, and card plus PIN on outside doors.
+  reader raise an alert. **How long a PIN a reader takes** is set on the controller, per reader; Axis's own setup writes 4, and then no longer PIN
+  ever counts. `entry-link` widens the doors' readers to 4 to 8 digits with `#` as the end key, and the Doors page says where that does not fit. So
+  people type their PIN **and then #**. With one length for everybody (`PIN_MIN_DIGITS` = `PIN_MAX_DIGITS`) the last digit is enough. **Open (Connor):** the minimum, and card plus PIN on outside doors.
 - No biometrics in R1.
 
 ### 7.6 Device security
@@ -489,10 +507,19 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   - the controller itself: NTP (UDP 123) to its time server, `time.cloudflare.com` and `time.nist.gov` unless the network offers one. Without
     the right time its schedules are wrong, and more than five minutes off the link refuses it;
   - intercoms: to `entry-link`'s port on their door's controller, Vox, our provisioning address and NTP. Not to each other, not to anything else.
-- **The key that opens the door from a call crosses that network unencrypted** (`http://<controller>/v1/relay?…&key=…`; audits ENT-B-2). Whoever
-  listens there can open that door. Until the bench shows that Akuvox's web relay does HTTPS (H8), the network of their own is the protection:
+- **The key that opens the door from a call crosses that network unencrypted** (`http://<controller>/v1/relay?…&key=…`; audits ENT-B-2), unless HTTPS
+  is switched on at that intercom (below). Whoever listens there can open that door. Until the bench shows that Akuvox's web relay does HTTPS (H8),
+  the network of their own is the protection:
   the installer confirms it on the intercom, which says "Network not confirmed" until then. `entry-link` opens only within two minutes of a call
   that the intercom reported, which is no protection here: whoever has the key can report a call with it too.
+- **HTTPS from an intercom to `entry-link`** (built 2026-12-23, off by default, switched on per intercom under Change, Advanced; `acap/entry-link/app/tls.h`):
+  - `entry-link` makes a key and a certificate when the first intercom needs them, and reports the certificate over our own signed link. HTTP and HTTPS
+    share the port. The certificate names the controller's address on that network and is valid from 2020 to 2049, because no clock there can be trusted.
+  - The intercom gets `https://` addresses at its next hourly fetch. Until its first request over HTTPS, plain HTTP still opens the door; from then on
+    its key counts in no other way, also after a restart. The app then asks for new secrets, because the old key was readable.
+  - **Encrypted** stops whoever listens. **Pinned** also stops whoever sits in between: the intercom accepts only that certificate, and the
+    authorities behind our own names (`app/certs/intercom-ca.pem`, `INTERCOM_CA_FILE`), for everything it connects to. With a wrong list it cannot fetch
+    its settings any more, so it comes second, and after the bench.
 - **When an intercom's address or passwords were seen** (audit 2026-12-22, ENT-12): "Someone may have seen it" stops the old provisioning address
   at once, and someone types the new one in. Its phone password is changed too (in PhotonVox for a door station), and the app says so until it is.
   "Make new secrets" is the routine: the intercom moves by itself, and it is not done twice before the intercom has fetched.
