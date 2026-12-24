@@ -35,7 +35,8 @@ typedef struct {
 int doortest_begin(doortest *t, const char *state_dir, vapix *v, const char *id, const char *door, int seconds);
 
 /* Release the door and put everything back. `keep`: a real lockdown of this door begins, so it stays locked down, and only what would end that is
- * put away. 0, or -1 with `v->fault` set: try again. */
+ * put away. 0; 1: over as well, but the door's own schedule is gone from the controller, so the settings have to be applied again; or -1 with
+ * `v->fault` set: try again. */
 int doortest_end(doortest *t, const char *state_dir, vapix *v, int keep);
 
 /* While a test runs, a few times a second: why it should end now ("opened", "time"), or NULL. */

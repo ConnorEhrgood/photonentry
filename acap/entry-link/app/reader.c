@@ -15,6 +15,12 @@ static int int_of(const cJSON *o, const char *key) {
     return cJSON_IsNumber(n) ? n->valueint : 0;
 }
 
+/* As the cloud takes it (0 to 99): one odd reader must not make it refuse everything this controller says. */
+static int digits_of(const cJSON *o, const char *key) {
+    int n = int_of(o, key);
+    return n < 0 ? 0 : n > 99 ? 99 : n;
+}
+
 static const cJSON *by_token(const cJSON *list, const char *token) {
     const cJSON *o;
     cJSON_ArrayForEach(o, list) if (strcmp(text_of(o, "token"), token) == 0) return o;
@@ -115,7 +121,7 @@ void readers_report(vapix *v, cJSON *inventory) {
             cJSON_ArrayForEach(dev, cJSON_GetObjectItemCaseSensitive(ap, "IdPointDevice")) {
                 cJSON *r = get(v, "axtid:GetIdPoint", "IdPoint", text_of(dev, "IdPoint"));
                 if (!r) { known = 0; continue; }
-                int lo = int_of(r, "MinPINSize"), hi = int_of(r, "MaxPINSize");
+                int lo = digits_of(r, "MinPINSize"), hi = digits_of(r, "MaxPINSize");
                 const char *key = lo == hi ? "" : text_of(r, "EndOfPIN");
                 if (max == 0 || hi < max) snprintf(end, sizeof end, "%s", key);
                 if (max == 0 || hi < max) max = hi;

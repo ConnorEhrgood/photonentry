@@ -260,21 +260,37 @@ int doortest_begin(doortest *t, const char *state_dir, vapix *v, const char *id,
     if (rc == 0 && write_test(t, state_dir) != 0) rc = refuse(v, "the test cannot be written to the controller's disk");
     if (rc == 0) rc = door_schedule_link(v, door, TOKEN, NULL, 0);
     if (rc == 0 && start_helper(t, state_dir, v, seconds) != 0) rc = refuse(v, "the helper that would end the test did not start");
+    /* The controller's own end counts from `begun`: with one this slow it could be over before the door is locked down, and then it ends nothing. */
+    time_t latest = begun + seconds + HELPER_LATE_S - 1;
+    if (rc == 0 && mono_now() >= latest) rc = refuse(v, "the controller answers too slowly for a test: try again later");
     if (rc == 0) {
         rc = door_lockdown(v, door);
         if (rc == 0 && (door_mode(v, door, mode) != 0 || strcmp(mode, "LockedDown") != 0)) rc = refuse(v, "the controller did not lock the door down");
     }
     if (rc == 0) {
         t->started = mono_now();
-        t->until = t->started + seconds < begun + seconds + HELPER_LATE_S - 1 ? t->started + seconds : begun + seconds + HELPER_LATE_S - 1;
+        t->until = t->started + seconds < latest ? t->started + seconds : latest;
         return 0;
     }
     char why[sizeof v->fault];
     memcpy(why, v->fault, sizeof why);
     /* What the cloud makes of these words: app/locktests.py MAY_HOLD. */
-    if (doortest_end(t, state_dir, v, 0) != 0) snprintf(v->fault, FAULT_MAX, "the door may be locked down until the controller answers: %.400s", why);
+    if (doortest_end(t, state_dir, v, 0) < 0) snprintf(v->fault, FAULT_MAX, "the door may be locked down until the controller answers: %.400s", why);
     else memcpy(v->fault, why, sizeof why);
     return -1;
+}
+
+/* Link the door to its own schedule again. Settings that arrived while the test could not be ended have done that already, perhaps with another
+ * schedule or none: then theirs stays, or a door would stand open by hours that somebody took away. `lost`: the controller does not take the old one
+ * (it was removed meanwhile), so the door has none until the settings are applied again. 0, or -1: try again. */
+static int own_schedule_back(doortest *t, vapix *v, int *lost) {
+    char now[sizeof t->schedule];
+    if (door_schedule_link(v, t->door, NULL, now, sizeof now) != 0) return -1;
+    if (strcmp(now, TOKEN) != 0 || door_schedule_link(v, t->door, t->schedule, NULL, 0) == 0) return 0;
+    if (!v->answered || !t->schedule[0] || door_schedule_link(v, t->door, "", NULL, 0) != 0) return -1;
+    LOG_WARN("door %s: its schedule %s is gone from the controller; the settings are applied again", t->door, t->schedule);
+    *lost = 1;
+    return 0;
 }
 
 int doortest_end(doortest *t, const char *state_dir, vapix *v, int keep) {
@@ -286,7 +302,8 @@ int doortest_end(doortest *t, const char *state_dir, vapix *v, int keep) {
     }
     /* The test's schedule must go before anybody locks this door down for real: it would release that lockdown too. Then the door's own schedule
      * says how it stands now. */
-    if (door_schedule_link(v, t->door, t->schedule, NULL, 0) != 0 || (!keep && door_release(v, t->door) != 0)) return -1;
+    int lost = 0;
+    if (own_schedule_back(t, v, &lost) != 0 || (!keep && door_release(v, t->door) != 0)) return -1;
     remove_schedule(v);
     stop_helper(t);
     int fd = lock_file(state_dir);
@@ -296,7 +313,7 @@ int doortest_end(doortest *t, const char *state_dir, vapix *v, int keep) {
     if (fd >= 0) close(fd);
     t->door[0] = '\0';
     t->ended = mono_now();
-    return 0;
+    return lost;
 }
 
 const char *doortest_watch(doortest *t, vapix *v) {

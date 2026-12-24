@@ -830,10 +830,12 @@ def test_readers_that_are_not_ours_to_set_are_reported(world, monkeypatch):
     assert w.cloud.store.get(cid).apply_error == "" and w.device.calls.count("axtid:SetIdPoint") == 1          # only the side door's was tried
     until(lambda: all(d.pins for d in w.cloud.store.get(cid).inventory.doors), "what the readers take")
     assert [(d.pins.min, d.pins.max, d.pins.end) for d in w.cloud.store.get(cid).inventory.doors] == [(4, 4, "")] * 2
+    # A size that the cloud does not take: reported as the most it does. It would refuse every word from this controller otherwise, a lockdown's answer too.
+    st["IdPoint"][front]["MaxPINSize"], st["IdPoint"][front]["MinPINSize"] = 4096, -1
     st["AccessPoint"][f"Axis-{MAC}:ap2in"]["AuthenticationProfile"] = ["CardOnly", "REXOnly"]
     send(w, cid, front_and_side(w, cid, holiday_calendar_id=None))
-    until(lambda: [d.pins.max for d in w.cloud.store.get(cid).inventory.doors] == [4, 0], "a door that takes no PIN")
-    assert st["IdPoint"][side]["MaxPINSize"] == 4
+    until(lambda: [d.pins.max for d in w.cloud.store.get(cid).inventory.doors] == [99, 0], "a door that takes no PIN")
+    assert st["IdPoint"][side]["MaxPINSize"] == 4 and carry_out(w, cid, "lock", DOOR1).ok
 
 
 # ---- the intercoms' endpoint (BUILD-GUIDE §5): unlock from a call, action URLs ----

@@ -87,7 +87,7 @@ the tests claim through the store (`store.claim`).
 - **A lockdown test** (`doortest.c`): a command of its own (`lockdown_test`, with `seconds`), so that an older `entry-link` refuses it instead of locking
   the door down for good. `tests/e2e/test_lockdown_test.py` walks through every way it can go wrong; a new way to lock a door down gets the same.
   `lockdown-test.json` in the state directory says which one is on; whoever ends it holds `lockdown-test.lock`. New settings end a test, and it never
-  holds them up. The events are `PhotonEntry/LockdownTest/Started` and `/Ended` (`Why`: opened, time, stopped, or why it shows nothing).
+  holds them up; if they could not end it, they still count: the end puts the door's own schedule back only where the test's is still linked. The events are `PhotonEntry/LockdownTest/Started` and `/Ended` (`Why`: opened, time, stopped, or why it shows nothing).
 - **The readers' PIN length** (`reader.c`): only widened, only at doors in the settings, only where an authentication profile asks for a PIN; not Aperio's
   or SmartIntego's. What the controller refuses is in the inventory (`pins`), not in `apply_error`.
 - **What only a newer cloud understands** (`pins`, `certificate` in the inventory) is sent only after settings that ask for it.

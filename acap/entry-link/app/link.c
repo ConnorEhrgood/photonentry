@@ -372,10 +372,12 @@ static void note_test(link_state *s, const doortest *t, const char *topic, const
 static int end_test(link_state *s, vapix *v, const char *why) {
     if (!s->test.door[0]) return 0;
     doortest was = s->test;
-    if (doortest_end(&s->test, s->cfg->state_dir, v, strcmp(why, "lockdown") == 0) != 0) {
+    int rc = doortest_end(&s->test, s->cfg->state_dir, v, strcmp(why, "lockdown") == 0);
+    if (rc < 0) {
         LOG_ERR("the lockdown test at %s is not over yet: %s", was.door, v->fault);
         return -1;
     }
+    if (rc > 0) s->applied_at = 0;               /* the control thread applies the settings again */
     LOG_INFO("the lockdown test at %s is over: %s", was.door, why);
     note_test(s, &was, "PhotonEntry/LockdownTest/Ended", why);
     return 0;
@@ -1091,7 +1093,7 @@ int link_run(const link_config *cfg) {
     vapix v = {cfg->vapix_base, cfg->vapix_user, cfg->vapix_pass, http_client_new(), ""};
     int left = doortest_recover(&s->test, cfg->state_dir);
     doortest was = s->test;
-    int over = left && doortest_end(&s->test, cfg->state_dir, &v, 0) == 0;
+    int ended = left ? doortest_end(&s->test, cfg->state_dir, &v, 0) : -1, over = ended >= 0;
     if (left && !over) LOG_ERR("the lockdown test at %s is not over yet: %s", was.door, v.fault);
     s->key = key_load_or_create(cfg->state_dir);
     if (!s->key || key_public(s->key, s->pub, s->kid) != 0) {
@@ -1106,7 +1108,7 @@ int link_run(const link_config *cfg) {
     save_state(s);
     s->results = cJSON_CreateArray();
     s->started = mono_now();
-    s->applied_at = s->started;                    /* the settings on disk were applied before the restart; drift is checked hourly */
+    s->applied_at = ended > 0 ? 0 : s->started;    /* the settings on disk were applied before the restart; drift is checked hourly */
     LOG_INFO("entry-link %s, key %s, claim code %s, %d events queued, settings version %ld", APP_VERSION, s->kid, s->claim,
              queue_size(&s->queue), s->applied_version);
 

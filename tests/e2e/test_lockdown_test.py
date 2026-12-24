@@ -412,6 +412,90 @@ def test_without_every_way_to_end_it_the_door_is_not_locked_down(world, missing,
     assert carry_out(w, cid, "access", DOOR2).ok
 
 
+@pytest.mark.parametrize("what", ["clock", "schedule"])
+def test_a_test_that_does_not_begin_leaves_the_doors_own_schedule_alone(world, what, monkeypatch):
+    """Found in review: a test refused before it had looked at the door's schedule "put back" none, and the door stayed locked in open hours, up to an hour."""
+    from axis_sim import server
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert mode(w, DOOR1) == "Unlocked"
+    if what == "clock":
+        real_cgi = server.cgi
+        monkeypatch.setattr(server, "cgi", lambda dev, name, body: {"error": {"message": "no"}} if name == "time.cgi" else real_cgi(dev, name, body))
+    else:
+        real = server.Api._set
+
+        def refuse(api, kind, msg):
+            if kind == "Schedule":
+                raise server.Fault("env:Receiver", "ter:Action", "ter:Failure", "full", "Failure")
+            return real(api, kind, msg)
+        monkeypatch.setattr(server.Api, "_set", refuse)
+    assert not ask(w, cid, door=DOOR1).ok
+    assert mode(w, DOOR1) == "Unlocked" and w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == "pe-d-front"
+    clean(w)
+
+
+def test_settings_that_arrive_while_a_test_cannot_be_ended_stay(world, monkeypatch):
+    """Found in review: when the controller let the door go again, the test put the door's old schedule back: hours that somebody had taken away meanwhile.
+    With that schedule gone from the controller the test was never over, and the settings were never checked again."""
+    from axis_sim import server
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    begin(w, cid, door=DOOR1)
+    real, stuck = server.Api.call, [1]
+
+    def holds(api, endpoint, body):
+        if stuck and "tdc:LockDownReleaseDoor" in body:
+            raise server.Fault("env:Receiver", "ter:Action", "ter:Failure", "busy", "Failure")
+        return real(api, endpoint, body)
+    monkeypatch.setattr(server.Api, "call", holds)
+    send(w, cid, front_and_side(w, cid, office=False))                                 # the door has no open hours any more
+    assert mode(w, DOOR1) == "LockedDown" and w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == ""
+    stuck.clear()
+    until(lambda: over(w, cid), "the end in the cloud")
+    assert mode(w, DOOR1) == "Locked" and w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == ""
+    clean(w)
+
+
+def test_a_doors_schedule_that_is_gone_after_a_test_comes_back_with_the_settings(world):
+    """Somebody removed it at the controller's own page: the test is over all the same, and the settings are applied again at once, not in an hour."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    begin(w, cid, door=DOOR1)
+    with w.device.lock:
+        w.device.store["DoorScheduleConfiguration"].pop("pe-d-front")
+    walk_through(w, DOOR1)
+    until(lambda: over(w, cid), "the end in the cloud")
+    assert mode(w, DOOR1) != "LockedDown"
+    until(lambda: w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == "pe-d-front" and mode(w, DOOR1) == "Unlocked", "the settings again")
+    clean(w)
+
+
+def test_a_controller_too_slow_for_its_own_end_locks_nothing_down(world, monkeypatch):
+    """Its own end counts from before everything was ready. Over before the door is locked down, it would end nothing."""
+    from axis_sim import server
+    w = world
+    cid = claim(w)
+    real, asked = server.Api.call, []
+
+    def slow(api, endpoint, body):
+        asked.append(next(iter(body)))
+        if "axsch:SetSchedule" in body and "pe-t-test" in str(body):
+            time.sleep(5.5)
+        return real(api, endpoint, body)
+    monkeypatch.setattr(server.Api, "call", slow)
+    got = ask(w, cid, seconds=2)
+    assert not got.ok and "too slowly" in got.error and "tdc:LockDownDoor" not in asked
+    assert mode(w, DOOR2) == "Locked"
+    clean(w)
+
+
 def test_an_open_door_or_a_late_or_lost_command_is_no_test(world):
     w = world
     cid = claim(w)
