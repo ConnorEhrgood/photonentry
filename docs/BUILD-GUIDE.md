@@ -125,7 +125,7 @@ Visitor passes (QR as a credential number, and PIN), the phone unlock page, lock
 
 1. Build `entry-link` with Axis's ACAP Native SDK container (the free public image) on LXC 800. Use the app service account from D-Bus
    (AXIS OS 11.8+) instead of the simulator's configured login.
-2. **GATE H (Connor):** the bench kit (ARCHITECTURE §3.6, about $2.9k). Then bench tests H1–H14, written up in `docs/SPIKES.md`. Any
+2. **GATE H (Connor):** the bench kit (ARCHITECTURE §3.6, about $2.9k). Then bench tests H1–H16 in the order of `docs/BENCH-DAY.md`, written up in `docs/SPIKES.md`. Any
    difference between the simulator and the real controller is fixed in the simulator first, then in the code.
 3. **GATE S (Connor):** an axis.com account for app signing (Photon's name, Connor the holder). The signing key is kept like PhotonBoard's
    release key.
@@ -135,7 +135,7 @@ Visitor passes (QR as a credential number, and PIN), the phone unlock page, lock
 **GATE P (Connor).** Nothing goes to production, and no real door is connected, until every line below is done and written down (the list of
 the December 2026 audit, photon-suite `audit-2026-12-22/ENT.md`). Tick a line with the date and where the result is.
 
-**A. On the bench** (gate H, on top of H1 to H11), each written up in `docs/SPIKES.md` with the firmware version and the result:
+**A. On the bench** (gate H, on top of H1 to H11; all of it in one plan of half a day: `docs/BENCH-DAY.md`), each written up in `docs/SPIKES.md` with the firmware version and the result:
 - [ ] The VAPIX firmware track is ordered or flashed, not Secure Entry (`sim/reference/AXIS-LOCKDOWN.md`).
 - [ ] Leaving through a strike, a magnetic lock and an exit button wired through the controller: in normal use, during a lockdown, with the power
       off, with the controller off, and with `entry-link` stopped.
@@ -146,7 +146,7 @@ the December 2026 audit, photon-suite `audit-2026-12-22/ENT.md`). Tick a line wi
 - [ ] PINs of 4, 6 and 8 digits, with and without `#`, after `entry-link` has set the readers (H16; then `PIN_MAX_DIGITS` to what they take), and what
       the controller does after many wrong ones.
 - [ ] **The lockdown test always ends** (H15), above all the controller's own release with `entry-link` and its helper stopped. Until this is ticked,
-      nobody uses it at a door that people need.
+      it is switched off (`LOCKDOWN_TESTS`).
 - [ ] One door released from a running lockdown and put back, with the controller online and offline: the page says what the door does.
 - [ ] Offline for 24 hours with a removal waiting: the card stops within a minute of reconnecting. Also power cycled while offline.
 - [ ] Lockdown across a controller restart, with a valid card, and with the owner's override.
