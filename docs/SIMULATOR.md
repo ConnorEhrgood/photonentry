@@ -52,10 +52,14 @@ Each is a guess to check on the bench (ARCHITECTURE §3.6).
 13. **The time zone** a controller comes with, and its time servers: the simulator starts in the site's zone, with a time client that takes its
     servers from the network and finds none. `entry-link` sets the site's zone, and time servers when there are none
     (`sim/reference/AXIS-TIME.md`). A changed zone counts at once for every schedule.
-14. **The PIN length** a reader takes: `MinPINSize` 4, `MaxPINSize` 8, `EndOfPIN` `#`. The simulator returns them but does not enforce them.
+14. **The PIN length** a reader takes: `MinPINSize` 4, `MaxPINSize` 4, `EndOfPIN` `#`, as Axis's own setup writes them. At the maximum the digits count
+    at once (the rest is lost); a shorter PIN counts with the end key, which the harness presses; one below the minimum never does.
 15. **A request to exit, or a valid card, at a locked-down door** is logged as granted and the door stays locked (Axis: `AccessDoor` requests are
     ignored in `LockedDown`; what is logged is not documented). This is why a lockdown leaves doors alone whose exit button or sensor works
     through the controller.
+
+16. **Enter actions of a door schedule:** `NoAction` does nothing, `LockDownRelease` ends a lockdown (Axis lists both and says no more). The lockdown
+    test's last safeguard rests on this: bench H15.
 
 ## Not simulated
 

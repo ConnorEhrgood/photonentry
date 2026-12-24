@@ -47,6 +47,9 @@ def test_orders_that_undo_each_other_live_equally_long():
     """entry-link tells the newer of two by when they expire (acap/entry-link/app/link.c `superseded`)."""
     ttl = store_module.COMMAND_TTL_S
     assert ttl["lock"] == ttl["unlock"] and ttl["lockdown"] == ttl["lockdown_release"]
+    # entry-link has the numbers too: a test is compared with them (link.c).
+    source = open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "acap", "entry-link", "app", "link.c")).read()
+    assert f"#define LOCKDOWN_TTL_S {ttl['lockdown']} " in source and f"#define TEST_TTL_S {ttl['lockdown_test']} " in source
 
 
 def test_hello_records_a_pending_controller_and_refreshes_it(store):
@@ -122,6 +125,24 @@ def test_commands_expire_redeliver_and_finish_once(store):
     store.finish_command(c.id, "cmd_unknown", True, "")
     st = store.command_state(cmd.id)
     assert st.done and st.ok and st.error == ""
+
+
+def test_of_several_orders_that_undo_each_other_only_the_newest_goes_out(store):
+    """A controller that was away gets what is wanted now, not everything that was wanted meanwhile."""
+    c = _claimed(store)
+    ask = lambda kind, door, s: store.command(c.id, kind, door, "Jane", T0 + timedelta(seconds=s))  # noqa: E731
+    release, down = ask("lockdown_release", "d1", 0), ask("lockdown", "d1", 1)
+    other, unlock, access, lock = ask("lockdown", "d2", 2), ask("unlock", "d1", 3), ask("access", "d1", 4), ask("lock", "d1", 5)
+    assert [x.id for x in store.due_commands(c.id, T0 + timedelta(seconds=6))] == [down.id, other.id, access.id, lock.id]
+    # A lockdown test takes nobody's place, whenever it was asked for; everything else takes a test's.
+    real, test = ask("lockdown", "d3", 6), store.command(c.id, "lockdown_test", "d3", "Ann", T0 + timedelta(seconds=7), 60)
+    early = store.command(c.id, "lockdown_test", "d4", "Ann", T0 + timedelta(seconds=7), 60)
+    after = ask("lockdown_release", "d4", 8)
+    assert [(x.id, x.seconds) for x in store.due_commands(c.id, T0 + timedelta(seconds=9))] == [(real.id, None), (test.id, 60), (after.id, None)]
+    assert store.command_state(early.id).error == "a newer command took its place" and store.command_state(test.id).command.seconds == 60
+    for old in (release, unlock):
+        st = store.command_state(old.id)
+        assert (st.done, st.ok, st.error) == (True, False, "a newer command took its place")
 
 
 def test_commands_are_per_controller_and_only_in_service(store):

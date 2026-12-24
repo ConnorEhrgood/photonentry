@@ -135,8 +135,13 @@ def apply_site(db: Session, site_id: uuid.UUID, holder_ids: Optional[Set[uuid.UU
 
 
 def new_intercom_key(db: Session, site_id: uuid.UUID, intercom_id: str, secret_sha256: str, by: Optional[uuid.UUID], now: datetime) -> Optional[str]:
-    """An intercom's relay key was made new (app/routes/intercoms.py `rotate`): the old one stops opening the door at once. The site's published
-    settings get only the new hash; "sent", "waiting", or None when the site has never been published with this intercom."""
+    """An intercom's relay key was made new (app/routes/intercoms.py `rotate`): the old one stops opening the door at once."""
+    return change_intercom(db, site_id, intercom_id, {"secret_sha256": secret_sha256}, by, now)
+
+
+def change_intercom(db: Session, site_id: uuid.UUID, intercom_id: str, change: Dict[str, Any], by: Optional[uuid.UUID], now: datetime) -> Optional[str]:
+    """What an intercom may open its door with changed: its key, or whether it uses HTTPS. The site's published settings get only that; "sent",
+    "waiting", or None when the site has never been published with this intercom."""
     publishing.lock_site(db, site_id)
     snap, site = db.get(SitePublication, site_id), db.get(Site, site_id)
     if snap is None or site is None:
@@ -145,7 +150,7 @@ def new_intercom_key(db: Session, site_id: uuid.UUID, intercom_id: str, secret_s
     entries = doc.get("intercoms", [])
     if not any(e.get("id") == intercom_id for e in entries):
         return None
-    doc = {**doc, "intercoms": [{**e, "secret_sha256": secret_sha256} if e.get("id") == intercom_id else e for e in entries]}
+    doc = {**doc, "intercoms": [{k: v for k, v in {**e, **change}.items() if v is not False} if e.get("id") == intercom_id else e for e in entries]}
     snap.document = crypto.seal_json(doc)
     db.flush()
     return _republish(db, site, by, now)

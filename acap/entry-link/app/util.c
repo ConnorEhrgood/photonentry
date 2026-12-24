@@ -89,6 +89,12 @@ time_t parse_iso_utc(const char *s) {
     return timegm(&tm);
 }
 
+time_t mono_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + 1000000;                     /* the offset keeps "0: do it now" true right after the controller starts */
+}
+
 void now_iso(char *buf, size_t size) {
     time_t t = time(NULL);
     struct tm tm;

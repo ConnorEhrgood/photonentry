@@ -7,6 +7,11 @@ the intercom once (the provisioning address), and is audited.
 The intercom reaches entry-link on its door's controller: at the address the controller reports (`local_endpoint` in its health), unless the
 admin sets `relay_address` (a NAT, another port). A new intercom, or a changed relay password, reaches entry-link at the next publish.
 
+**HTTPS to entry-link** (`relay_tls`, audits ENT-B-2) is switched on per intercom, and reaches the door's controller at once: it makes a certificate
+and reports it; the intercom moves at its next hourly fetch; and from its first request over HTTPS the controller takes its key in no other way
+(`relay_tls_seen_at`). Until then plain HTTP still opens the door, so nothing stops working on the way. The key was readable before: the app asks for
+new secrets then. Switched off, plain HTTP counts again at once.
+
 The SIP account is a PhotonVox door station's (`vox_station_id`, once the organization has connected PhotonVox: copied at once and every hour
 after, docs/VOX.md), or typed in.
 """
@@ -85,6 +90,7 @@ class IntercomPatch(BaseModel):
     sip_password: Optional[str] = Field(default=None, max_length=128)
     vox_station_id: Optional[str] = Field(default=None, pattern=_STATION)
     own_network: Optional[bool] = None
+    relay_tls: Optional[str] = Field(default=None, pattern="^(off|on|pinned)$")
 
     @field_validator("mac")
     @classmethod
@@ -107,6 +113,13 @@ def relay_target(db: Session, i: Intercom) -> str:
     c = db.get(Controller, door.controller_id) if door is not None else None
     reported = str(((c.health or {}) if c is not None else {}).get("local_endpoint", ""))
     return reported if lan_endpoint(reported) else ""
+
+
+def certificate(db: Session, i: Intercom) -> str:
+    """The certificate of entry-link on the controller of the intercom's door, as that reports it ("" until it has one)."""
+    door = db.get(Door, i.door_id)
+    c = db.get(Controller, door.controller_id) if door is not None else None
+    return str(((c.inventory or {}) if c is not None else {}).get("certificate", ""))
 
 
 def lan_endpoint(value: str) -> bool:
@@ -138,7 +151,17 @@ def view(db: Session, i: Intercom, doors: Dict[uuid.UUID, Door], staff: bool = F
             "rotated_at": i.rotated_at.isoformat() if i.rotated_at else None, "awaiting_new_settings": _awaiting(i),
             # Its old address no longer serves it: somebody types the new one into it (ENT-12).
             "address_to_type": _awaiting(i) and not _old_address_works(i),
-            "sip_seen_at": i.sip_seen_at.isoformat() if i.sip_seen_at else None, "own_network": i.own_network}
+            "sip_seen_at": i.sip_seen_at.isoformat() if i.sip_seen_at else None, "own_network": i.own_network,
+            "relay_tls": i.relay_tls, "relay_tls_state": _tls_state(db, i),
+            # Its key could be read before it used HTTPS, and it is still the same one.
+            "relay_key_was_readable": i.relay_tls_seen_at is not None and (i.rotated_at is None or i.rotated_at < i.relay_tls_seen_at)}
+
+
+def _tls_state(db: Session, i: Intercom) -> str:
+    """`off`; `controller`: waiting for the controller's certificate; `intercom`: waiting until the intercom has come over HTTPS; `used`."""
+    if i.relay_tls == "off":
+        return "off"
+    return "used" if i.relay_tls_seen_at is not None else "intercom" if certificate(db, i) else "controller"
 
 
 def _has_newest(i: Intercom) -> bool:
@@ -236,6 +259,9 @@ def patch_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, body: IntercomPat
         _door_at(doors, body.door_id)
     password = changes.pop("sip_password", None)
     station = changes.pop("vox_station_id", None)
+    was_tls = i.relay_tls != "off"
+    if changes.get("relay_tls", i.relay_tls) != i.relay_tls:
+        i.relay_tls_at = utcnow()
     for k, v in changes.items():
         setattr(i, k, v)
     if station:                                   # chosen (or chosen again: copied afresh)
@@ -252,6 +278,14 @@ def patch_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, body: IntercomPat
         shown["sip_password"] = "changed"
     log(db, ctx, "intercom.change", site_id=site.id, target_type="intercom", target_id=i.id, **shown)
     db.commit()
+    if (i.relay_tls != "off") != was_tls:        # its controller makes a certificate, or takes plain HTTP again: now, not at the next publish
+        from app import revocation
+        with SystemSession() as s:
+            if i.relay_tls == "off":
+                s.get(Intercom, i.id).relay_tls_seen_at = None
+            revocation.change_intercom(s, site.id, str(i.id), {"tls": i.relay_tls != "off"}, ctx.who.id, utcnow())
+            s.commit()
+        db.refresh(i)
     if "door_id" in changes:                     # its old door stops taking its openings at once; the new one starts at the next publish
         take_away_setup(ctx, site.id)
     return view(db, i, doors, ctx.who.is_platform_admin)

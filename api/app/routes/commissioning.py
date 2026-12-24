@@ -18,9 +18,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import commissioning as rules
+from app import locktests, mail
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require, require_somewhere, tenant_ctx
-from app.models import Commissioning, Door, License, PendingRepublish, Site, SitePublication, Tenant, utcnow
+from app.models import Commissioning, Door, License, LockdownTest, PendingRepublish, Site, SitePublication, Tenant, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.routes.tenants import PARTNER_LABEL
 
@@ -149,6 +150,7 @@ class CommissioningIn(BaseModel):
     exit_power_off: bool = False            # the installer tried it: people can leave with the power off, with the controller off,
     exit_controller_off: bool = False       # and during a lockdown (audit 2026-12-22, ENT-8)
     exit_lockdown: bool = False
+    lockdown_test_id: Optional[uuid.UUID] = None     # the lockdown test that showed it (app/routes/lockdown_test.py); none: tried another way
     state_reason: str = Field(default="", max_length=300)
     reader_ul_verified: bool = False
     ahj_reference: str = Field(max_length=128)
@@ -173,7 +175,7 @@ def record_view(c: Commissioning) -> Dict[str, Any]:
             "fire_tested_on": c.fire_tested_on.isoformat() if c.fire_tested_on else None, "fire_tested_by": c.fire_tested_by,
             "rex_checked": c.rex_checked, "contact_checked": c.contact_checked, "state_reason": c.state_reason,
             # None: signed before these were asked, or a vehicle gate that nobody leaves through.
-            "exit_power_off": c.exit_power_off, "exit_controller_off": c.exit_controller_off, "exit_lockdown": c.exit_lockdown, "reader_ul_verified": c.reader_ul_verified,
+            "exit_power_off": c.exit_power_off, "exit_controller_off": c.exit_controller_off, "exit_lockdown": c.exit_lockdown, "exit_lockdown_how": c.exit_lockdown_how, "reader_ul_verified": c.reader_ul_verified,
             "ahj_reference": c.ahj_reference, "installer": c.installer, "license": c.license_text or None, "notes": c.notes,
             "signed_by": _signer(c.signed_by_label, c.signed_by_source), "signed_at": c.signed_at.isoformat(),
             "voided_at": c.voided_at.isoformat() if c.voided_at else None, "voided_by": c.voided_by_label or None, "void_reason": c.void_reason or None}
@@ -237,6 +239,14 @@ def door_history(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tena
     return [record_view(c) for c in rows]
 
 
+def _test_of(db: Session, d: Door, test_id: uuid.UUID) -> LockdownTest:
+    """The door's newest answered lockdown test, which is the one the record names."""
+    t = locktests.newest_answers(db, [d]).get(d.id)
+    if t is None or t.id != test_id or not t.got_out:
+        raise problem({"code": "no_such_test", "detail": "That is not this door's newest lockdown test: try it again"}, 409)
+    return t
+
+
 @router.post("/sites/{site_id}/doors/{door_id}/commissioning", status_code=201)
 def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
     site = site_of(db, ctx, site_id, MANAGE)
@@ -247,10 +257,11 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
     record = rules.Record(body.jurisdiction, body.lock_type, body.failure_state, body.special_locking, body.fire_release, body.fire_tested_on,
                           body.fire_tested_by, body.rex_checked, body.contact_checked, body.reader_ul_verified, body.ahj_reference, body.installer,
                           body.egress, exit_path=body.exit_path, exit_power_off=body.exit_power_off, exit_controller_off=body.exit_controller_off,
-                          exit_lockdown=body.exit_lockdown, state_reason=body.state_reason)
+                          exit_lockdown=body.exit_lockdown, state_reason=body.state_reason, lockdown_test_failed=bool(locktests.failed(db, [d])))
     found = rules.problems(record, facts, today, site.address)
     if found:
         raise problem({"code": "incomplete", "detail": found[0], "problems": found})
+    test = _test_of(db, d, body.lockdown_test_id) if body.lockdown_test_id is not None else None
     tried = None if rules.no_way_out(body.lock_type, body.exit_path) else True
     c = Commissioning(id=uuid.uuid4(), tenant_id=ctx.tenant_id, site_id=site.id, door_id=d.id, controller_door=d.controller_door,
                       jurisdiction=body.jurisdiction, lock_type=body.lock_type, failure_state=body.failure_state, egress=body.egress.strip(),
@@ -259,6 +270,8 @@ def sign(site_id: uuid.UUID, door_id: uuid.UUID, body: CommissioningIn, ctx: Ctx
                       fire_tested_on=body.fire_tested_on if body.fire_release == "tested" else None,
                       fire_tested_by=body.fire_tested_by.strip() if body.fire_release == "tested" else "",
                       rex_checked=True, contact_checked=True, exit_power_off=tried, exit_controller_off=tried, exit_lockdown=tried,
+                      lockdown_test_id=test.id if test is not None else None,
+                      exit_lockdown_how=locktests.how(test, mail.site_time(site.timezone, test.answered_at)) if test is not None else "",
                       state_reason=body.state_reason.strip(), reader_ul_verified=body.reader_ul_verified, ahj_reference=body.ahj_reference.strip(),
                       installer=body.installer.strip(), license_id=lic.id if lic else None, license_text=license_text(lic) if lic else "",
                       notes=body.notes.strip(), signed_by=ctx.who.id, signed_by_label=ctx.who.label[:200], signed_by_source=ctx.source,

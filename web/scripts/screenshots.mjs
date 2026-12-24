@@ -82,14 +82,20 @@ const APPS = { home: 'https://account.photonind.com/', organization: { id: 't1',
     ['board', 'PhotonBoard', 'no_access'], ['edge', 'PhotonEdge', 'coming']].map(([key, name, state]) => ({ key, name, state, ...(state === 'open' ? { url: `https://${key}.photonind.com/org/cedar-works/site/cw-main/` } : {}) })) }
 const LOCKDOWN = { id: 'l1', site_id: 's1', site: 'Main office', whole_site: true, reason: 'Threat reported in the parking lot', source: 'app',
   started_by: 'Fay Front', started_at: new Date(Date.now() - 4 * 60e3).toISOString(), active: true, ended_at: null, ended_by: null, end_reason: null,
-  doors: [{ door_id: 'd1', door: 'Main entrance', state: 'done', error: '' }, { door_id: 'd2', door: 'Staff entrance', state: 'done', error: '' },
-    { door_id: 'd3', door: 'IT closet', state: 'expired', error: '' }] }
+  doors: [{ door_id: 'd1', door: 'Main entrance', state: 'done', error: '', offline_since: null }, { door_id: 'd3', door: 'IT closet', state: 'expired', error: '', offline_since: new Date(Date.now() - 11 * 60e3).toISOString() }],
+  released: [{ door_id: 'd2', door: 'Staff entrance', state: 'expired', error: '', offline_since: new Date(Date.now() - 11 * 60e3).toISOString(), was_locked_down: true, reason: 'Somebody is stuck inside',
+    by: 'Fay Front', at: new Date(Date.now() - 2 * 60e3).toISOString() }], skipped: [] }
+// The installer's lockdown test at the staff entrance: before, during, and after.
+const TEST = (who) => ({ seconds: 60, in_use: false, may_start: true, needs_consent: false, may_allow: false, allowed_until: null, test: who === 'test' || who === 'tested'
+  ? { id: 'x1', state: who === 'test' ? 'running' : 'ended', seconds: 60, error: '', why: 'opened', opened_after_s: who === 'test' ? null : 12, cut_short: '', got_out: null, started_at: now, by: 'Tom Tech', here: true } : null })
 const REC = { id: 'r1', door_id: 'd1', jurisdiction: 'PA', lock_type: 'strike_fail_secure', lock_type_label: 'Electric strike, fail-secure', failure_state: 'fail_secure',
   egress: 'Lever, free egress', special_locking: 'none', fire_release: 'tested', fire_tested_on: '2026-11-10', fire_tested_by: 'Bo Fire (Keystone Fire)',
   rex_checked: true, contact_checked: true, reader_ul_verified: false, ahj_reference: 'Pittsburgh permit EL-2026-0412', installer: 'Ann Lee',
   license: 'PA Pittsburgh electrical trade license ETL-5521, Ann Lee, to 2027-03-31', notes: '', signed_by: 'Partner support', signed_at: '2026-11-14T15:00:00Z',
   voided_at: null, voided_by: null, void_reason: null }
-const COMMISSIONING = { jurisdiction: 'PA', required_license: { WV: 'wv_sp_lv' },
+const COMMISSIONING = { jurisdiction: 'PA', state_from_address: 'PA', required_license: { WV: 'wv_sp_lv' },
+  exit_paths: { mechanical: "The door's own hardware (lever, knob or panic bar) opens it, whatever the lock does", power_cut: "A button or sensor cuts the lock's power directly, not through the controller",
+    controller: 'A button or sensor works through the controller' },
   lock_types: { strike_fail_secure: 'Electric strike, fail-secure', strike_fail_safe: 'Electric strike, fail-safe', maglock: 'Magnetic lock', other: 'Other' },
   special_locking: { none: 'None', delayed_egress: 'Delayed egress', controlled_egress: 'Controlled egress', sensor_release: 'Sensor release (maglock)' },
   doors: [{ door_id: 'd1', door: 'Main entrance', in_service: true, why: '', record: REC }, { door_id: 'd2', door: 'Staff entrance', in_service: false, why: 'never', record: null },
@@ -120,6 +126,7 @@ const answers = (who) => ({
     host: 'Fay Front', valid_from: hoursFrom(-1), valid_to: hoursFrom(7), state: 'active', pin: '482913', card_number: '2914587', qr: 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27200%27%20height%3D%27200%27%20class%3D%27segno%27%3E%3Cg%20transform%3D%27scale%288%29%27%3E%3Cpath%20fill%3D%27%23fff%27%20d%3D%27M0%200h25v25h-25z%27%2F%3E%3Cpath%20class%3D%27qrline%27%20stroke%3D%27%23000%27%20d%3D%27M2%202.5h7m2%200h2m3%200h7m-21%201h1m5%200h1m2%200h3m2%200h1m5%200h1m-21%201h1m1%200h3m1%200h1m3%200h2m2%200h1m1%200h3m1%200h1m-21%201h1m1%200h3m1%200h1m3%200h1m3%200h1m1%200h3m1%200h1m-21%201h1m1%200h3m1%200h1m1%200h3m1%200h1m1%200h1m1%200h3m1%200h1m-21%201h1m5%200h1m3%200h2m2%200h1m5%200h1m-21%201h7m1%200h1m1%200h1m1%200h1m1%200h7m-13%201h2m1%200h2m-11%201h2m2%200h5m1%200h3m1%200h1m-16%201h1m2%200h1m3%200h1m1%200h1m2%200h1m1%200h1m1%200h4m-21%201h4m1%200h2m1%200h1m1%200h3m1%200h3m1%200h1m1%200h1m-21%201h1m2%200h1m1%200h1m1%200h2m1%200h5m4%200h2m-20%201h2m1%200h4m1%200h1m2%200h1m3%200h1m-9%201h2m4%200h2m1%200h4m-21%201h7m1%200h1m5%200h1m1%200h2m2%200h1m-21%201h1m5%200h1m2%200h1m1%200h3m3%200h1m1%200h1m-20%201h1m1%200h3m1%200h1m2%200h3m2%200h1m2%200h1m2%200h1m-21%201h1m1%200h3m1%200h1m1%200h2m1%200h1m4%200h1m2%200h1m-20%201h1m1%200h3m1%200h1m1%200h1m3%200h3m1%200h1m1%200h1m-19%201h1m5%200h1m2%200h1m6%200h2m1%200h2m-21%201h7m2%200h7m3%200h1%27%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E' }],
   '/tenants/t1/sites/s1/commissioning': [200, COMMISSIONING], '/tenants/t1/licenses': [200, LIC],
   '/tenants/t1/sites/s1/doors/d1/commissioning': [200, [REC]],
+  '/tenants/t1/sites/s1/doors/d2/lockdown-test': [200, TEST(who)],
   '/tenants/t1/lockdowns/active': [200, who === 'lockdown' ? [LOCKDOWN] : []],
   '/tenants/t1/sites/s1/lockdowns': [200, who === 'lockdown' ? [LOCKDOWN] : []],
   '/v1/me/apps': [200, APPS],
@@ -127,7 +134,7 @@ const answers = (who) => ({
   '/templates': [200, CATALOG],
   '/tenants/t1/sites': [200, SITES], '/tenants/t2/sites': [200, SITES], '/tenants/t3/sites': [200, SITES],
   '/tenants/t1/controllers': [200, CONTROLLERS], '/tenants/t2/controllers': [200, []], '/tenants/t3/controllers': [200, [{ ...CONTROLLERS[0], last_seen: null }]],
-  '/tenants/t1/sites/s1/doors': [200, who === 'setup' ? [] : DOORS], '/tenants/t1/sites/s1/schedules': [200, SCHEDULES], '/tenants/t1/sites/s1/groups': [200, GROUPS],
+  '/tenants/t1/sites/s1/doors': [200, who === 'setup' ? [] : DOORS.map((d) => ({ ...d, pin_problem: d.id === 'd3' ? "Its reader takes PINs of at most 4 digits, so a longer one does not open this door. People get 6 to 8 digits. PhotonEntry could not change that: set it at the controller's own page (or, for a wireless lock, in the lock maker's program)" : null }))], '/tenants/t1/sites/s1/schedules': [200, SCHEDULES], '/tenants/t1/sites/s1/groups': [200, GROUPS],
   '/tenants/t1/sites/s2/groups': [200, []], '/tenants/t1/sites/s1/holidays': [200, HOLIDAYS], '/tenants/t1/cardholders': [200, PEOPLE],
   '/tenants/t1/cardholders/h100/credentials': [200, [{ id: 'k1', kind: 'card', card_format: 'h10301', card_facility: 12, hint: '…456', enabled: true, valid_from: null, valid_to: null },
     { id: 'k2', kind: 'pin', card_format: null, card_facility: null, hint: '', enabled: true, valid_from: null, valid_to: null }]],
@@ -150,6 +157,9 @@ const PAGES = [
   ['switcher', '/org/cedar-works/site/cw-main/doors', 'owner', [{ button: 'Switch app' }]],
   ['lockdown-start', '/doors', 'owner', [{ button: 'Lock down' }]], ['lockdown-active', '/doors', 'lockdown'],
   ['commission-form', '/doors', 'owner', [{ button: 'Staff entrance: commission' }]],
+  ['lockdown-test-form', '/doors', 'owner', [{ button: 'Staff entrance: commission' }, { radio: 'own hardware' }]],
+  ['lockdown-test-running', '/doors', 'test', [{ button: 'Staff entrance: commission' }]], ['lockdown-test-over', '/doors', 'tested', [{ button: 'Staff entrance: commission' }]],
+  ['lockdown-release', '/doors', 'lockdown', [{ button: 'Release Main entrance' }]],
   ['commission-record', '/doors', 'owner', [{ button: 'Main entrance: commissioning record' }]], ['licenses', '/settings/licenses', 'owner'],
   ['my-doors', '/', 'door'],
   ['visitors', '/visitors', 'owner'], ['visitor-pass-form', '/visitors', 'owner', [{ button: 'Make a pass' }]], ['visitor-own-pass', '/pass/Xq7m', 'owner'],

@@ -169,6 +169,7 @@ class LinkCommand(Base):
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     ok: Mapped[Optional[bool]] = mapped_column(Boolean)
     error: Mapped[str] = mapped_column(Text, default="")
+    seconds: Mapped[Optional[int]] = mapped_column(Integer)              # lockdown_test: how long at most
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = ({"implicit_returning": False},)
 
@@ -240,6 +241,9 @@ class Door(Base):
     pre_alarm_s: Mapped[int] = mapped_column(Integer, default=5)
     unlock_schedule_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # One of the organization's own admins agreed that a door in use may be tried with a lockdown test, until then (app/routes/lockdown_test.py).
+    test_allowed_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    test_allowed_by: Mapped[str] = mapped_column(String(200), default="")
     __table_args__ = (UniqueConstraint("controller_id", "controller_door", name="uq_door_controller_door"),)
 
 
@@ -435,6 +439,10 @@ class Intercom(Base):
     admin_password_prev_sealed: Mapped[str] = mapped_column(Text, default="")   # what its web page still takes, until it has fetched the new settings
     sip_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))   # its phone password was seen by someone and is still in use
     own_network: Mapped[bool] = mapped_column(Boolean, default=False)          # the installer: it is on a network of its own (ARCHITECTURE §7.6)
+    # HTTPS to entry-link (ENT-B-2): off | on | pinned (it accepts only its controller's certificate); since when; and when entry-link saw it used.
+    relay_tls: Mapped[str] = mapped_column(String(6), default="off")
+    relay_tls_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    relay_tls_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     simulated: Mapped[bool] = mapped_column(Boolean, default=False)                     # the demo's (docs/DEMO.md)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -480,13 +488,16 @@ class Lockdown(Base):
     """A site's lockdown (ARCHITECTURE §9.6, decision 17): its scope (the whole site or some doors), why, who started it and how, and who ended it
     and why. At most one is active per site. The doors are locked down by the controller itself (`tdc:LockDownDoor`, one command per door,
     `start_commands`), so it holds with the cloud away; ending it releases the same doors (`end_commands`). Only doors whose sign-off shows
-    that people can always leave are locked down (ARCHITECTURE §7.1): the others are in `skipped`, with why."""
+    that people can always leave are locked down (ARCHITECTURE §7.1): the others are in `skipped`, with why. A door released while the lockdown is
+    on moves from `door_ids` to `released`, and back when somebody puts it back."""
     __tablename__ = "lockdown"
     id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
     site_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
     door_ids: Mapped[List[str]] = mapped_column(JSONB, default=list)              # the doors locked down
     skipped: Mapped[List[Dict[str, str]]] = mapped_column(JSONB, default=list)    # the doors asked for and left alone: {"door_id", "why"}
+    # {"door_id", "start" and "command" (its lockdown's and its release's), "at", "by", "by_label", "by_source", "reason"}
+    released: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, default=list)
     whole_site: Mapped[bool] = mapped_column(Boolean, default=True)
     reason: Mapped[str] = mapped_column(String(200))
     source: Mapped[str] = mapped_column(String(10), default="app")                # app | input
@@ -505,6 +516,33 @@ class Lockdown(Base):
     end_notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     start_notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)     # who has had each notice (app/notify.py): never twice
     end_notified_to: Mapped[List[str]] = mapped_column(JSONB, default=list)
+
+
+class LockdownTest(Base):
+    """A lockdown somebody tried on one door, for a minute, before signing it off (app/routes/lockdown_test.py): who, how it ended (`ended_*` and
+    `opened_after_s`: the controller's word, app/locktests.py), and whether they got out."""
+    __tablename__ = "lockdown_test"
+    id: Mapped[uuid.UUID] = mapped_column(UUIDT, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUIDT, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    door_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    controller_id: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    controller_door: Mapped[str] = mapped_column(String(64))
+    exit_path: Mapped[str] = mapped_column(String(12))
+    seconds: Mapped[int] = mapped_column(Integer)
+    allowed_by: Mapped[str] = mapped_column(String(200), default="")             # at a door in use: whoever agreed
+    command: Mapped[str] = mapped_column(String(40))
+    started_by: Mapped[uuid.UUID] = mapped_column(UUIDT)
+    started_by_label: Mapped[str] = mapped_column(String(200))
+    started_by_source: Mapped[str] = mapped_column(String(10), default="direct")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    end_command: Mapped[str] = mapped_column(String(40), default="")             # the newest release sent for it
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    ended_why: Mapped[str] = mapped_column(String(20), default="")               # opened | time | stopped | app/locktests.py CUT_SHORT
+    opened_after_s: Mapped[Optional[int]] = mapped_column(Integer)
+    got_out: Mapped[Optional[bool]] = mapped_column(Boolean)
+    answered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    answered_by_label: Mapped[str] = mapped_column(String(200), default="")
 
 
 # ---- 6. commissioning (Step 6; ARCHITECTURE §7.2, §7.7) ----
@@ -551,6 +589,8 @@ class Commissioning(Base):
     exit_power_off: Mapped[Optional[bool]] = mapped_column(Boolean)
     exit_controller_off: Mapped[Optional[bool]] = mapped_column(Boolean)
     exit_lockdown: Mapped[Optional[bool]] = mapped_column(Boolean)
+    lockdown_test_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDT)      # the lockdown test that showed it, and in words; "": the installer's word
+    exit_lockdown_how: Mapped[str] = mapped_column(String(200), default="")
     state_reason: Mapped[str] = mapped_column(String(300), default="")   # why the state is not the one in the site's address
     reader_ul_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     ahj_reference: Mapped[str] = mapped_column(String(128))

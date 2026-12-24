@@ -20,6 +20,8 @@ void path_join(char *buf, size_t size, const char *dir, const char *name);
 
 /* Seconds since the epoch, UTC, of an ISO 8601 time with Z or +00:00 (fractions ignored); -1 if it cannot be read. */
 time_t parse_iso_utc(const char *s);
+/* Seconds that only ever go up, for waits and ages: the time server may move the controller's clock by hours at any moment, also backward. */
+time_t mono_now(void);
 /* Now as ISO 8601 UTC with Z. */
 void now_iso(char *buf, size_t size);
 

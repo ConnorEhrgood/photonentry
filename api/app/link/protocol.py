@@ -40,15 +40,25 @@ class HelloResponse(_Msg):
     controller_id: Optional[str] = None
 
 
+class PinDigits(_Msg):
+    min: int = Field(ge=0, le=99)
+    max: int = Field(ge=0, le=99, description="0: no reader at this door takes a PIN")
+    end: str = Field(default="", max_length=8, description="The key that ends a PIN; empty when every PIN has the same length")
+
+
 class InventoryDoor(_Msg):
     token: str = Field(max_length=64)
     name: str = Field(default="", max_length=128)
     access_points: List[str] = Field(default_factory=list, description="The access points (reader sides) that open this door")
+    pins: Optional[PinDigits] = Field(default=None, description="How long a PIN its readers take, the narrowest of them. Sent once settings with `pin_digits` "
+                                      "have arrived: a cloud from before knows no such field")
 
 
 class Inventory(_Msg):
     """What the controller has, read from its door-control and access-point services. Doors in PhotonEntry are mapped to these tokens."""
     doors: List[InventoryDoor] = Field(default_factory=list)
+    certificate: str = Field(default="", max_length=4000, description="The certificate (PEM) of entry-link's endpoint for the intercoms, once one of them is to "
+                             "use HTTPS (`tls` in the settings)")
 
 
 EVENT_KEYS, EVENT_KEY_LEN, EVENT_VALUE_LEN = 32, 64, 1000      # what one event keeps of what a controller says
@@ -105,11 +115,13 @@ class Settings(_Msg):
 
 class Command(_Msg):
     id: str
-    kind: Literal["access", "lock", "unlock", "lockdown", "lockdown_release", "override_access"] = Field(
-        description="override_access: open a locked-down door once: release it, open it for its access time, lock it down again")
+    kind: Literal["access", "lock", "unlock", "lockdown", "lockdown_release", "override_access", "lockdown_test"] = Field(
+        description="override_access: open a locked-down door once: release it, open it for its access time, lock it down again. lockdown_test: lock the "
+                    "door down for `seconds` at most, to see whether people still get out; the controller's side ends it by itself, whatever happens")
     door: str = Field(description="The controller's door token")
     expires_at: datetime = Field(description="Not carried out after this time: a late unlock is worse than none")
     actor: str = Field(default="", description="Who asked, for the controller's own log")
+    seconds: Optional[int] = Field(default=None, ge=1, le=120, description="lockdown_test: how long at most")
 
 
 class SyncResponse(_Msg):

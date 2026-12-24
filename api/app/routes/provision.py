@@ -17,13 +17,14 @@ from sqlalchemy import select
 from app import akuvox, crypto
 from app.db import SystemSession
 from app.models import Intercom
-from app.routes.intercoms import provision_url, relay_target
+from app.routes.intercoms import certificate, provision_url, relay_target
 from app.throttle import Throttle, client_key
 
 router = APIRouter()
 provision_throttle = Throttle(limit=30, window_s=60)
 _GENERAL = re.compile(r"^r\d{12}P?(\.cfg)?$", re.IGNORECASE)
 _MAC_FILE = re.compile(r"^([0-9A-Fa-f]{12})\.cfg$")
+_PEM = re.compile(r"^(entry-link-[0-9a-f]{16}|ca-[1-9])\.pem$")          # the certificates a pinned intercom fetches (app/akuvox.py)
 _HEADERS = {"Cache-Control": "no-store"}
 
 
@@ -31,13 +32,25 @@ def _missing() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
 
 
+def _pem(own: str, name: str) -> str:
+    """One certificate: the controller's as it is now, or one of the authorities behind our own names. They are no secrets."""
+    if name.startswith("entry-link-"):
+        if not own or name != akuvox.certificate_name(own):
+            raise _missing()
+        return own
+    n = int(name[3])
+    if n > len(akuvox.authorities()):
+        raise _missing()
+    return akuvox.authorities()[n - 1] + "\n"
+
+
 @router.get("/provision/v1/{token}/{name}", response_class=PlainTextResponse)
 def fetch(token: str, name: str, request: Request) -> PlainTextResponse:
     provision_throttle.check(request)
     if len(token) > 64:
         raise _missing()
-    general, mac = _GENERAL.match(name), _MAC_FILE.match(name)
-    if not general and not mac:
+    general, mac, pem = _GENERAL.match(name), _MAC_FILE.match(name), _PEM.match(name)
+    if not general and not mac and not pem:
         raise _missing()
     with SystemSession() as db:
         h, now = akuvox.token_hash(token), datetime.now(timezone.utc)
@@ -49,13 +62,16 @@ def fetch(token: str, name: str, request: Request) -> PlainTextResponse:
             raise _missing()
         if general:
             return PlainTextResponse(akuvox.general_file(name), headers=_HEADERS)
+        if pem:
+            return PlainTextResponse(_pem(certificate(db, i), name), headers=_HEADERS)
         if mac.group(1).upper() != i.mac:
             raise _missing()
         device = akuvox.Device(
             id=str(i.id), name=i.name, relay_target=relay_target(db, i), relay_secret=crypto.unseal(i.relay_secret_sealed),
             admin_password=crypto.unseal(i.admin_password_sealed), provision_url=provision_url(crypto.unseal(i.provision_token_sealed)), sip_server=i.sip_server,
             sip_port=i.sip_port, sip_transport=i.sip_transport, sip_user=i.sip_user, sip_outbound_proxy=i.sip_outbound_proxy,
-            sip_password=crypto.unseal(i.sip_password_sealed) if i.sip_password_sealed else "")
+            sip_password=crypto.unseal(i.sip_password_sealed) if i.sip_password_sealed else "", relay_tls=i.relay_tls, certificate=certificate(db, i),
+            was_pinned=i.relay_tls_at is not None)
         body = akuvox.render(device)
         i.last_fetch_at, i.last_fetch_ip = now, client_key(request)[:64]
         if h == i.provision_token_hash:

@@ -62,6 +62,8 @@ export interface Door {
   open_too_long_s: number
   pre_alarm_s: number
   unlock_schedule_id: string | null
+  /** What does not fit between the PINs people get and what this door's readers take (api/app/pins.py). */
+  pin_problem?: string | null
 }
 
 export interface Window { days: string[]; start: string; end: string }
@@ -207,6 +209,12 @@ export interface Intercom {
   sip_seen_at?: string | null
   /** The installer says that it is on a network of its own. */
   own_network?: boolean
+  /** How it reaches the door's controller: plain HTTP, HTTPS, or HTTPS with only that controller's certificate accepted (ENT-B-2). */
+  relay_tls?: 'off' | 'on' | 'pinned'
+  /** `controller`: waiting for its certificate; `intercom`: waiting until the intercom has come over HTTPS; `used`. */
+  relay_tls_state?: 'off' | 'controller' | 'intercom' | 'used'
+  /** Its key crossed the network unencrypted before, and is still the same. */
+  relay_key_was_readable?: boolean
   /** The demo's simulated intercoms (docs/DEMO.md); sent to Photon staff only. */
   simulated?: boolean
 }
@@ -228,6 +236,16 @@ export interface VoxStation {
   extension: string
 }
 
+/** What a door's controller said about its lockdown, or its release. `left`: it was locked down, and is not any more. `offline_since`: the controller
+ *  is away, so what it said is from before then. */
+export interface LockdownDoor {
+  door_id: string
+  door: string
+  state: 'sent' | 'done' | 'failed' | 'expired' | 'not_sent' | 'left'
+  error: string
+  offline_since?: string | null
+}
+
 /** A site's lockdown (api/app/routes/lockdown.py). */
 export interface Lockdown {
   id: string
@@ -244,7 +262,9 @@ export interface Lockdown {
   end_reason: string | null
   /** Ended, but a door has not confirmed its release yet (the worker sends it again): it may still be locked down there. */
   releasing?: boolean
-  doors: { door_id: string; door: string; state: 'sent' | 'done' | 'failed' | 'expired' | 'not_sent'; error: string }[]
+  doors: LockdownDoor[]
+  /** Taken out while the lockdown was on, with who and why. Absent from an API that cannot release one door. */
+  released?: (LockdownDoor & { reason: string; by: string; at: string; was_locked_down: boolean })[]
   /** Doors that were asked for and left alone, because people might not be able to leave through them. */
   skipped?: { door_id: string; door: string; why: string; detail: string }[]
 }
@@ -291,6 +311,8 @@ export interface CommissioningRecord {
   exit_power_off?: boolean | null
   exit_controller_off?: boolean | null
   exit_lockdown?: boolean | null
+  /** How that was tried, when it was with the app's lockdown test. */
+  exit_lockdown_how?: string
   /** How people leave: `exit_paths` of the site's choices. A lockdown leaves a door alone whose record does not say it (audit ENT-1). */
   exit_path?: string
   exit_path_label?: string
@@ -306,6 +328,36 @@ export interface CommissioningRecord {
   voided_at: string | null
   voided_by: string | null
   void_reason: string | null
+}
+
+/** A lockdown tried on one door for a minute (api/app/routes/lockdown_test.py). */
+export interface LockdownTest {
+  id: string
+  /** `not_confirmed`: its time is over, and the controller has not said that it ended. */
+  state: 'waiting' | 'running' | 'ended' | 'refused' | 'not_delivered' | 'not_confirmed'
+  seconds: number
+  error: string
+  why: string
+  /** The controller saw the door open this many seconds after it was locked down. */
+  opened_after_s: number | null
+  /** Why it shows nothing: it ended before anybody could try. */
+  cut_short: string
+  got_out: boolean | null
+  started_at: string
+  by: string
+  /** At the controller door that the door is on now. */
+  here: boolean
+}
+
+export interface LockdownTestInfo {
+  test: LockdownTest | null
+  seconds: number
+  in_use: boolean
+  may_start: boolean
+  /** The door is in use: one of the organization's own admins has to agree first. */
+  needs_consent: boolean
+  may_allow: boolean
+  allowed_until: string | null
 }
 
 export interface DoorCommissioning { door_id: string; door: string; in_service: boolean; why: '' | 'never' | 'voided' | 'moved'; record: CommissioningRecord | null }

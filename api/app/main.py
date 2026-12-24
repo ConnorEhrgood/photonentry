@@ -68,8 +68,8 @@ def create_app(link: Link, routes: bool = True) -> FastAPI:
     from app import sync
     from app.db import SystemSession, engine, system_engine
     from app.models import utcnow
-    from app.routes import actions, cardholders, commissioning, config, controllers, directory_notify, integrations, intercoms, lockdown, me, passes, provision, summary, tenants, unlock
-    for r in (me, tenants, directory_notify, controllers, config, cardholders, actions, lockdown, commissioning, passes, integrations, intercoms, provision,
+    from app.routes import actions, cardholders, commissioning, config, controllers, directory_notify, integrations, intercoms, lockdown, lockdown_test, me, passes, provision, summary, tenants, unlock
+    for r in (me, tenants, directory_notify, controllers, config, cardholders, actions, lockdown, lockdown_test, commissioning, passes, integrations, intercoms, provision,
               summary, unlock):
         app.include_router(r.router)
     app.include_router(tenants.catalog_router)

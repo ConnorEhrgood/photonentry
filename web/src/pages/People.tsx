@@ -267,7 +267,7 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
           <>
             <div className="ph-field"><label htmlFor="c-pin">PIN ({digits.min === digits.max ? digits.min : `${digits.min} to ${digits.max}`} digits)</label>
               <input id="c-pin" className="ph-input" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} />
-              <span className="ph-hint">A PIN alone opens the door, so it should not be one people can guess. It is not shown again.</span></div>
+              <span className="ph-hint">A PIN alone opens the door, so it should not be one people can guess. It is not shown again.{digits.min !== digits.max ? ' At the reader: the PIN, then #.' : ''}</span></div>
             <div className="ph-field pe-end"><button className="ph-btn ph-btn-ghost" onClick={() => setPin(randomPin(Math.max(digits.min, Math.min(6, digits.max))))}>Suggest one</button></div>
           </>
         )}

@@ -3,6 +3,10 @@
   "controller_id": "ctl-a",
   "site_id": "cw-main",
   "timezone": "America/New_York",
+  "pin_digits": {
+    "min": 4,
+    "max": 8
+  },
   "schedules": [
     {
       "token": "pe-s-evenings",

@@ -146,14 +146,16 @@ describe('how people leave, on the sign-off (ENT-1, ENT-8)', () => {
   it('lets a vehicle gate say that nobody leaves through it', async () => {
     const user = userEvent.setup()
     const { calls } = app('/doors', { [`GET ${S}/doors`]: [door('d1', 'Lobby')], [`GET ${S}/commissioning`]: { ...choices, lock_types: { ...choices.lock_types, gate_operator: 'Gate operator' } },
+      [`GET ${S}/doors/d1/lockdown-test`]: { test: null, seconds: 60, in_use: false, may_start: true, needs_consent: false, may_allow: false, allowed_until: null },
       [`POST ${S}/doors/d1/commissioning`]: { ...d, settings: 'updated' } })
     await user.click(await screen.findByRole('button', { name: 'Lobby: commission' }))
     const dialog = screen.getByRole('dialog', { name: 'Commission Lobby' })
     expect(within(dialog).queryByLabelText(/Nobody leaves through it/)).not.toBeInTheDocument()          // only for a gate
     await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'gate_operator')
     expect(within(dialog).getAllByLabelText(/People can leave/)).toHaveLength(3)
-    expect(within(dialog).getByText(/only after it is signed off. To try it before that/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/To try a lockdown at this door/)).toBeInTheDocument()
     await user.click(within(dialog).getByLabelText(/Nobody leaves through it/))
+    expect(within(dialog).queryByText(/To try a lockdown at this door/)).not.toBeInTheDocument()
     expect(within(dialog).queryByLabelText(/People can leave/)).not.toBeInTheDocument()                  // nothing to have tried
     await user.selectOptions(within(dialog).getByLabelText('Lock type'), 'strike_fail_secure')
     expect(within(dialog).getAllByLabelText(/People can leave/)).toHaveLength(3)

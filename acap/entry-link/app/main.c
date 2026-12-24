@@ -10,6 +10,7 @@
  *   ENTRY_LINK_TIME_SERVERS                         set on a controller that has no time server (default time.cloudflare.com,time.nist.gov)
  *   ENTRY_LINK_LOCAL_BIND / _PORT                   the intercoms' endpoint on the building's network (default 0.0.0.0:8742; port 0: off)
  *
+ *   entry-link --end-test ...       the helper that ends a lockdown test when we cannot (doortest.h); entry-link starts it itself
  *   entry-link --sign-vector FILE   print the signature header for contract/link/vectors.json (tests)
  */
 #include <curl/curl.h>
@@ -18,6 +19,7 @@
 #include <string.h>
 
 #include "../../vendor/cjson/cJSON.h"
+#include "doortest.h"
 #include "link.h"
 #include "sign.h"
 #include "util.h"
@@ -60,6 +62,7 @@ static int sign_vector(const char *path) {
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--sign-vector") == 0) return sign_vector(argv[2]);
     curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (argc > 1 && strcmp(argv[1], "--end-test") == 0) return doortest_helper(argc, argv);
     link_config cfg = {
         .cloud = env("ENTRY_LINK_CLOUD", "https://link.entry.photonind.com"),
         .state_dir = env("ENTRY_LINK_STATE_DIR", "./entry-link-state"),

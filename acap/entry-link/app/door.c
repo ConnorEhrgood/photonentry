@@ -17,15 +17,22 @@ static int act(vapix *v, const char *method, const char *door) {
     return 0;
 }
 
-int door_mode(vapix *v, const char *door, char mode[DOOR_MODE_MAX]) {
-    mode[0] = '\0';
+int door_state(vapix *v, const char *door, char mode[DOOR_MODE_MAX], char contact[DOOR_MODE_MAX]) {
+    mode[0] = contact[0] = '\0';
     cJSON *msg = cJSON_CreateObject();
     cJSON_AddStringToObject(msg, "Token", door);
     cJSON *out = vapix_call(v, "doorcontrol", "tdc:GetDoorState", msg);
     if (!out) return -1;
-    snprintf(mode, DOOR_MODE_MAX, "%s", text_of(cJSON_GetObjectItemCaseSensitive(out, "DoorState"), "DoorMode"));
+    const cJSON *st = cJSON_GetObjectItemCaseSensitive(out, "DoorState");
+    snprintf(mode, DOOR_MODE_MAX, "%s", text_of(st, "DoorMode"));
+    snprintf(contact, DOOR_MODE_MAX, "%s", text_of(st, "DoorPhysicalState"));
     cJSON_Delete(out);
     return 0;
+}
+
+int door_mode(vapix *v, const char *door, char mode[DOOR_MODE_MAX]) {
+    char contact[DOOR_MODE_MAX];
+    return door_state(v, door, mode, contact);
 }
 
 /* The controller refused an action: the door's mode ("": it cannot be read). Keeps the refusal in `v->fault`. */
@@ -65,6 +72,27 @@ static cJSON *get(vapix *v, const char *method, const char *key, const char *tok
     return first;
 }
 
+int door_schedule_link(vapix *v, const char *door, const char *link, char *had, size_t size) {
+    cJSON *cfg = get(v, "axtdc:GetDoorConfiguration", "DoorConfiguration", door);
+    if (!cfg) {
+        if (v->answered) snprintf(v->fault, sizeof v->fault, "the controller has no door %s", door);
+        return -1;
+    }
+    if (had) snprintf(had, size, "%s", text_of(cfg, "DoorScheduleConfiguration"));
+    if (!link || strcmp(link, text_of(cfg, "DoorScheduleConfiguration")) == 0) {
+        cJSON_Delete(cfg);
+        return 0;
+    }
+    cJSON_DeleteItemFromObjectCaseSensitive(cfg, "DoorScheduleConfiguration");
+    cJSON_AddStringToObject(cfg, "DoorScheduleConfiguration", link);
+    cJSON *msg = cJSON_CreateObject();
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(msg, "DoorConfiguration"), cfg);
+    cJSON *out = vapix_call(v, "doorcontrol", "axtdc:SetDoorConfiguration", msg);
+    if (!out) return -1;
+    cJSON_Delete(out);
+    return 0;
+}
+
 /* 1 if the door's schedule asks for an unlocked door now, 0 if not (or it has none), -1 if the controller did not say. */
 static int open_by_schedule(vapix *v, const char *door) {
     cJSON *cfg = get(v, "axtdc:GetDoorConfiguration", "DoorConfiguration", door);
@@ -94,8 +122,7 @@ static int open_by_schedule(vapix *v, const char *door) {
     return open;
 }
 
-/* 0 when the door is not locked down (any more). */
-static int end_lockdown(vapix *v, const char *door) {
+int door_end_lockdown(vapix *v, const char *door) {
     if (act(v, "tdc:LockDownReleaseDoor", door) == 0) return 0;
     char mode[DOOR_MODE_MAX];
     mode_after_refusal(v, door, mode);
@@ -103,7 +130,7 @@ static int end_lockdown(vapix *v, const char *door) {
 }
 
 int door_release(vapix *v, const char *door) {
-    if (end_lockdown(v, door) != 0) return -1;
+    if (door_end_lockdown(v, door) != 0) return -1;
     int open = open_by_schedule(v, door);
     if (open > 0) {
         if (act(v, "tdc:UnlockDoor", door) != 0) return -1;
@@ -118,7 +145,7 @@ int door_release(vapix *v, const char *door) {
 }
 
 int door_override(vapix *v, const char *door) {
-    if (end_lockdown(v, door) != 0) return -1;
+    if (door_end_lockdown(v, door) != 0) return -1;
     /* Locked first: a door that was unlocked before the lockdown would not go into its access time, and so never lock by itself. */
     return door_lock(v, door) == 0 ? act(v, "tdc:AccessDoor", door) : -1;
 }

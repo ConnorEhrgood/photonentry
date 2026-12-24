@@ -96,6 +96,34 @@ Bench item: encrypt a file with Akuvox's tool, find the scheme, then add `Key16M
 4. The web relay's full URL with a query string reaches entry-link; the unlock code during a call from a PhotonVox desk phone opens the door.
 5. MakeCall, HangUp and tamper action URLs arrive; `$remote` is filled.
 6. AES: the scheme of Akuvox's tool, then `Key16Mac`.
+   (HTTPS to entry-link is its own list: §7.)
 7. High Security Mode (on after a factory reset [SEC]) does not block any of it.
 8. The call button's number: find the key that sets what the intercom dials when the button is pressed, and set it to "0" (PhotonVox routes
    any digits from a door station to its flow, docs/VOX.md). Not in the public sheets read so far.
+
+## 7. HTTPS to entry-link, and certificates (compiled 2026-12-23; bench test H8)
+
+**Confirmed in public documents:**
+- "Client Certificate": "This certificate verifies the server to the Akuvox door phone when they want to connect using SSL", up to ten, `*.pem`, on its
+  web page under System > Certificate (older: Security > Advanced). "Only Accept Trusted Certificates": disabled, "the phone will not verify the server
+  certificate no matter whether the certificate is valid or not"; enabled, it checks it against that list
+  (https://knowledge.akuvox.com/docs/security-48).
+- The master command sheet [ALL], page "General AutoP Commands", has both: **`Config.Certificate.01.Url`** to `.10.Url`, and
+  **`Config.Settings.SECURITY.OnlyAcceptTrusted`** (0 disabled, the default; 1 enabled).
+- The web relay's documentation shows only `http://` addresses; none says that HTTPS works, or that it does not.
+
+**What PhotonEntry does** (`app/akuvox.py`, `acap/entry-link/app/tls.c`), switched per intercom: *Encrypted*: `https://` addresses. *Pinned*: also the
+controller's certificate as 01, the authorities behind our own names as 02 and 03 (`app/certs/intercom-ca.pem`), and `OnlyAcceptTrusted = 1`.
+
+**UNVERIFIED, for the bench. In this order, on one intercom, with its web page open and its old settings exported:**
+1. *Encrypted.* After its fetch: does the web relay open the door from a call? Do MakeCall, HangUp and tamper arrive? The app says "HTTPS" then.
+2. A capture on that network during a call (`tcpdump`): the key is in no packet. Plain `curl` with the old address: 403 "this intercom uses HTTPS".
+3. Which TLS versions and ciphers it offers (`entry-link` takes 1.2 and up). Models: at least one with Linux and one with Android.
+4. How long from the key press to the open door, compared with HTTP (a new handshake every time).
+5. *Pinned.* Do the certificates arrive in its list, from an HTTPS address, with these names? Are they fetched again when their name changes?
+6. **Does it still fetch its settings, and register with PhotonVox over TLS?** `OnlyAcceptTrusted` counts for everything. Watch one hourly fetch. If not:
+   which authority is missing? (`INTERCOM_CA_FILE`.) If it no longer fetches: its web page, "Only Accept Trusted Certificates" off, by hand.
+7. Does it check the name (here the controller's IP address) as well as the certificate? And the dates: set its clock to 2010.
+8. A fake controller (`openssl s_server` with another certificate at the controller's address): pinned, no request arrives; only encrypted, one does.
+9. The controller gets another address, or loses its state: how long until calls open the door again? (Expected: the next hourly fetch.)
+10. Back to *Not encrypted*: the door opens from a call again within the hour, and "Only Accept Trusted Certificates" is off.

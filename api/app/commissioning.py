@@ -52,6 +52,7 @@ LOCKDOWN_BLOCKS = {
     "exit_controller": "Its exit button or sensor works through the controller, which may ignore it during a lockdown",
     "special_locking": "It has delayed or controlled egress",
     "maglock": "It has a magnetic lock",
+    "test_failed": "Somebody did not get out during its last lockdown test",
 }
 _STATE_IN_ADDRESS = re.compile(r"(?:^|[\s,])(PA|OH|WV|Pennsylvania|Ohio|West Virginia)(?:[\s,]+\d{5}(?:-\d{4})?)?\s*(?:,\s*(?:USA|US|United States))?\s*$",
                                re.IGNORECASE)
@@ -102,6 +103,7 @@ class Record:
     exit_lockdown: bool = False         # and during a lockdown
     state_reason: str = ""              # why the state is not the one in the site's address
     exit_path: str = ""
+    lockdown_test_failed: bool = False  # the door's newest lockdown test: somebody did not get out (app/locktests.py)
 
 
 def problems(r: Record, lic: Optional[LicenseFacts], today: date, address: str) -> List[str]:
@@ -153,6 +155,8 @@ def problems(r: Record, lic: Optional[LicenseFacts], today: date, address: str) 
                       (r.exit_lockdown, "during a lockdown")):
         if not can and not no_way_out(r.lock_type, r.exit_path):
             out.append(f"Try leaving through the door {when}: a door people cannot leave through may not go into service")
+    if r.lockdown_test_failed and not no_way_out(r.lock_type, r.exit_path):
+        out.append("Somebody did not get out during this door's last lockdown test: put the door right and try it again")
     for value, what in ((r.egress, "the egress hardware"), (r.ahj_reference, "the AHJ reference or permit number"), (r.installer, "the installer")):
         if not value.strip():
             out.append(f"Record {what}")
@@ -202,7 +206,7 @@ def status(latest_controller_door: Optional[str], voided: bool, door_controller_
     return Status(True, "")
 
 
-def lockdown_block(in_service: bool, exit_path: str, lock_type: str, special_locking: str, maglocks: bool) -> str:
+def lockdown_block(in_service: bool, exit_path: str, lock_type: str, special_locking: str, maglocks: bool, test_failed: bool = False) -> str:
     """Why a lockdown must leave a door alone (LOCKDOWN_BLOCKS), or "" when its sign-off shows that people can always leave: the door's own
     hardware opens it, or a button or sensor cuts the lock's power without the controller. `maglocks`: the setting LOCKDOWN_MAGLOCKS."""
     if not in_service:
@@ -211,6 +215,8 @@ def lockdown_block(in_service: bool, exit_path: str, lock_type: str, special_loc
         return "exit_unknown"
     if exit_path == "controller":
         return "exit_controller"
+    if test_failed:
+        return "test_failed"
     if special_locking in ("delayed_egress", "controlled_egress"):
         return "special_locking"
     if (lock_type == "maglock" or special_locking == "sensor_release") and not maglocks:       # a sensor release belongs to a magnetic lock

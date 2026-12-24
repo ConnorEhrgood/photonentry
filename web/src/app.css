@@ -62,6 +62,13 @@
 .pe-lockdown-banner p { margin: 0; }
 .pe-lockdown-banner p + p { margin-top: 0.5rem; }
 
+/* The installer's lockdown test (components/LockdownTest.tsx): read and tapped on a phone, at the door */
+.pe-test { margin: 0.75rem 0; }
+.pe-test .ph-actions { margin-top: 0.75rem; }
+.pe-test .ph-actions .ph-btn { min-height: 2.75rem; }
+.pe-note { margin-top: 0.25rem; max-width: 26rem; }
+.pe-note summary { cursor: pointer; white-space: nowrap; }
+
 /* Commissioning (pages/Commissioning.tsx) */
 .pe-badge-btn { padding: 0; background: none; border: 0; }
 .pe-end { align-self: end; }

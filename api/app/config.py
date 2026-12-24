@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # The provisioning server's public address (Akuvox intercoms fetch their settings from <this>/provision/v1/<token>/; app/routes/provision.py).
     provision_url: str = "https://prov.entry.photonind.com"
 
+    # The certificates (PEM file, at most 9) that an intercom told to accept no others needs besides its controller's: the authorities behind
+    # PROVISION_URL and the phone system (app/akuvox.py). Empty: the ones in app/certs/ (Let's Encrypt's roots, which our proxy uses).
+    intercom_ca_file: str = ""
+
     # Email (Postmark, as PhotonVox): visitors' passes. Empty token: nothing is sent.
     postmark_token: str = ""
     mail_from: str = "PhotonEntry <entry@photonind.com>"

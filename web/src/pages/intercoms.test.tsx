@@ -179,6 +179,29 @@ describe('Intercoms', () => {
     expect(screen.queryByText('Network not confirmed')).not.toBeInTheDocument()
   })
 
+  it('is switched to HTTPS step by step, and says where it is (audit ENT-B-2)', async () => {
+    const user = userEvent.setup()
+    let list = [ic({ relay_tls: 'off', relay_tls_state: 'off' }), ic({ id: 'i2', name: 'Second', relay_tls: 'on', relay_tls_state: 'intercom' }),
+      ic({ id: 'i3', name: 'Third', relay_tls: 'pinned', relay_tls_state: 'used', relay_key_was_readable: true })]
+    const { calls } = app({ [`GET ${S}/intercoms`]: () => list,
+      [`PATCH ${S}/intercoms/i1`]: () => { list = [ic({ relay_tls: 'pinned', relay_tls_state: 'controller' }), ...list.slice(1)]; return list[0] } })
+    expect(await screen.findByText('HTTPS: waiting for the intercom')).toBeInTheDocument()
+    expect(screen.getByText('HTTPS')).toBeInTheDocument()
+    expect(screen.getByText('Make new secrets: its key was readable before HTTPS')).toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: 'Change' })[0])
+    const dialog = screen.getByRole('dialog', { name: 'Change Front intercom' })
+    await user.click(within(dialog).getByText('Advanced'))
+    const how = within(dialog).getByLabelText('Connection to the door’s controller')
+    expect(within(dialog).getByText(/can read the key that opens the door/)).toBeInTheDocument()
+    await user.selectOptions(how, 'on')
+    expect(within(dialog).getByText(/Not tried on a real intercom yet/)).not.toHaveTextContent(/cannot fetch its settings/)
+    await user.selectOptions(how, 'pinned')
+    expect(within(dialog).getByText(/Not tried on a real intercom yet/)).toHaveTextContent(/if its list is wrong, it cannot fetch its settings any more/)
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('HTTPS: waiting for the controller')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toMatchObject({ relay_tls: 'pinned' })
+  })
+
   it('operators do not see intercoms', async () => {
     app({}, meWith(OPERATOR))
     expect(await screen.findByText('Main entrance')).toBeInTheDocument()

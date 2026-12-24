@@ -40,13 +40,13 @@ class DoorAction(BaseModel):
     override_lockdown: bool = False
 
 
-def command(db: Session, ctx: Ctx, door: Door, kind: str) -> Dict[str, Any]:
+def command(db: Session, ctx: Ctx, door: Door, kind: str, seconds: Optional[int] = None) -> Dict[str, Any]:
     c = db.get(Controller, door.controller_id)
     if c is None or c.state != "claimed":
         raise problem({"code": "controller_not_in_service", "detail": "This door's controller is not in service"}, 409)
-    cmd = new_command(kind, door.controller_door, ctx.who.label, utcnow())
+    cmd = new_command(kind, door.controller_door, ctx.who.label, utcnow(), seconds)
     db.add(LinkCommand(id=cmd.id, tenant_id=ctx.tenant_id, site_id=door.site_id, controller_id=c.id, kind=kind, door=door.controller_door,
-                       actor=ctx.who.label[:200], actor_person_id=ctx.who.id, expires_at=cmd.expires_at))
+                       actor=ctx.who.label[:200], actor_person_id=ctx.who.id, expires_at=cmd.expires_at, seconds=seconds))
     notify(db, c.id)
     return {"id": cmd.id, "door_id": str(door.id), "kind": kind, "expires_at": cmd.expires_at.isoformat()}
 
@@ -195,7 +195,8 @@ def export_events(site_id: uuid.UUID, first: date = Query(alias="from"), last: d
 @router.get("/sites/{site_id}/doors/{door_id}/who")
 def who_can_open(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Who can open this door right now (app/who.py): from what the doors were sent, never from drafts. `behind`: the door's controller has not taken
-    the newest of it, or could not be sent it yet, so somebody who is not listed may still get in. `locked_down`: the door has confirmed it."""
+    the newest of it, or could not be sent it yet, so somebody who is not listed may still get in. `locked_down`: the door has confirmed it, and
+    has not confirmed a release since."""
     site = site_of(db, ctx, site_id, "entry.cardholders.view")
     d = db.get(Door, door_id)
     if d is None or d.site_id != site.id:
@@ -207,8 +208,9 @@ def who_can_open(site_id: uuid.UUID, door_id: uuid.UUID, ctx: Ctx = Depends(tena
         except passes.PassError:
             raise problem({"code": "not_published", "detail": "This site has never been published: its doors have no settings from here"}, 409)
     from app.routes.lockdown import view as lockdown_view
-    active = db.execute(select(Lockdown).where(Lockdown.site_id == site.id, Lockdown.ended_at.is_(None))).scalars()
-    locked = any(x["door_id"] == str(d.id) and x["state"] == "done" for lk in active for x in lockdown_view(db, lk)["doors"])
+    active = [lockdown_view(db, lk) for lk in db.execute(select(Lockdown).where(Lockdown.site_id == site.id, Lockdown.ended_at.is_(None))).scalars()]
+    locked = any(x["door_id"] == str(d.id) and x["state"] == "done" for v in active for x in v["doors"]) or any(
+        x["door_id"] == str(d.id) and x["was_locked_down"] and x["state"] != "done" for v in active for x in v["released"])
     behind = revocation.site_state(db, [site.id])[site.id] == "waiting" or any(b["door_id"] == str(d.id) for b in revocation.doors_behind(db, [site.id], now))
     return {"door": d.name, "at": now.isoformat(), "people": who.can_open(doc, str(d.id), now), "unlocked": who.unlocked(doc, str(d.id), now),
             "locked_down": locked, "behind": behind}

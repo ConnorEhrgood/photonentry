@@ -29,6 +29,8 @@ CRITICAL = [
     "api/app/routes/provision.py",      # which intercom gets which settings
     "api/app/vox.py",                   # SIP passwords from PhotonVox, and a name on a door opening
     "api/app/routes/lockdown.py",       # locking a site down, and saying so truthfully
+    "api/app/locktests.py",             # whether a lockdown test is over, and which doors failed one
+    "api/app/routes/lockdown_test.py",  # locking down a door that is not signed off, for a minute
     "api/app/commissioning.py",         # when a door counts as in service, and with which license
     "api/app/routes/commissioning.py",
     "api/app/clocks.py",                # whether a controller's schedules run at the right time

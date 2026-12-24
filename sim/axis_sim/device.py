@@ -154,7 +154,7 @@ class Device:
             for side in sides:
                 idp = f"Axis-{self.mac}:reader{n}{side}"
                 put("IdPoint", {"token": idp, "Name": f"Reader {n} {side}", "Location": "", "Area": "", "Timeout": "PT3S",
-                                "HeartbeatInterval": "PT0S", "Description": "", "Action": "Access", "MinPINSize": 4, "MaxPINSize": 8, "EndOfPIN": "#"})
+                                "HeartbeatInterval": "PT0S", "Description": "", "Action": "Access", "MinPINSize": 4, "MaxPINSize": 4, "EndOfPIN": "#"})   # as Axis's own setup
                 put("IdPointConfiguration", {"token": idp, "DeviceUUID": "", "IdDataConfiguration": [], "Configuration": [
                     {"Name": "IdPoint.Reader.Type", "Value": "RS-485HD"}, {"Name": "IdPoint.RS-485HD.Protocol", "Value": "OSDP"}]})
                 ap = f"Axis-{self.mac}:ap{n}{side}"
@@ -352,7 +352,9 @@ class Device:
                 break
         if wanted and wanted != rt.schedule_state:
             rt.schedule_state = wanted
-            if not rt.sticky and wanted in ("Lock", "Unlock", "Block", "DoubleLock"):
+            # INFERRED: Axis lists LockDownRelease (and NoAction) among the enter actions and does not say more. entry-link's lockdown test uses them
+            # (acap/entry-link/app/doortest.c). Bench item.
+            if (not rt.sticky and wanted in ("Lock", "Unlock", "Block", "DoubleLock")) or (rt.sticky == "LockedDown" and wanted == "LockDownRelease"):
                 self.door_action(door, wanted)
 
     # -- schedules ----------------------------------------------------------------------------------------------------------------------------
@@ -387,6 +389,9 @@ class Device:
         ap = next((a for a in self.store["AccessPoint"].values() if any(i["IdPoint"] == idpoint for i in a["IdPointDevice"])), None)
         if ap is None:
             raise not_found(idpoint)
+        id_data = [{**d, "Value": self._typed(idpoint, d["Value"])} if d["Name"] == "PIN" else d for d in id_data]
+        if any(d["Value"] is None for d in id_data):
+            return False, "NotSent"                       # the reader still waits for more digits
         reason = "CodeEntered" if any(d["Name"] == "PIN" for d in id_data) and not any(d["Name"] == "Card" for d in id_data) else (
             "REX" if any(d["Name"] == "REX" for d in id_data) else "CardPresented")
         self._emit(["IdPoint", "Activity"], {"IdPointToken": idpoint}, {"Reason": reason})
@@ -403,6 +408,15 @@ class Device:
         else:
             self._access_event("Denied", ap["token"], cred, holder, why)
         return granted, why
+
+    def _typed(self, idpoint: str, pin: str) -> Optional[str]:
+        """What the controller takes for the PIN when somebody types `pin` and then the reader's end key: at MaxPINSize digits it counts at once, a
+        shorter one when the end key is pressed, one shorter than MinPINSize never. (Axis documents the three fields in a line each.)"""
+        r = self.store["IdPoint"].get(idpoint) or {}
+        low, high = r.get("MinPINSize", 0), r.get("MaxPINSize", 0)
+        if len(pin) >= high:
+            return pin[:high]
+        return pin if low <= len(pin) and low != high and r.get("EndOfPIN") else None
 
     def decide(self, ap: Dict[str, Any], id_data: List[Dict[str, str]]) -> Tuple[bool, str, str, str]:
         """(granted, Reason, credential token, holder name). Reasons are Axis's (RequestAccess) and ONVIF's (Denied events)."""

@@ -93,3 +93,26 @@ between a priority-level design and no responders on the VAPIX track.
 10. Settings that arrive during a lockdown (`axtdc:SetDoor`, `axtdc:SetDoorConfiguration`, `axsch:SetSchedule`): does the door stay `LockedDown`?
 11. While a door is `Unlocked` by its door schedule: `tdc:LockDoor`, then clear `DoorConfiguration.DoorScheduleConfiguration`. Does it stay
    locked? Does setting the door configuration click the relay or change another door?
+
+## 4. A lockdown that ends by itself (the installer's test; compiled 2026-12-23)
+
+**Confirmed** [DC]: `tdc:LockDownDoor` has no duration. A door schedule (`axtdc:DoorScheduleConfiguration`) applies the `EnterAction` of the first
+active `ScheduledState`; `EnterAction` is a `DoorActionType`, whose values include `NoAction`, `Release`, `LockDown` and `LockDownRelease`. "Enter action is also
+generated when the config is set and at controller restart."
+
+**So `entry-link` does this** (`acap/entry-link/app/doortest.c`): a schedule `pe-t-test` from 30 seconds before the test to 8 seconds after it, and a door
+schedule with `NoAction` during it and `LockDownRelease` otherwise, linked to the door before `tdc:LockDownDoor`. With everything of ours dead, the
+controller releases the door by itself; a clock that is moved leaves the schedule on either side, and releases it as well.
+
+**UNVERIFIED, for the bench (H15). Do 1 to 3 before any door that people need:**
+1. Is the door schedule accepted? Does `LockDownRelease` as an enter action end a lockdown that the API began (the same priority level)? Does `NoAction`
+   leave it alone?
+2. `entry-link` and its helper killed during a test (`kill -9` both, over SSH): is the door released within 75 seconds?
+3. A schedule with one event and no `RRULE`, times with seconds: accepted, and exact to the second?
+4. The controller restarted, and its power cut, during a test: released at once when it is back? Does the app start by itself (`runMode: respawn`), and
+   how long does that take after a crash?
+5. May the app start its own program again as a second process (`posix_spawn` of `/proc/self/exe`)? If not, every test is refused with "the helper ...
+   did not start", and only 1 and 4 are left: then decide.
+6. `SetDoorConfiguration` with another door schedule while the door is `LockedDown` (a real lockdown that begins during a test): does it stay locked
+   down? The same question as number 10 above.
+7. A door that is opened by its lever during a lockdown: which events, how quickly in the log, and is it still `LockedDown` then?

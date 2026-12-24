@@ -12,16 +12,27 @@ What the file makes of the intercom:
 - **a reporter:** calls and tamper go to entry-link by action URLs;
 - **ours:** a random admin password.
 
+**HTTPS to entry-link** (audits ENT-B-2), per intercom: the web relay's and the action URLs' key is then no longer readable on the building's
+network. `pinned`: the intercom also gets entry-link's certificate and the authorities behind our own names, and is told to accept no others, so
+nobody can sit in between either. That switch is for everything the intercom connects to: with a wrong list it would not fetch its settings any
+more, so it is used only after bench test H8.
+
 The file is served in clear over HTTPS: Akuvox's file encryption is undocumented (AKUVOX-AUTOP.md §3), and a wrong guess would leave the intercom
 unable to read it. Its address is the secret: a random token per intercom, which only the site's admins can see.
 """
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 import secrets
 import string
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import Tuple
 from urllib.parse import quote
+
+from app.config import settings
 
 # The models PhotonEntry sets up (ARCHITECTURE §3.4): every one has a Wiegand output for the Axis controller's reader port.
 MODELS = ("S532", "S535", "S539", "E18", "E16V2", "E12V2", "X912", "X915V2", "R29", "R20")
@@ -54,6 +65,9 @@ class Device:
     sip_user: str = ""
     sip_password: str = ""
     sip_outbound_proxy: str = ""   # "host:port", when the SIP domain does not resolve to the engine from the customer's network
+    relay_tls: str = "off"         # off | on | pinned: how it is to reach entry-link
+    certificate: str = ""          # entry-link's, as its controller reports it: until then plain HTTP, whatever `relay_tls` says
+    was_pinned: bool = False       # it may have been told to accept certain certificates only, and has to be told again that it need not
 
 
 def _value(v: object) -> str:
@@ -63,7 +77,23 @@ def _value(v: object) -> str:
 
 def local_url(d: Device, path: str, **params: str) -> str:
     query = "&".join(f"{k}={quote(v, safe='$')}" for k, v in {"intercom": d.id, "key": d.relay_secret, **params}.items())
-    return f"http://{d.relay_target}{path}?{query}"
+    return f"http{'s' if encrypted(d) else ''}://{d.relay_target}{path}?{query}"
+
+
+def encrypted(d: Device) -> bool:
+    return d.relay_tls != "off" and bool(d.certificate)
+
+
+def certificate_name(pem: str) -> str:
+    """The file entry-link's certificate is fetched as: a new certificate has a new name, so the intercom does not keep the old one."""
+    return f"entry-link-{hashlib.sha256(pem.encode()).hexdigest()[:16]}.pem"
+
+
+@lru_cache(maxsize=1)
+def authorities() -> Tuple[str, ...]:
+    """The certificates a pinned intercom needs besides entry-link's (settings.intercom_ca_file)."""
+    path = settings.intercom_ca_file or os.path.join(os.path.dirname(__file__), "certs", "intercom-ca.pem")
+    return tuple(re.findall(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", open(path).read(), re.DOTALL))[:9]
 
 
 def render(d: Device) -> str:
@@ -126,6 +156,13 @@ def render(d: Device) -> str:
     put("Config.Features.ACTIONURL.MakeCall", local_url(d, "/v1/event", kind="call_start", remote="$remote") if relay else "")
     put("Config.Features.ACTIONURL.HangUp", local_url(d, "/v1/event", kind="call_end", remote="$remote") if relay else "")
     put("Config.Features.ACTIONURL.TamperAlarmTriggered", local_url(d, "/v1/event", kind="tamper") if relay else "")
+    if d.relay_tls != "off" or d.was_pinned:
+        pinned = d.relay_tls == "pinned" and encrypted(d)
+        lines += ["", "# HTTPS to entry-link: its own certificate" + ("; no certificate but these is accepted, for anything" if pinned else "")]
+        if pinned:
+            for n, name in enumerate([certificate_name(d.certificate), *(f"ca-{k}.pem" for k in range(1, len(authorities()) + 1))], start=1):
+                put(f"Config.Certificate.{n:02}.Url", d.provision_url + name)
+        put("Config.Settings.SECURITY.OnlyAcceptTrusted", int(pinned))
     return "\n".join(lines) + "\n"
 
 

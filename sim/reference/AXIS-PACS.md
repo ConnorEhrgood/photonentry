@@ -1466,6 +1466,22 @@ Guide table of encodings (with "Length limit"): BinLE2hex, BinLEIBO2hex, BinBE2h
 LPN: `{"Type":"Card","Params":[{"Name":"LPN","Value":"MyLPN"}]}` (needs an AuthenticationProfile IdFactor with IdDataName `LPN`). PIN: `{"Type":"PIN","Params":[{"Name":"PIN","Value":"1111"}]}`. Response for all: `{}`.
 Per activity two events: (1) `tns1:IdPoint/tnsaxis:Activity` with Reason `CardPresented` (Card) / `REX` (REX) / `CodeEntered` (PIN); (2) `tns1:IdPoint/tnsaxis:Request/tnsaxis:IdData` (Card) / `.../tnsaxis:REX` / `.../tnsaxis:PIN`. The AccessController reacts to the Request event and runs the access decision. Params Name/Value pairs must match credential IdData pairs, in the same order. Card+PIN profile: Card then PIN (separate calls), Card+PIN or PIN+Card in one call all grant; PIN then Card as separate calls can be denied.
 
+### 7.6 PIN length (compiled 2026-12-23; audit ENT-10)
+
+What decides how long a PIN a reader takes, all on its `IdPoint`:
+- `MinPINSize` "Minimum number of characters in the PIN", `MaxPINSize` "Maximum number of characters in the PIN", `EndOfPIN` "String/character that ends a PIN and trigs
+  sending of PIN", `Timeout` "Timeout between user interactions" [IdPoint service page].
+- "When using a fixed PIN length, the door controller ignores `EndOfPIN`" [peripherals page]. Axis's own manual: "If you set different values for minimum and
+  maximum, define an end of PIN character to signal that PIN entry is complete" (help.axis.com, AXIS Camera Station Pro Secure Entry, Card formats and PIN).
+- **Aperio:** the two sizes "must match the values in PAP" (the lock maker's program). **SmartIntego:** no PINs; the sizes are ignored [peripherals page].
+- `axtid:SetIdPoint` changes them; it can answer `ter:ActionNotSupported` / `ter:NotSupported` ("Not allowed to create or modify the IdPoint"), and
+  `GetServiceCapabilities` has `SetIdPoint` [IdPoint service page].
+- Axis's own setup and every example write 4 and 4 (§9 below): then the fourth digit sends the PIN, and one of six digits never opens anything.
+
+INFERRED: what is typed after `MaxPINSize` digits begins the next PIN; a PIN below `MinPINSize` is dropped. UNVERIFIED: whether a changed length counts at once,
+without a restart; whether the pause of `Timeout` sends a PIN that has no end key yet; whether an Akuvox keypad in reader mode sends the `#` (its
+documentation: "*" + PIN + "#"). Bench H16.
+
 ## 8. Events
 
 Three ways to read events on these controllers:

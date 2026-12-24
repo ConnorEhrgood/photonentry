@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer, model_validator
 
 Day = Literal["mo", "tu", "we", "th", "fr", "sa", "su"]
 DAYS: List[str] = ["mo", "tu", "we", "th", "fr", "sa", "su"]
@@ -104,8 +104,14 @@ class Intercom(_Strict):
     name: str = Field(min_length=1, max_length=64)
     door_id: str
     secret_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    tls: bool = False                # it is to reach entry-link over HTTPS: once it has, its key counts in no other way (ENT-B-2)
 
     _id = field_validator("id")(_check_id)
+
+    @model_serializer(mode="wrap")
+    def _said_when_so(self, handler: SerializerFunctionWrapHandler) -> Dict[str, Any]:
+        """`tls` is kept only where it is on: a release from before it refuses a document that names it."""
+        return {k: v for k, v in handler(self).items() if k != "tls" or v}
 
 
 class Rule(_Strict):

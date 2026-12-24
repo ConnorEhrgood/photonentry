@@ -7,7 +7,7 @@ The link hands both out by controller id alone. The row rules checked the site t
 site: a route that forgot its own check could have let an admin of one organization open a door, or replace the settings, of another. Every route
 checks it today; now the database does as well.
 
-(0024a, because the branch feature/lockdown-followups has 0025 and on. With both merged, its first one follows this one.)
+(0024a, because 0025 and on were written at the same time on another branch; 0025 follows this one.)
 """
 from alembic import op
 

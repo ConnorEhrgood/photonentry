@@ -441,6 +441,30 @@ def test_a_restarted_controller_locks_its_doors_down_again(world):
     assert mode(w, DOOR1) == "Unlocked"
 
 
+def test_one_door_released_from_a_lockdown_stays_released_and_the_others_locked_down(world):
+    """The controller keeps the lockdown by itself while the cloud is away, and gives one door back when it hears of it. A restart changes neither."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    send(w, cid, front_and_side(w, cid))
+    assert carry_out(w, cid, "lockdown", DOOR1).ok and carry_out(w, cid, "lockdown", DOOR2).ok
+    w.cloud.stop()
+    time.sleep(2.5)                                                                       # a held sync still gets its answer
+    cmd = w.cloud.store.command(cid, "lockdown_release", DOOR1, "Jane", datetime.now(timezone.utc))
+    time.sleep(1.5)
+    assert (mode(w, DOOR1), mode(w, DOOR2)) == ("LockedDown", "LockedDown")               # asked for, and not so: the app says "not confirmed"
+    w.cloud.start()
+    until(lambda: w.cloud.store.command_state(cmd.id).done, "the release once the cloud is back", timeout=40)
+    assert (mode(w, DOOR1), mode(w, DOOR2)) == ("Unlocked", "LockedDown")
+    w.proc.kill()
+    w.proc.wait(5)
+    w.proc = w.start_link()
+    until(lambda: w.log_path.read_text().count("is locked down again") == 1, "the other door's lockdown after the restart")
+    time.sleep(0.5)
+    assert (mode(w, DOOR1), mode(w, DOOR2)) == ("Unlocked", "LockedDown")
+    assert carry_out(w, cid, "lockdown", DOOR1).ok and mode(w, DOOR1) == "LockedDown"      # put back
+
+
 def test_a_door_locks_even_when_its_other_settings_are_refused(world):
     """ENT-3: a door time the controller does not take must not keep the door on the unlock schedule it lost."""
     w = world
@@ -727,6 +751,7 @@ def test_an_opening_that_hung_on_its_way_is_not_carried_out(world):
     w.proc = w.start_link(ENTRY_LINK_CLOUD=f"http://127.0.0.1:{line.port}")
     seen = w.cloud.store.get(cid).last_seen
     until(lambda: w.cloud.store.get(cid).last_seen > seen, "a sync over the slow line")
+    assert carry_out(w, cid, "lock", DOOR2).ok                                             # an answer has arrived: it knows the cloud's time
     got = carry_out(w, cid, "access", DOOR2, timeout=60)
     assert (got.ok, got.error, mode(w, DOOR2)) == (False, "expired before it arrived", "Locked")
     line.server.close()
@@ -745,6 +770,70 @@ def test_nothing_is_written_while_nothing_happens(world):
     with w.device.lock:
         w.device.set_physical(DOOR2, "Open")
     until(lambda: (w.state / "state.json").stat().st_mtime_ns != before, "the state after a new event")
+
+
+# ---- PINs at the readers (ENT-10) ----
+
+
+def with_pin(pin):
+    return [{**h.model_dump(), "credentials": [{"id": "bob-pin", "kind": "pin", "pin": pin}]} if h.id == "bob" else h.model_dump() for h in site().cardholders]
+
+
+def type_pin(w, pin, reader=R2IN):
+    with w.device.lock:
+        w.device.tick()
+        return w.device.present(reader, [{"Name": "PIN", "Value": pin}])
+
+
+def test_the_readers_take_the_pins_people_get(world):
+    """Axis's own setup writes readers for four digits: at the fourth the controller looked for "4821", and no PIN of six ever opened a door."""
+    w = world
+    cid = claim(w)
+    at(w, "2026-11-16 10:00")
+    assert type_pin(w, "482190") == (False, "InvalidCredential") and "pins" not in w.cloud.store.get(cid).inventory.model_dump(exclude_none=True)["doors"][0]
+    send(w, cid, front_and_side(w, cid, cardholders=with_pin("482190")))
+    assert type_pin(w, "482190") == (True, "Granted")
+    r = w.device.store["IdPoint"]
+    assert {(x["MinPINSize"], x["MaxPINSize"], x["EndOfPIN"], x["Timeout"], x["Name"]) for x in r.values()} == {
+        (4, 8, "#", "PT3S", f"Reader {n}") for n in ("1 in", "1 out", "2 in")}                                 # and nothing else of them
+    until(lambda: all(d.pins and (d.pins.min, d.pins.max, d.pins.end) == (4, 8, "#") for d in w.cloud.store.get(cid).inventory.doors), "what the readers take")
+    n = w.device.calls.count("axtid:SetIdPoint")
+    assert n == 3
+    r[R2IN].update(MinPINSize=6, MaxPINSize=6, EndOfPIN="")                                                   # somebody changed it at the controller
+    send(w, cid, front_and_side(w, cid, cardholders=with_pin("482190"), holiday_calendar_id=None))
+    assert (r[R2IN]["MinPINSize"], r[R2IN]["MaxPINSize"], r[R2IN]["EndOfPIN"]) == (4, 8, "#") and w.device.calls.count("axtid:SetIdPoint") == n + 1
+    # Every PIN six digits long: the sixth is enough, without the end key.
+    settings = front_and_side(w, cid, cardholders=with_pin("482190"))
+    settings["pin_digits"] = {"min": 6, "max": 6}
+    send(w, cid, settings)
+    assert {(x["MinPINSize"], x["MaxPINSize"]) for x in r.values()} == {(6, 6)} and type_pin(w, "482190") == (True, "Granted")
+    until(lambda: all((d.pins.min, d.pins.max, d.pins.end) == (6, 6, "") for d in w.cloud.store.get(cid).inventory.doors), "what the readers take")
+
+
+def test_readers_that_are_not_ours_to_set_are_reported(world, monkeypatch):
+    """An Aperio lock's PIN length is in its maker's program as well, and must be the same; and a controller may refuse. Neither holds back settings."""
+    from axis_sim import server
+    w = world
+    cid = claim(w)
+    st = w.device.store
+    front, side = f"Axis-{MAC}:reader1in", R2IN
+    st["IdPointConfiguration"][front]["Configuration"] = [{"Name": "IdPoint.RS-485HD.Protocol", "Value": "AADP"}]
+    st["AccessPoint"][f"Axis-{MAC}:ap1out"]["AuthenticationProfile"] = ["CardOnly"]                           # this one takes no PIN
+    real = server.Api._set
+
+    def refuse(api, kind, msg):
+        if kind == "IdPoint":
+            raise server.Fault("env:Receiver", "ter:ActionNotSupported", "ter:NotSupported", "Not allowed to modify the IdPoint")
+        return real(api, kind, msg)
+    monkeypatch.setattr(server.Api, "_set", refuse)
+    send(w, cid, front_and_side(w, cid))
+    assert w.cloud.store.get(cid).apply_error == "" and w.device.calls.count("axtid:SetIdPoint") == 1          # only the side door's was tried
+    until(lambda: all(d.pins for d in w.cloud.store.get(cid).inventory.doors), "what the readers take")
+    assert [(d.pins.min, d.pins.max, d.pins.end) for d in w.cloud.store.get(cid).inventory.doors] == [(4, 4, "")] * 2
+    st["AccessPoint"][f"Axis-{MAC}:ap2in"]["AuthenticationProfile"] = ["CardOnly", "REXOnly"]
+    send(w, cid, front_and_side(w, cid, holiday_calendar_id=None))
+    until(lambda: [d.pins.max for d in w.cloud.store.get(cid).inventory.doors] == [4, 0], "a door that takes no PIN")
+    assert st["IdPoint"][side]["MaxPINSize"] == 4
 
 
 # ---- the intercoms' endpoint (BUILD-GUIDE §5): unlock from a call, action URLs ----

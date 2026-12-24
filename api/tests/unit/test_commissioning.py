@@ -175,3 +175,12 @@ def test_a_lockdown_leaves_every_door_alone_that_people_might_not_get_out_of(in_
     """ENT-1: a locked-down controller ignores requests to exit."""
     assert c.lockdown_block(in_service, exit_path, lock_type, special, maglocks) == why
     assert why == "" or c.LOCKDOWN_BLOCKS[why]
+
+
+def test_a_door_somebody_did_not_get_out_of():
+    """The installer's lockdown test: neither signed off as if it worked, nor locked down."""
+    r = c.Record(**{**{k: getattr(GOOD, k) for k in GOOD.__dataclass_fields__}, "lockdown_test_failed": True})
+    assert c.problems(r, None, TODAY, "1 Mill Road, Pittsburgh PA 15212") == [
+        "Somebody did not get out during this door's last lockdown test: put the door right and try it again"]
+    assert c.lockdown_block(True, "mechanical", "strike_fail_secure", "none", False, True) == "test_failed"
+    assert c.lockdown_block(False, "mechanical", "strike_fail_secure", "none", False, True) == "not_in_service"

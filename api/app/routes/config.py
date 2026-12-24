@@ -50,8 +50,15 @@ class DoorPatch(BaseModel):
     clear_unlock_schedule: bool = False
 
 
-def door_view(d: Door) -> Dict[str, Any]:
-    return {"id": str(d.id), "name": d.name, "controller_id": str(d.controller_id), "controller_door": d.controller_door,
+def _pins(db: Session, d: Door) -> Optional[str]:
+    """What does not fit between the PINs people get and what this door's readers take (audit 2026-12-22, ENT-10)."""
+    c = db.get(Controller, d.controller_id)
+    here = next((x for x in ((c.inventory if c is not None else None) or {}).get("doors", []) if x["token"] == d.controller_door), {})
+    return pins.reader_problem(here.get("pins"))
+
+
+def door_view(db: Session, d: Door) -> Dict[str, Any]:
+    return {"pin_problem": _pins(db, d), "id": str(d.id), "name": d.name, "controller_id": str(d.controller_id), "controller_door": d.controller_door,
             "access_time_s": d.access_time_s, "open_too_long_s": d.open_too_long_s, "pre_alarm_s": d.pre_alarm_s,
             "unlock_schedule_id": str(d.unlock_schedule_id) if d.unlock_schedule_id else None}
 
@@ -66,7 +73,7 @@ def _schedule_at(db: Session, site: Site, schedule_id: Optional[uuid.UUID]) -> N
 @router.get("/doors")
 def list_doors(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     site = site_of(db, ctx, site_id, VIEW)
-    return [door_view(d) for d in db.execute(select(Door).where(Door.site_id == site.id).order_by(Door.name)).scalars()]
+    return [door_view(db, d) for d in db.execute(select(Door).where(Door.site_id == site.id).order_by(Door.name)).scalars()]
 
 
 @router.post("/doors", status_code=201)
@@ -87,7 +94,7 @@ def add_door(site_id: uuid.UUID, body: DoorIn, ctx: Ctx = Depends(tenant_ctx), d
         raise problem({"code": "door_exists", "detail": "That controller door is already a door"}, 409)
     log(db, ctx, "door.add", site_id=site.id, target_type="door", target_id=d.id, name=d.name)
     db.commit()
-    return door_view(d)
+    return door_view(db, d)
 
 
 def _door(db: Session, site: Site, door_id: uuid.UUID) -> Door:
@@ -111,7 +118,7 @@ def patch_door(site_id: uuid.UUID, door_id: uuid.UUID, body: DoorPatch, ctx: Ctx
     log(db, ctx, "door.change", site_id=site.id, target_type="door", target_id=d.id, **{k: str(v) for k, v in changes.items()})
     db.commit()
     take_away_setup(ctx, site.id)
-    return door_view(d)
+    return door_view(db, d)
 
 
 @router.delete("/doors/{door_id}", status_code=204)
