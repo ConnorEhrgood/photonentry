@@ -86,8 +86,8 @@ const LOCKDOWN = { id: 'l1', site_id: 's1', site: 'Main office', whole_site: tru
   released: [{ door_id: 'd2', door: 'Staff entrance', state: 'expired', error: '', offline_since: new Date(Date.now() - 11 * 60e3).toISOString(), was_locked_down: true, reason: 'Somebody is stuck inside',
     by: 'Fay Front', at: new Date(Date.now() - 2 * 60e3).toISOString() }], skipped: [] }
 // The installer's lockdown test at the staff entrance: before, during, and after.
-const TEST = (who) => ({ seconds: 60, in_use: false, may_start: true, needs_consent: false, may_allow: false, allowed_until: null, test: who === 'test' || who === 'tested'
-  ? { id: 'x1', state: who === 'test' ? 'running' : 'ended', seconds: 60, error: '', why: 'opened', opened_after_s: who === 'test' ? null : 12, cut_short: '', got_out: null, started_at: now, by: 'Tom Tech', here: true } : null })
+const TEST = (who) => ({ seconds: 60, in_use: false, may_start: true, needs_consent: false, may_allow: false, allowed_until: null, on: true, test: who === 'test' || who === 'tested' || who === 'unseen'
+  ? { id: 'x1', state: who === 'test' ? 'running' : 'ended', seconds: 60, error: '', why: who === 'unseen' ? 'time' : 'opened', opened_after_s: who === 'tested' ? 12 : null, cut_short: '', got_out: null, started_at: now, by: 'Tom Tech', here: true } : null })
 const REC = { id: 'r1', door_id: 'd1', jurisdiction: 'PA', lock_type: 'strike_fail_secure', lock_type_label: 'Electric strike, fail-secure', failure_state: 'fail_secure',
   egress: 'Lever, free egress', special_locking: 'none', fire_release: 'tested', fire_tested_on: '2026-11-10', fire_tested_by: 'Bo Fire (Keystone Fire)',
   rex_checked: true, contact_checked: true, reader_ul_verified: false, ahj_reference: 'Pittsburgh permit EL-2026-0412', installer: 'Ann Lee',
@@ -114,7 +114,9 @@ const PASSES = [
   { id: 'p2', visitor_name: 'Hal Contractor', visitor_email: null, group_id: 'g9', group: 'Visitors (lobby)', valid_from: hoursFrom(20), valid_to: hoursFrom(28),
     state: 'upcoming', host: 'Fay Front', created_at: now, emailed: false, link: 'https://entry.photonind.com/pass/Ab3d', revoked_by: null },
   { id: 'p3', visitor_name: 'Old Guest', visitor_email: null, group_id: 'g9', group: 'Visitors (lobby)', valid_from: hoursFrom(-50), valid_to: hoursFrom(-42),
-    state: 'over', host: 'Ada Owner', created_at: now, emailed: false, link: 'https://entry.photonind.com/pass/Zz9y', revoked_by: null }]
+    state: 'over', host: 'Ada Owner', created_at: now, emailed: false, link: 'https://entry.photonind.com/pass/Zz9y', revoked_by: null },
+  { id: 'p4', visitor_name: 'Rob Revoked', visitor_email: null, group_id: 'g9', group: 'Visitors (lobby)', valid_from: hoursFrom(-2), valid_to: hoursFrom(6), may_still_open: ['Loading dock'],
+    state: 'revoked', host: 'Fay Front', created_at: now, emailed: false, link: 'https://entry.photonind.com/pass/Rr1k', revoked_by: 'Ada Owner' }]
 const MY_DOORS = { linked: true, doors: [
   { door_id: 'd1', door: 'Main entrance', site_id: 's1', site: 'Main office', can_open: true, why: '', why_text: '' },
   { door_id: 'd2', door: 'Staff entrance', site_id: 's1', site: 'Main office', can_open: true, why: '', why_text: '' },
@@ -159,6 +161,7 @@ const PAGES = [
   ['commission-form', '/doors', 'owner', [{ button: 'Staff entrance: commission' }]],
   ['lockdown-test-form', '/doors', 'owner', [{ button: 'Staff entrance: commission' }, { radio: 'own hardware' }]],
   ['lockdown-test-running', '/doors', 'test', [{ button: 'Staff entrance: commission' }]], ['lockdown-test-over', '/doors', 'tested', [{ button: 'Staff entrance: commission' }]],
+  ['lockdown-test-unseen', '/doors', 'unseen', [{ button: 'Staff entrance: commission' }]],
   ['lockdown-release', '/doors', 'lockdown', [{ button: 'Release Main entrance' }]],
   ['commission-record', '/doors', 'owner', [{ button: 'Main entrance: commissioning record' }]], ['licenses', '/settings/licenses', 'owner'],
   ['my-doors', '/', 'door'],
