@@ -4,7 +4,8 @@ The worker offers each controller's events to Guard in order, once, for every or
 - **granted** and **denied** go as instant events on the door's binding (`entry-door-<door id>`), each asking for a clip from 10 s before to
   20 s after, so Guard's timeline shows "Denied: outside its schedule: Bob Jones at Side door" on the cameras that see that door;
 - **forced** and **held open** start an alarm (severity critical, a clip); the door's alarm clearing ends it under the same `dedup_key`.
-  **Tamper** likewise. Guard opens an incident for them (the `access` source, a change Guard's design takes on: §14);
+  **Tamper** likewise. Guard opens an incident for them (the `access` source, a change Guard's design takes on: §14). Not for a door forced open during
+  a lockdown test (app/locktests.py): that is what was wanted;
 - everything else (door modes, opening and closing, the exit button) stays in PhotonEntry: it is noise on a camera's timeline.
 
 Exactly once and in order: a controller's cursor moves only past events that Guard accepted or that are not for Guard. A refusal stops that
@@ -23,7 +24,7 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import crypto
+from app import crypto, locktests
 from app.config import settings
 from app.doorindex import DoorIndex, cardholder_id, for_controllers
 from app.events import Normal, normalize
@@ -123,7 +124,10 @@ def forward_tenant(db: Session, link: GuardLink, post: Post, now: datetime, batc
                 row = db.get(Cardholder, hid) if hid else None
                 # The id comes from the device's own event data: never another organization's person (audit ENT-B-8).
                 holder = row.name if row is not None and row.tenant_id == link.tenant_id else None
-                msg = message(e, normalize(e.topic, e.data), door, holder, alarms)
+                n = normalize(e.topic, e.data)
+                # Somebody who leaves during a lockdown test forces the door open, for the controller. In Guard that would be an incident, and perhaps the police.
+                wanted = n.kind == "forced" and locktests.during(db, door.id, e.occurred_at)
+                msg = None if wanted else message(e, n, door, holder, alarms)
             if msg is not None:
                 try:
                     status = post(url, token, msg.payload)

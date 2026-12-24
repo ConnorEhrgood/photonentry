@@ -442,6 +442,12 @@ def test_a_door_forced_open_during_a_test_is_what_was_wanted(client, world, ids,
     alerts.check(db, NOW())
     titles = [a["title"] for a in client.get(f"/tenants/{world.a}/alerts", headers=auth("a-op")).json()]
     assert titles == ["Front door was forced open"]
+    # Neither is it an incident in PhotonGuard, which may call the police. The other door is.
+    from tests.db.test_integrations import FakeGuard, connect, forward
+    connect(client, world)
+    guard = FakeGuard()
+    forward(guard)
+    assert [(p["state"], p["attributes"]["door"]) for _, _, p in guard.got] == [("started", "Front door")]
 
 
 def test_the_end_of_another_controllers_test_or_of_none(client, world, ids, ctl, link, db):
