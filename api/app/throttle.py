@@ -48,6 +48,11 @@ class Throttle:
         q.append(now)
         return True
 
+    def give_back(self, key: str) -> None:
+        """Take back the newest hit: it turned out not to count."""
+        if self.hits.get(key):
+            self.hits[key].pop()
+
     def full(self, key: str) -> bool:
         """Whether `key` has used its whole window, without counting a hit."""
         now = self.clock()

@@ -14,12 +14,13 @@ import csv
 import io
 import re
 import uuid
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, ValidationError, model_validator
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,7 +28,7 @@ from app import crypto, pins, revocation, standing
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere
 from app.document import Card
-from app.models import Access, AccessGroup, Cardholder, CardholderGroup, Credential, utcnow
+from app.models import Access, AccessGroup, Cardholder, CardholderGroup, Credential, Site, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.throttle import Throttle
 
@@ -38,17 +39,33 @@ MAX_IMPORT_ROWS = 5000
 clash_throttle = Throttle(limit=10, window_s=86400)
 
 
-def _may_check_credentials(ctx: Ctx) -> None:
-    if clash_throttle.full(str(ctx.who.id)):
+class Clash(HTTPException):
+    """The answer "already belongs to someone": it stays counted (`_checking_credentials`)."""
+
+
+@contextmanager
+def _checking_credentials(ctx: Ctx) -> Iterator[None]:
+    """Around whatever looks cards or PINs up. The clash is counted **before** it is answered and given back when there was none: requests sent at
+    the same moment would otherwise all pass the limit together."""
+    key = str(ctx.who.id)
+    if not clash_throttle.allow(key):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many cards or PINs that were already taken today: try again tomorrow")
+    try:
+        yield
+    except Clash:
+        raise
+    except BaseException:
+        clash_throttle.give_back(key)
+        raise
+    clash_throttle.give_back(key)
 
 
-def _clash(db: Session, ctx: Ctx, holder_id: Optional[uuid.UUID], kind: str, where: str) -> None:
-    """Record a clash (audit entry, in a transaction of its own so a refused request keeps it) and count it against the person."""
+def _clash(db: Session, ctx: Ctx, holder_id: Optional[uuid.UUID], kind: str, where: str, detail: Any, code: int = 409) -> Clash:
+    """Record a clash (audit entry, in a transaction of its own so a refused request keeps it); the answer to raise."""
     db.rollback()
-    clash_throttle.allow(str(ctx.who.id))
     log(db, ctx, "credential.clash", target_type="cardholder", target_id=holder_id or "", kind=kind, where=where)
     db.commit()
+    return Clash(code, detail)
 
 
 class CardholderIn(BaseModel):
@@ -182,10 +199,12 @@ def _check_person(db: Session, ctx: Ctx, person_id: Optional[uuid.UUID], holder_
         return
     if db.execute(select(Access).where(Access.tenant_id == ctx.tenant_id, Access.person_id == person_id)).scalar_one_or_none() is None:
         raise problem({"code": "not_a_member", "detail": "That person has no PhotonEntry access in this organization"})
-    other = db.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.person_id == person_id,
-                                                Cardholder.id != (holder_id or uuid.uuid4()))).scalars().first()
+    with SystemSession() as s:                  # the whole organization's, also those this admin cannot see (at another site)
+        other = s.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.person_id == person_id,
+                                                   Cardholder.id != (holder_id or uuid.uuid4()))).scalars().first()
     if other is not None:
-        raise problem({"code": "person_linked", "detail": f"That person is already linked to {other.name}"}, 409)
+        who = other.name if db.get(Cardholder, other.id) is not None else "someone at a site you cannot see"
+        raise problem({"code": "person_linked", "detail": f"That person is already linked to {who}"}, 409)
 
 
 def _check_validity(valid_from: Optional[datetime], valid_to: Optional[datetime]) -> None:
@@ -330,16 +349,16 @@ def add_credential(holder_id: uuid.UUID, body: CredentialIn, ctx: Ctx = Depends(
                    db: Session = Depends(get_db)) -> Dict[str, Any]:
     h = _holder(db, ctx, holder_id, "entry.credential.issue", change=True)
     _check_validity(body.valid_from, body.valid_to)
-    _may_check_credentials(ctx)
     c = _new_credential(ctx, h, body)
-    db.add(c)
-    try:
-        db.flush()
-    except IntegrityError:
-        _clash(db, ctx, holder_id, body.kind, "add")
-        raise problem({"code": "credential_exists", "detail": "That card or PIN already belongs to someone in this organization"}, 409)
-    log(db, ctx, "credential.issue", target_type="credential", target_id=c.id, cardholder=str(h.id), kind=c.kind, hint=c.hint)
-    db.commit()
+    with _checking_credentials(ctx):
+        db.add(c)
+        try:
+            db.flush()
+        except IntegrityError:
+            raise _clash(db, ctx, holder_id, body.kind, "add",
+                         {"code": "credential_exists", "detail": "That card or PIN already belongs to someone in this organization"})
+        log(db, ctx, "credential.issue", target_type="credential", target_id=c.id, cardholder=str(h.id), kind=c.kind, hint=c.hint)
+        db.commit()
     return credential_view(c)
 
 
@@ -405,46 +424,61 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
     checked first; if any row has a problem nothing is written and every problem is listed with its line. `dry_run` (the default) only checks."""
     site = site_of(db, ctx, body.site_id, "entry.cardholders.manage")
     issue = ctx.can("entry.credential.issue", site.id)
-    reader = csv.DictReader(io.StringIO(body.csv.lstrip("﻿")))
-    headers = {(h or "").strip().lower() for h in reader.fieldnames or []}
+    reader = csv.DictReader(io.StringIO(body.csv.lstrip("\ufeff")))
+    headers = {(h or "").strip().lower() for h in _first_line(reader)}
     if "name" not in headers or headers - COLUMNS:
         raise problem({"code": "bad_columns", "detail": f"Columns must include name and may be: {', '.join(sorted(COLUMNS))}"})
+    if not body.dry_run and not db.execute(text("SELECT pg_try_advisory_xact_lock(hashtext('import:' || :t))"), {"t": str(ctx.tenant_id)}).scalar():
+        raise problem({"code": "import_running", "detail": "Another import into this organization is running: try again when it is done"}, 409)
+    with _checking_credentials(ctx) if issue and headers & {"card_number", "pin"} else nullcontext():
+        return _import(db, ctx, site, reader, issue, body.dry_run)
+
+
+def _first_line(reader: csv.DictReader) -> List[str]:
+    try:
+        return list(reader.fieldnames or [])
+    except csv.Error as e:
+        raise problem({"code": "bad_file", "detail": f"This is not a CSV file: {e}"})
+
+
+def _taken(ctx: Ctx, issue: bool) -> Tuple[Set[str], Set[str]]:
+    """The references and the cards and PINs that somebody in the organization has, also people this admin cannot see (at another site). Read under
+    row-level security these were missing: the import then broke at the insert, uncounted, and that alone said that somebody has them."""
+    with SystemSession() as s:
+        refs = set(s.execute(select(Cardholder.ref).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.ref.is_not(None))).scalars())
+        prints = set(s.execute(select(Credential.fingerprint).where(Credential.tenant_id == ctx.tenant_id)).scalars()) if issue else set()
+    return refs, prints
+
+
+def _import(db: Session, ctx: Ctx, site: Site, reader: csv.DictReader, issue: bool, dry_run: bool) -> Dict[str, Any]:
     groups = {g.name.lower(): g for g in db.execute(select(AccessGroup).where(AccessGroup.site_id == site.id)).scalars()}
     existing = {h.ref: h for h in db.execute(select(Cardholder).where(Cardholder.tenant_id == ctx.tenant_id, Cardholder.ref.is_not(None))).scalars()}
-    if issue and headers & {"card_number", "pin"}:
-        _may_check_credentials(ctx)
-    # Across the whole organization, not only the sites this admin can see. Read under row-level security it would miss a card or PIN held at another
-    # site, which then passes the check here and collides on uq_credential_fingerprint at the insert below: an uncounted cross-site oracle (and a 500).
-    # The "already belongs to someone" answer is the one ENT-A-3 already allows, audited and counted, and it never says at which site.
-    if issue:
-        with SystemSession() as s:
-            known_prints = set(s.execute(select(Credential.fingerprint).where(Credential.tenant_id == ctx.tenant_id)).scalars())
-    else:
-        known_prints = set()
-
+    known_refs, known_prints = _taken(ctx, issue)
     plan: List[Dict[str, Any]] = []
     errors: List[str] = []
     seen_refs, seen_prints = set(), set()
-    for line, raw in enumerate(reader, start=2):
-        if line - 1 > MAX_IMPORT_ROWS:
-            raise problem({"code": "too_many_rows", "detail": f"At most {MAX_IMPORT_ROWS} rows per import"})
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
-        try:
-            planned = _plan_row(row, groups, existing, issue, known_prints, seen_refs, seen_prints)
-            if planned["holder"] is not None:
-                _may_update(db, ctx, planned["holder"], bool(planned["credentials"]))
-            plan.append(planned)
-        except Taken as e:
-            # Stop at the first card or PIN someone else holds: each such answer says a value is in use (ENT-A-3).
-            _clash(db, ctx, None, e.kind, f"import line {line}")
-            raise problem({"code": "invalid_rows", "problems": errors + [f"line {line}: {e}; nothing after this line was checked"]})
-        except ValueError as e:
-            errors.append(f"line {line}: {e}")
+    try:
+        for line, raw in enumerate(reader, start=2):
+            if line - 1 > MAX_IMPORT_ROWS:
+                raise problem({"code": "too_many_rows", "detail": f"At most {MAX_IMPORT_ROWS} rows per import"})
+            try:
+                planned = _plan_row(_cells(raw), groups, existing, issue, known_refs, known_prints, seen_refs, seen_prints)
+                if planned["holder"] is not None:
+                    _may_update(db, ctx, planned["holder"], bool(planned["credentials"]))
+                plan.append(planned)
+            except Taken as e:
+                # Stop at the first card, PIN or reference that somebody holds: each such answer says that it is in use (ENT-A-3).
+                detail = {"code": "invalid_rows", "problems": errors + [f"line {line}: {e}; nothing after this line was checked"]}
+                raise problem(detail) if e.kind == "ref" else _clash(db, ctx, None, e.kind, f"import line {line}", detail, 422)
+            except ValueError as e:
+                errors.append(f"line {line}: {e}")
+    except csv.Error as e:
+        raise problem({"code": "bad_file", "detail": f"This is not a CSV file: {e}"})
     if errors:
         raise problem({"code": "invalid_rows", "problems": errors})
     summary = {"rows": len(plan), "new": sum(1 for p in plan if p["holder"] is None), "updated": sum(1 for p in plan if p["holder"] is not None),
                "credentials": sum(len(p["credentials"]) for p in plan)}
-    if body.dry_run:
+    if dry_run:
         if summary["credentials"]:
             log(db, ctx, "cardholder.import_check", site_id=site.id, target_type="site", target_id=site.id, **summary)
             db.commit()
@@ -465,18 +499,34 @@ def import_cardholders(body: ImportIn, ctx: Ctx = Depends(require_somewhere("ent
             for cred in p["credentials"]:
                 db.add(_new_credential(ctx, h, cred))
         db.flush()
-    except IntegrityError:
-        # A reference or a card/PIN the planning phase could not see (another site, or a second import at the same moment) collided on a unique
-        # constraint. Keep the import all-or-nothing, and count the clash rather than leaking it as a 500 (defense in depth behind the check above).
-        _clash(db, ctx, None, "import", "import")
-        raise problem({"code": "credential_exists", "detail": "A reference, card or PIN in the file already belongs to someone in this organization"}, 409)
+    except IntegrityError as e:
+        # Somebody was given that reference, card or PIN by hand after the check above. Nothing of the import stays.
+        raise _lost_the_race(db, ctx, e)
     log(db, ctx, "cardholder.import", site_id=site.id, target_type="site", target_id=site.id, **summary)
     db.commit()
     return {"dry_run": False, **summary}
 
 
+def _lost_the_race(db: Session, ctx: Ctx, e: IntegrityError) -> Exception:
+    what = getattr(getattr(e.orig, "diag", None), "constraint_name", None)
+    if what == "uq_credential_fingerprint":
+        return _clash(db, ctx, None, "import", "import", {"code": "credential_exists", "detail": "A card or PIN in the file was given to someone a moment "
+                                                          "ago. Nothing was imported: try again to see which line"})
+    if what == "uq_cardholder_ref":
+        return problem({"code": "ref_exists", "detail": "A reference in the file was given to someone a moment ago. Nothing was imported: try again to see "
+                                                        "which line"}, 409)
+    return e
+
+
+def _cells(raw: Dict[Optional[str], Any]) -> Dict[str, str]:
+    """A line's cells by column. A spreadsheet may leave empty ones past the last column; one with something in it belongs nowhere."""
+    if any(cell.strip() for cell in raw.get(None) or []):
+        raise ValueError("more cells than columns")
+    return {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k is not None}
+
+
 class Taken(ValueError):
-    """A card or PIN of the file that someone in the organization already holds."""
+    """A card, PIN or reference (`kind`) of the file that someone in the organization already holds."""
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
         self.kind = kind
@@ -489,8 +539,8 @@ def _may_update(db: Session, ctx: Ctx, h: Cardholder, credentials: bool) -> None
             raise ValueError(f"ref {h.ref} is someone with access at a site where you do not manage cardholders")
 
 
-def _plan_row(row: Dict[str, str], groups: Dict[str, AccessGroup], existing: Dict[str, Cardholder], issue: bool, known_prints: set,
-              seen_refs: set, seen_prints: set) -> Dict[str, Any]:
+def _plan_row(row: Dict[str, str], groups: Dict[str, AccessGroup], existing: Dict[str, Cardholder], issue: bool, known_refs: set,
+              known_prints: set, seen_refs: set, seen_prints: set) -> Dict[str, Any]:
     name = row.get("name", "")
     if not name or len(name) > 128:
         raise ValueError("a name is required (at most 128 characters)")
@@ -498,8 +548,10 @@ def _plan_row(row: Dict[str, str], groups: Dict[str, AccessGroup], existing: Dic
     if ref:
         if ref in seen_refs:
             raise ValueError(f"ref {ref} appears twice")
+        if ref in known_refs and ref not in existing:
+            raise Taken("ref", f"ref {ref} already belongs to someone at a site you cannot see")
         seen_refs.add(ref)
-    names = [g.strip().lower() for g in (row.get("groups") or "").split(";") if g.strip()]
+    names = list(dict.fromkeys(g.strip().lower() for g in (row.get("groups") or "").split(";") if g.strip()))
     missing = [n for n in names if n not in groups]
     if missing:
         raise ValueError(f"no access group named {', '.join(missing)} at this site")

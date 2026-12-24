@@ -545,7 +545,10 @@ directory organization ── site ─< door ─< reader ; door >── controll
   is asked whether they still belong to the organization. Whoever left it, or was disabled, has their cards suspended there and taken off the doors
   at once, also when they still have access in another organization. An admin can lift that, and it stands until the person is back in the organization. Whoever only lost the app keeps their card, and the People page asks the
   admin to suspend it or keep it. **Open (Connor):** ask, or suspend (`LOST_ACCESS`).
-- **Bulk import:** CSV or paste; HR or identity-provider sync (SCIM) later.
+- **What an admin of one site learns about the others:** a card, PIN, employee number or person that is already somebody's is refused in the whole
+  organization, by hand and in the bulk import, without a name or a site. For cards and PINs that is 10 answers a day for each person, and each is in
+  the audit trail.
+- **Bulk import:** CSV or paste; one at a time in an organization; HR or identity-provider sync (SCIM) later.
 
 | Role | Limitable to sites | Can |
 |---|---|---|
