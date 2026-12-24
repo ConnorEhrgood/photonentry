@@ -259,7 +259,7 @@ def patch_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, body: IntercomPat
         _door_at(doors, body.door_id)
     password = changes.pop("sip_password", None)
     station = changes.pop("vox_station_id", None)
-    was_tls = i.relay_tls != "off"
+    was_tls, was_at = i.relay_tls != "off", doors[i.door_id].controller_id if i.door_id in doors else None
     if changes.get("relay_tls", i.relay_tls) != i.relay_tls:
         i.relay_tls_at = utcnow()
     for k, v in changes.items():
@@ -278,6 +278,11 @@ def patch_intercom(site_id: uuid.UUID, intercom_id: uuid.UUID, body: IntercomPat
         shown["sip_password"] = "changed"
     log(db, ctx, "intercom.change", site_id=site.id, target_type="intercom", target_id=i.id, **shown)
     db.commit()
+    if doors[i.door_id].controller_id != was_at:            # another controller, which has not seen it come over HTTPS and takes its key without
+        with SystemSession() as s:
+            s.get(Intercom, i.id).relay_tls_seen_at = None
+            s.commit()
+        db.refresh(i)
     if (i.relay_tls != "off") != was_tls:        # its controller makes a certificate, or takes plain HTTP again: now, not at the next publish
         from app import revocation
         with SystemSession() as s:

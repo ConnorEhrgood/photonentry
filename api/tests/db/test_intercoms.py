@@ -345,6 +345,34 @@ def test_https_is_switched_on_for_one_intercom_step_by_step(client, world, link,
     assert "http://10.152.0.20:8742/v1/relay" in fetched() and "OnlyAcceptTrusted = 0" in fetched()
 
 
+def test_another_controller_has_not_seen_an_intercom_come_over_https(client, world, link, db):
+    """Found in review: the app went on saying "HTTPS" where the key counted without it again."""
+    from tests.db.test_routes import hello
+    ids = setup_site(client, world, link)
+    hello(link, "WXYZ-2345")
+    ic = add(client, world, ids).json()
+    base = f"/tenants/{world.a}/sites/{world.a1}"
+    url, h = f"{base}/intercoms/{ic['id']}", auth("a-admin")
+    client.patch(url, headers=h, json={"relay_tls": "on"})
+    report(link, ids, certificate="-----BEGIN CERTIFICATE-----")
+    came_over_https(link, ids, 1, ic["id"])
+    state = lambda: next(i for i in client.get(f"{base}/intercoms", headers=h).json())["relay_tls_state"]  # noqa: E731
+    assert state() == "used"
+    assert client.patch(url, headers=h, json={"door_id": ids["side"]}).json()["relay_tls_state"] == "used"          # the same controller: it knows
+    other = client.post(f"/tenants/{world.a}/controllers/claim", json={"code": "WXYZ-2345", "site_id": world.a1, "name": "Back"}, headers=h).json()["id"]
+    link.store.set_inventory(other, link.store.get(ids["controller"]).inventory.model_copy(update={"certificate": ""}))
+    dock = client.post(f"{base}/doors", headers=h, json={"controller_id": other, "controller_door": "door1", "name": "Dock"}).json()["id"]
+    assert client.patch(url, headers=h, json={"door_id": dock}).json()["relay_tls_state"] == "controller"
+    # The same when the controller of its door is replaced.
+    client.patch(url, headers=h, json={"door_id": ids["side"]})
+    came_over_https(link, ids, 2, ic["id"])
+    assert state() == "used"
+    client.delete(f"{base}/doors/{dock}", headers=h)
+    r = client.post(f"/tenants/{world.a}/controllers/{ids['controller']}/replace", headers=h, json={"by": other, "doors": {ids["front"]: "door1", ids["side"]: "door2"}})
+    assert r.status_code == 200, r.text
+    assert state() == "controller"
+
+
 def test_https_at_a_site_that_was_never_published(client, world, link):
     ids = setup_site(client, world, link)
     ic = add(client, world, ids).json()

@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app import clocks, crypto, passes, publishing
@@ -27,7 +27,7 @@ from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere, tenant_ctx
 from app.link.pgstore import notify
 from app.link.store import Ambiguous, NotFound
-from app.models import Commissioning, Controller, Door, SettingsVersion, Site, SitePublication, Tenant, utcnow
+from app.models import Commissioning, Controller, Door, Intercom, SettingsVersion, Site, SitePublication, Tenant, utcnow
 from app.routes.common import log, not_found, problem, site_of
 from app.routes.tenants import visible_sites
 from app.routes import lockdown as lockdowns
@@ -216,6 +216,8 @@ def replace_controller(controller_id: uuid.UUID, body: ReplaceIn, ctx: Ctx = Dep
     db.commit()
     with SystemSession() as s:                     # the published copy names the old controller: passes and removals are sent from it
         publishing.lock_site(s, new.site_id)
+        # The new one has not seen their intercoms come over HTTPS, and takes their keys without until then.
+        s.execute(update(Intercom).where(Intercom.door_id.in_(list(body.doors))).values(relay_tls_seen_at=None))
         snap = s.get(SitePublication, new.site_id)
         if snap is not None:
             doc = crypto.open_json(snap.document)
