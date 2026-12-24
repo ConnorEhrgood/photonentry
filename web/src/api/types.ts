@@ -396,6 +396,8 @@ export interface VisitorPass {
   emailed: boolean
   link: string
   revoked_by: string | null
+  /** Revoked before its end: the doors whose controller has not heard of it yet. */
+  may_still_open?: string[]
   pin?: string | null
   card_number?: string | null
   /** The pass's QR code (an SVG data: URI): its card number, for the intercom's camera. */

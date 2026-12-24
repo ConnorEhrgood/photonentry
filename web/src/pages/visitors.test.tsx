@@ -23,7 +23,7 @@ describe('visitors', () => {
     const { calls } = app('/visitors', {
       [`GET ${S}/passes`]: () => list, [`GET ${S}/visitor-groups`]: [{ id: 'g9', name: 'Visitors' }],
       [`POST ${S}/passes`]: () => { const p = pass({ pin: '482913', emailed: true, visitor_email: 'vera@example.com', qr: 'data:image/svg+xml;base64,PHN2Zy8+' }); list = [p, ...list]; return p },
-      [`POST ${S}/passes/p1/revoke`]: () => { list = [pass({ state: 'revoked' }), list[1]]; return list[0] },
+      [`POST ${S}/passes/p1/revoke`]: () => { list = [pass({ state: 'revoked', may_still_open: ['Back door'] }), list[1]]; return list[0] },
     })
     expect(await screen.findByText('Old Guest')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument()            // an over pass has nothing to revoke
@@ -45,6 +45,7 @@ describe('visitors', () => {
     await user.click(screen.getByRole('button', { name: 'Revoke' }))
     await user.click(within(screen.getByRole('group', { name: /Revoke this pass/ })).getByRole('button', { name: 'Yes' }))
     expect(await screen.findByText('Revoked')).toBeInTheDocument()
+    expect(screen.getByText('May still open Back door')).toBeInTheDocument()                     // its controller is offline: "Revoked" alone would promise too much
   })
 
   it('says when no group is open to visitors yet', async () => {

@@ -40,7 +40,7 @@ export function VisitorsPage() {
         {site && <button className="ph-btn" onClick={() => setMaking(true)}>Make a pass</button>}
       </PageHeader>
       <p className="ph-hint">A pass lets a visitor in with a PIN through the doors of one group, for the hours you choose (at most 31 days). The visitor gets a link
-        to their pass; revoke it and it stops working at once.</p>
+        to their pass. Revoke it and it stops working within seconds, but at a door whose controller is offline only when that is back.</p>
       <ErrorText>{error}</ErrorText>
       {list.data.length === 0 ? <div className="ph-empty"><p>No passes at {site?.name} yet.</p></div> : (
         <div className="ph-table-wrap">
@@ -52,7 +52,8 @@ export function VisitorsPage() {
                   <td className="pe-who" data-label="Visitor"><strong>{p.visitor_name}</strong><span className="ph-hint"> by {p.host}</span></td>
                   <td data-label="When">{when(p.valid_from)} to {when(p.valid_to)}</td>
                   <td data-label="Doors">{p.group}</td>
-                  <td data-label="State"><StatusBadge tone={STATE[p.state].tone}>{STATE[p.state].text}</StatusBadge></td>
+                  <td data-label="State"><StatusBadge tone={STATE[p.state].tone}>{STATE[p.state].text}</StatusBadge>
+                    {(p.may_still_open?.length ?? 0) > 0 && <><br /><strong className="ph-error">May still open {p.may_still_open!.join(', ')}</strong><span className="ph-hint">: the controller there has not taken the change yet.</span></>}</td>
                   <td data-label="">{(p.state === 'active' || p.state === 'upcoming') && (
                     <ConfirmButton small label="Revoke" confirm="Revoke this pass now?" onConfirm={async () => {
                       setError(null)
@@ -76,7 +77,7 @@ export function VisitorsPage() {
           <p>{made.emailed ? `It was emailed to ${made.visitor_email}.` : 'Give the visitor this link (or read them the PIN).'}</p>
           <dl className="pe-setup">
             {made.qr && <><dt>QR code</dt><dd><img className="pe-qr pe-qr-sm" src={made.qr} alt={`QR code for ${made.visitor_name}'s pass`} /></dd></>}
-            <dt>PIN</dt><dd><code className="pe-code pe-secret pe-pin">{made.pin}</code></dd>
+            <dt>PIN</dt><dd><code className="pe-code pe-secret pe-pin">{made.pin}</code> <span className="ph-hint">then #</span></dd>
             <dt>Link</dt><dd><code className="pe-code pe-secret">{made.link}</code></dd>
             <dt>When</dt><dd>{when(made.valid_from)} to {when(made.valid_to)}, {made.group}</dd>
           </dl>

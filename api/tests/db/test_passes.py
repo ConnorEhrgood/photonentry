@@ -108,6 +108,22 @@ def test_revoking_a_pass_refuses_it_at_once(client, world, link, mailer):
     page = client.get(f"/passes/v1/{p['link'].rsplit('/', 1)[1]}").json()
     assert page["state"] == "revoked" and page["pin"] is None and page["qr"] is None
     assert client.post(f"/tenants/{world.a}/sites/{world.a1}/passes/{p['id']}/revoke", headers=auth("a-op")).status_code == 200   # again: no change
+    # The front desk sees where it may still open until the controller has it. A visitor's doors only: not the side door.
+    listed = lambda: client.get(f"/tenants/{world.a}/sites/{world.a1}/passes", headers=auth("a-op")).json()  # noqa: E731
+    assert [x["may_still_open"] for x in listed()] == [["Front door"]]
+    link.store.set_applied(ids["controller"], link.store.latest(ids["controller"])[0], "")
+    assert [x["may_still_open"] for x in listed()] == [[]]
+    # Not even stored for the controllers: every door.
+    from app.models import PendingRepublish
+    with SystemSession() as s:
+        s.add(PendingRepublish(site_id=uuid.UUID(world.a1), tenant_id=uuid.UUID(world.a), since=datetime.now(timezone.utc), error="x"))
+        s.commit()
+    assert [x["may_still_open"] for x in listed()] == [["Front door"]]
+    # After its end it opens nothing, wherever the controller is; and one that nobody revoked has nothing to say.
+    with SystemSession() as s:
+        s.execute(text("UPDATE visitor_pass SET valid_from = now() - interval '2 hours', valid_to = now() - interval '1 hour'"))
+        s.commit()
+    assert not any("may_still_open" in x for x in listed())
     assert client.post(f"/tenants/{world.a}/sites/{world.a1}/passes/{uuid.uuid4()}/revoke", headers=auth("a-op")).status_code == 404
 
 

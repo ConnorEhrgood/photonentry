@@ -18,11 +18,11 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import crypto, mail, passes
+from app import crypto, mail, passes, revocation
 from app.config import settings
 from app.db import SystemSession, get_db
 from app.deps import Ctx, tenant_ctx
-from app.models import AccessGroup, Site, VisitorPass
+from app.models import AccessGroup, Door, Site, VisitorPass
 from app.routes.common import not_found, problem, site_of
 from app.throttle import Throttle
 
@@ -83,9 +83,21 @@ def visitor_groups(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Sessi
 def list_passes(site_id: uuid.UUID, ctx: Ctx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     site = site_of(db, ctx, site_id, VISITORS)
     groups = {g.id: g.name for g in db.execute(select(AccessGroup).where(AccessGroup.site_id == site.id)).scalars()}
-    rows = db.execute(select(VisitorPass).where(VisitorPass.site_id == site.id).order_by(VisitorPass.valid_from.desc()).limit(200)).scalars()
+    rows = db.execute(select(VisitorPass).where(VisitorPass.site_id == site.id).order_by(VisitorPass.valid_from.desc()).limit(200)).scalars().all()
     now = _now()
-    return [view(p, groups.get(p.group_id, ""), now) for p in rows]
+    late = _late_doors(db, site, now) if any(p.revoked_at is not None and p.valid_to > now for p in rows) else {}
+    return [{**view(p, groups.get(p.group_id, ""), now), **({"may_still_open": late.get(p.group_id, [])} if p.revoked_at is not None and p.valid_to > now else {})}
+            for p in rows]
+
+
+def _late_doors(db: Session, site: Site, now: datetime) -> Dict[uuid.UUID, List[str]]:
+    """Per access group, those of its doors that have not taken the newest settings (their controller is offline, say): a pass revoked before its end may
+    still open them. The controller decides alone, so it is not known there until then. After its end it opens nothing, wherever the controller is."""
+    late = {b["door_id"]: b["door"] for b in revocation.doors_behind(db, [site.id], now)}
+    if revocation.site_state(db, [site.id])[site.id] == "waiting":             # not even stored for the controllers: none of them has it
+        late = {str(d.id): d.name for d in db.execute(select(Door).where(Door.site_id == site.id)).scalars()}
+    return {g.id: sorted({late[d] for r in g.rules for d in r["doors"] if d in late})
+            for g in db.execute(select(AccessGroup).where(AccessGroup.site_id == site.id)).scalars()}
 
 
 @router.post("/tenants/{tenant_id}/sites/{site_id}/passes", status_code=201)

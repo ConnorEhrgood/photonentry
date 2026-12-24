@@ -347,8 +347,9 @@ FusionPBX staging exists already (Vox's CT 610).
   hours, a new holiday. Only the cut goes out; whatever a change adds waits for a publish, and until then every page of the app says
   "Unpublished changes at …" to those who may publish. `CUTS_AT_ONCE=false` makes these cuts wait too (**Connor's decision, open**: on is the
   default because an admin who removes a group expects its cards to stop, as when suspending a person).
-- **Revocation offline:** a credential revoked while a site is cut off stays valid there until it reconnects. The app shows unapplied changes
-  per door ("Back door: not applied, offline since 14:02").
+- **Revocation offline:** a credential revoked while a site is cut off stays valid there until it reconnects, **however long that is**. The app shows
+  unapplied changes per door ("Back door: not applied, offline since 14:02"), the Visitors page where a revoked pass may still work, and the admins get a
+  mail after five minutes. What has an end of its own ends without us: a person's or a card's "valid until", and every visitor's pass, are in the controller.
 - **Somebody is told** (`app/alerts.py`, audit 2026-12-22 ENT-9): the worker mails the site's admins, partner staff included, when a controller
   has been offline for 10 minutes, a change has not reached its doors within 5 (naming the doors), a controller refuses its settings or has a
   clock off by 30 seconds, a door is forced or held open for 5 minutes, or a reader sees 5 wrong PINs within 5 minutes; and whoever may lock
