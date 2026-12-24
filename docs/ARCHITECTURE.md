@@ -545,6 +545,9 @@ directory organization ── site ─< door ─< reader ; door >── controll
   is asked whether they still belong to the organization. Whoever left it, or was disabled, has their cards suspended there and taken off the doors
   at once, also when they still have access in another organization. An admin can lift that, and it stands until the person is back in the organization. Whoever only lost the app keeps their card, and the People page asks the
   admin to suspend it or keep it. **Open (Connor):** ask, or suspend (`LOST_ACCESS`).
+- **Visitors' passes go with their host** (2026-12-23): when the operator who made a pass has left the organization or is disabled, the pass ends within
+  about five minutes. Without that, somebody could make themself a pass for next month and come in with it after they were let go. A host who only lost
+  the app, or their role in it, leaves their passes standing; the front desk can end each.
 - **What an admin of one site learns about the others:** a card, PIN, employee number or person that is already somebody's is refused in the whole
   organization, by hand and in the bulk import, without a name or a site. For cards and PINs that is 10 answers a day for each person, and each is in
   the audit trail.

@@ -24,7 +24,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import crypto, pins, revocation, standing
+from app import crypto, passes, pins, revocation, standing
 from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere
 from app.document import Card
@@ -141,6 +141,7 @@ def _take_away(ctx: Ctx, holder_ids: List[uuid.UUID]) -> None:
     """After a change is committed: whatever it took away reaches the doors now, at every site that has the cardholder (app/revocation.py)."""
     with SystemSession() as s:
         revocation.take_away(s, ctx.tenant_id, holder_ids, ctx.who.id, utcnow())
+        passes.by_hand(s, holder_ids, by_id=ctx.who.id, by_label=ctx.who.label, actor_source=ctx.source, now=utcnow())
 
 
 def credential_view(c: Credential, published: Set[str] = frozenset()) -> Dict[str, Any]:

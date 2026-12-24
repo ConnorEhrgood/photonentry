@@ -18,7 +18,7 @@ import hashlib
 import secrets
 import uuid
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -102,6 +102,7 @@ def current_document(db: Session, site: Site, now: datetime) -> Dict[str, Any]:
     live = [p for p in passes if p.cardholder_id not in over and str(p.group_id) in groups]
     live_ids = [p.cardholder_id for p in live]
     holders = {h.id: h for h in db.execute(select(Cardholder).where(Cardholder.id.in_(live_ids))).scalars()}
+    live = [p for p in live if p.cardholder_id in holders]              # an admin may have removed the person behind a pass (`by_hand`)
     creds: Dict[uuid.UUID, List[Credential]] = {}
     for c in db.execute(select(Credential).where(Credential.cardholder_id.in_(live_ids))).scalars():
         creds.setdefault(c.cardholder_id, []).append(c)
@@ -176,17 +177,42 @@ def issue(db: Session, *, site: Site, group_id: uuid.UUID, visitor_name: str, vi
 def revoke(db: Session, p: VisitorPass, site: Site, *, by_id: uuid.UUID, by_label: str, actor_source: str, now: datetime) -> str:
     """End a pass now: its cardholder is suspended (the controller refuses its PIN and card at once) and the site republished. Returns "sent", or
     "waiting" when the site cannot take new settings now: the pass is revoked all the same, and the worker sends it (audit ENT-A-8)."""
-    if p.revoked_at is not None:
+    return revoke_all(db, [p], site, by_id=by_id, by_label=by_label, actor_source=actor_source, now=now)
+
+
+def revoke_all(db: Session, passes: List[VisitorPass], site: Site, *, by_id: Optional[uuid.UUID], by_label: str, actor_source: str, now: datetime,
+               reason: str = "") -> str:
+    """`revoke` for several passes of one site, published once."""
+    passes = [p for p in passes if p.revoked_at is None]
+    if not passes:
         return "sent"
     publishing.lock_site(db, site.id)
-    p.revoked_at, p.revoked_by_label = now, by_label[:200]
-    holder = db.get(Cardholder, p.cardholder_id)
-    holder.suspended = True
+    for p in passes:
+        p.revoked_at, p.revoked_by_label = now, by_label[:200]
+        holder = db.get(Cardholder, p.cardholder_id)
+        if holder is not None:                       # None: removed by hand
+            holder.suspended = True
     db.flush()
     state = republish_or_wait(db, site, by_id, now)
-    audit.record(db, actor_id=by_id, actor_label=by_label, actor_source=actor_source, action="pass.revoke", tenant_id=site.tenant_id,
-                 site_id=site.id, target_type="visitor_pass", target_id=p.id, visitor=p.visitor_name, doors=state)
+    for p in passes:
+        audit.record(db, actor_id=by_id, actor_label=by_label, actor_source=actor_source, action="pass.revoke", tenant_id=site.tenant_id,
+                     site_id=site.id, target_type="visitor_pass", target_id=p.id, visitor=p.visitor_name, doors=state, **({"reason": reason} if reason else {}))
     return state
+
+
+def by_hand(db: Session, holder_ids: Iterable[uuid.UUID], *, by_id: uuid.UUID, by_label: str, actor_source: str, now: datetime) -> None:
+    """An admin changed the people behind passes like anybody else's (the People page): suspended them, took their cards or their group, or removed
+    them. A pass is published from the present, so its site is sent again; without its person, or out of its group, it has ended. Commits."""
+    changed = db.execute(select(VisitorPass).where(VisitorPass.cardholder_id.in_(list(holder_ids)), VisitorPass.revoked_at.is_(None))).scalars().all()
+    for site_id in sorted({p.site_id for p in changed}):
+        here, site = [p for p in changed if p.site_id == site_id], db.get(Site, site_id)
+        over = [p for p in here if db.get(Cardholder, p.cardholder_id) is None or db.get(CardholderGroup, (p.cardholder_id, p.group_id)) is None]
+        if over:
+            revoke_all(db, over, site, by_id=by_id, by_label=by_label, actor_source=actor_source, now=now)
+        else:
+            publishing.lock_site(db, site_id)
+            republish_or_wait(db, site, by_id, now)
+        db.commit()
 
 
 def state(p: VisitorPass, now: datetime) -> str:
