@@ -221,7 +221,7 @@ describe('the daily pages', () => {
       doors: [{ door_id: 'd1', door: 'Front', state: 'expired', error: '' }, { door_id: 'd2', door: 'Side', state: 'done', error: '' }] }]
     app('/events', { [`GET ${T}/lockdowns/active`]: releasing, [`GET ${T}/sites/s1/events?limit=200`]: [] })
     const banner = await screen.findByRole('alert')
-    expect(banner).toHaveTextContent('Main office: the lockdown ended, but 1 door has not confirmed the release yet')
+    expect(banner).toHaveTextContent('Main office: the lockdown ended, but 1 door(s) have not confirmed the release yet')
   })
 
   it('doors: a viewer sees them without the buttons; an empty site offers setup', async () => {
