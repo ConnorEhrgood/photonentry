@@ -3,7 +3,7 @@ entry in the person's name."""
 from __future__ import annotations
 
 import uuid
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -30,6 +30,14 @@ def not_found() -> HTTPException:
 
 def problem(detail: Any, code: int = 422) -> HTTPException:
     return HTTPException(code, detail)
+
+
+def not_empty(changes: Dict[str, Any], *fields: str) -> Dict[str, Any]:
+    """A partial change's fields. A field left out stays as it is; one sent as null means "empty", which these cannot be (it was a server error)."""
+    for f in fields:
+        if f in changes and changes[f] is None:
+            raise problem({"code": "invalid", "detail": f"{f} cannot be empty"})
+    return changes
 
 
 def log(db: Session, ctx: Ctx, action: str, *, site_id: Optional[uuid.UUID] = None, target_type: str = "", target_id: Any = "", **detail: Any) -> None:

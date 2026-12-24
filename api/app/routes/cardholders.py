@@ -29,7 +29,7 @@ from app.db import SystemSession, get_db
 from app.deps import Ctx, require_somewhere
 from app.document import Card
 from app.models import Access, AccessGroup, Cardholder, CardholderGroup, Credential, Site, utcnow
-from app.routes.common import log, not_found, problem, site_of
+from app.routes.common import log, not_empty, not_found, problem, site_of
 from app.throttle import Throttle
 
 router = APIRouter(prefix="/tenants/{tenant_id}")
@@ -249,7 +249,7 @@ def get_cardholder(holder_id: uuid.UUID, ctx: Ctx = Depends(require_somewhere("e
 def patch_cardholder(holder_id: uuid.UUID, body: CardholderPatch, ctx: Ctx = Depends(require_somewhere("entry.cardholders.manage")),
                      db: Session = Depends(get_db)) -> Dict[str, Any]:
     h = _holder(db, ctx, holder_id, "entry.cardholders.manage", change=True)
-    changes = body.model_dump(exclude_unset=True)
+    changes = not_empty(body.model_dump(exclude_unset=True), "name", "email", "suspended")
     if changes.get("person_id", h.person_id) != h.person_id:      # the same link again is no new link: it may have lost its access since
         _check_person(db, ctx, changes["person_id"], h.id)
         standing.clear(h)
@@ -384,7 +384,7 @@ def patch_credential(holder_id: uuid.UUID, credential_id: uuid.UUID, body: Crede
                      ctx: Ctx = Depends(require_somewhere("entry.credential.issue")),
                      db: Session = Depends(get_db)) -> Dict[str, Any]:
     c = _credential(db, ctx, holder_id, credential_id)
-    changes = body.model_dump(exclude_unset=True)
+    changes = not_empty(body.model_dump(exclude_unset=True), "enabled")
     for k, v in changes.items():
         setattr(c, k, v)
     _check_validity(c.valid_from, c.valid_to)

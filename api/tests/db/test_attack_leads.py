@@ -155,3 +155,22 @@ def test_a_pass_whose_person_is_gone_already(client, world, fake, link, db, host
     db.commit()
     r = client.post(f"/tenants/{world.a}/sites/{world.a1}/passes/{p.id}/revoke", headers=auth("a-op"))
     assert r.status_code == 200 and r.json()["doors"] == "sent" and host["made"][0]["pin"] not in pins(link, host)
+
+
+# ---- null in a partial change ----
+
+
+def test_null_for_what_cannot_be_empty_is_refused_and_not_a_server_error(client, world, link, db):
+    ids = setup_site(client, world, link)
+    holder, card = add_holder(client, world, ids)
+    urls = {f"/tenants/{world.a}/cardholders/{holder}": ("name", "email", "suspended"),
+            f"/tenants/{world.a}/cardholders/{holder}/credentials/{card}": ("enabled",),
+            f"/tenants/{world.a}/sites/{world.a1}/doors/{ids['front']}": ("name", "access_time_s", "open_too_long_s", "pre_alarm_s")}
+    for url, fields in urls.items():
+        for f in fields:
+            r = client.patch(url, headers=auth("a-admin"), json={f: None})
+            assert r.status_code == 422 and r.json()["detail"] == {"code": "invalid", "detail": f"{f} cannot be empty"}, (url, f, r.text)
+    # What may be empty still may.
+    assert client.patch(f"/tenants/{world.a}/cardholders/{holder}", headers=auth("a-admin"),
+                        json={"ref": None, "person_id": None, "valid_from": None, "valid_to": None}).status_code == 200
+    assert client.patch(f"/tenants/{world.a}/sites/{world.a1}/doors/{ids['front']}", headers=auth("a-admin"), json={"unlock_schedule_id": None}).status_code == 200
