@@ -59,7 +59,8 @@ def test_a_lockdown_with_a_reason_its_doors_and_its_end(client, world, link, db)
         link.store.finish_command(ids["controller"], c.id, True, "")
     assert client.get(f"/tenants/{world.a}/lockdowns/active", headers=auth("a-viewer")).json() == []
     trail = [(a.action, a.detail.get("reason")) for a in db.execute(select(AuditLog).order_by(AuditLog.id)).scalars() if "lockdown" in a.action]
-    assert trail == [("site.lockdown", "Threat reported"), ("site.lockdown_end", "All clear from police")]
+    assert trail == [("site.lockdown", "Threat reported"), ("site.lockdown_refused", "Threat reported"), ("site.lockdown_end_refused", "All clear from police"),
+                     ("site.lockdown_end", "All clear from police"), ("site.lockdown_end_refused", "All clear from police")]
 
 
 def test_some_doors_only_and_a_controller_out_of_service(client, world, link, db):
