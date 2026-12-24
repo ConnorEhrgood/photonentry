@@ -456,9 +456,35 @@ def test_settings_that_arrive_while_a_test_cannot_be_ended_stay(world, monkeypat
     send(w, cid, front_and_side(w, cid, office=False))                                 # the door has no open hours any more
     assert mode(w, DOOR1) == "LockedDown" and w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == ""
     stuck.clear()
-    until(lambda: over(w, cid), "the end in the cloud")
+    until(lambda: over(w, cid), "the end in the cloud")                                # at once, not when the minute is over
+    assert over(w, cid)[0].data["Why"] == "settings"
     assert mode(w, DOOR1) == "Locked" and w.device.store["DoorConfiguration"][DOOR1]["DoorScheduleConfiguration"] == ""
     clean(w)
+
+
+def test_an_end_that_the_controller_refuses_is_tried_until_it_works(world, monkeypatch):
+    """Found in review: "I cannot get out", and the controller busy at that moment: nobody tried again before the minute was over."""
+    from axis_sim import server
+    w = world
+    cid = claim(w)
+    begin(w, cid)
+    real, busy = server.Api.call, [1]
+
+    def refuses(api, endpoint, body):
+        if busy and "tdc:LockDownReleaseDoor" in body:
+            raise server.Fault("env:Receiver", "ter:Action", "ter:Failure", "busy", "Failure")
+        return real(api, endpoint, body)
+    monkeypatch.setattr(server.Api, "call", refuses)
+    assert not carry_out(w, cid, "lockdown_release", DOOR2).ok and mode(w, DOOR2) == "LockedDown"
+    busy.clear()
+    until(lambda: mode(w, DOOR2) == "Locked", "the end as soon as it can", timeout=5)
+    until(lambda: over(w, cid), "the end in the cloud")
+    assert over(w, cid)[0].data["Why"] == "stopped"
+    clean(w)
+    time.sleep(5)
+    begin(w, cid)                                                                      # the next one is not ended for the last one's reason
+    time.sleep(2)
+    assert mode(w, DOOR2) == "LockedDown"
 
 
 def test_a_doors_schedule_that_is_gone_after_a_test_comes_back_with_the_settings(world):

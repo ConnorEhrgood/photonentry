@@ -68,6 +68,7 @@ typedef struct {
     cJSON *locked_down;                  /* the doors locked down by the cloud's order (tokens), persisted: locked down again after a restart */
     cJSON *newest_order;                 /* per door and kind of order, when the newest one carried out expires (`superseded`) */
     doortest test;                       /* a lockdown somebody tries on one door (doortest.h) */
+    char ending[16];                     /* why it was to end when the controller did not let it: tried every second until it does */
     char last_test[48];                  /* its command, persisted: the cloud may hand it out again after a restart that ended it */
     char *inventory_sent;                /* the inventory as last delivered */
     cJSON *inventory;                    /* the inventory as last read */
@@ -368,18 +369,21 @@ static void note_test(link_state *s, const doortest *t, const char *topic, const
     record_held(s, topic, source, data);
 }
 
-/* End the test that is on, if there is one. 0 when none is (any more), or -1 with `v->fault` set: the main thread goes on trying. */
+/* End the test that is on, if there is one. 0 when none is (any more), or -1 with `v->fault` set: the main thread goes on trying. Not for a real
+ * lockdown that could not take the door over: the cloud sends that again, and until then the test ends as it would have. */
 static int end_test(link_state *s, vapix *v, const char *why) {
     if (!s->test.door[0]) return 0;
     doortest was = s->test;
     int rc = doortest_end(&s->test, s->cfg->state_dir, v, strcmp(why, "lockdown") == 0);
     if (rc < 0) {
         LOG_ERR("the lockdown test at %s is not over yet: %s", was.door, v->fault);
+        if (why != s->ending && strcmp(why, "lockdown") != 0) snprintf(s->ending, sizeof s->ending, "%s", why);
         return -1;
     }
     if (rc > 0) s->applied_at = 0;               /* the control thread applies the settings again */
     LOG_INFO("the lockdown test at %s is over: %s", was.door, why);
     note_test(s, &was, "PhotonEntry/LockdownTest/Ended", why);
+    s->ending[0] = '\0';                         /* last: `why` may be it */
     return 0;
 }
 
@@ -1131,11 +1135,11 @@ int link_run(const link_config *cfg) {
     int waited = 0;
     while (!stopping) {                            /* this thread waits for nobody: not for the cloud, and not for an intercom */
         pthread_mutex_lock(&s->mu);
-        const char *why = left ? "restart" : doortest_watch(&s->test, &v);
+        const char *why = left ? "restart" : s->ending[0] ? s->ending : doortest_watch(&s->test, &v);
         if (why && end_test(s, &v, why) == 0) left = 0;
-        int busy = s->test.door[0] != 0;
+        int busy = s->test.door[0] != 0, again = left || s->ending[0];
         pthread_mutex_unlock(&s->mu);
-        nap_ms(left ? 1000 : busy ? 300 : 200);
+        nap_ms(again ? 1000 : busy ? 300 : 200);
     }
     while (pthread_mutex_trylock(&s->mu) != 0 && waited++ < 30) usleep(100000);
     if (waited <= 30) end_test(s, &v, "app_stopped");       /* else the helper does it, and the next start */
