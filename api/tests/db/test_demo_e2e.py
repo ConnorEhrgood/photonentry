@@ -63,7 +63,7 @@ def test_the_demo_from_claim_to_a_live_intercom_unlock(api, tmp_path: Path):
         http = httpx.Client(base_url=api, timeout=10)
 
         def events(site):
-            return http.get(f"/tenants/{demo.ORG}/sites/{site}/events", headers=owner, params={"limit": 500}).json()
+            return http.get(f"/tenants/{demo.ORG}/sites/{site}/events", headers=owner, params={"limit": 1000}).json()
 
         def history_in():
             with SystemSession() as db:
@@ -75,7 +75,8 @@ def test_the_demo_from_claim_to_a_live_intercom_unlock(api, tmp_path: Path):
             per = db.execute(select(DoorEvent.controller_id, func.count(), func.max(DoorEvent.seq)).where(DoorEvent.tenant_id == demo.ORG)
                              .group_by(DoorEvent.controller_id)).all()
             assert len(per) == 6 and all(n == top for _, n, top in per), per
-        kinds = Counter(e["kind"] for e in events(demo.APARTMENTS))
+        # (All the sites: on which one somebody was refused, and when, depends on the day.)
+        kinds = Counter(e["kind"] for site in (demo.HQ, demo.WAREHOUSE, demo.APARTMENTS) for e in events(site))
         assert kinds["granted"] and kinds["denied"] and kinds["intercom_call"], kinds
 
         # Live: the lobby intercom fetches its settings, rings, the resident answers and opens; the watcher walks through.
