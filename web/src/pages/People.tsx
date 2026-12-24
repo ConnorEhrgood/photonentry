@@ -17,7 +17,8 @@ function useAllGroups(sites: Site[] | null) {
   const { api } = useAuth()
   const { current } = useTenant()
   return useLoad(async () => {
-    const each = await Promise.all((sites ?? []).map(async (s) => (await api.get<Group[]>(`/tenants/${current!.id}/sites/${s.id}/groups`)).map((g) => ({ ...g, site: s }))))
+    if (!sites) return null            // not "no groups": the sites are not here yet
+    const each = await Promise.all(sites.map(async (s) => (await api.get<Group[]>(`/tenants/${current!.id}/sites/${s.id}/groups`)).map((g) => ({ ...g, site: s }))))
     return each.flat()
   }, [api, current?.id, sites])
 }
