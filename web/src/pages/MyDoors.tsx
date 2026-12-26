@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
 import { DIRECTORY_URL } from '../components/Layout'
 import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
+import { LOST_AFTER } from '../lib/command'
 import { useLoad } from '../lib/useLoad'
 
 interface MyDoor { door_id: string; door: string; site_id: string; site: string; can_open: boolean; why: string; why_text: string }
@@ -26,8 +28,8 @@ export function MyDoorsPage() {
     <>
       <PageHeader title="My doors" />
       {!mine.data.linked ? (
-        <div className="ph-empty"><p>Your PhotonID account isn’t linked to a cardholder at {current!.name} yet.</p>
-          <p className="ph-hint">Ask whoever manages access there to link it (or to add you with this email address).</p></div>
+        <div className="ph-empty"><p>Nobody at {current!.name} has connected your account to your card or PIN yet, so there are no doors to show.</p>
+          <p className="ph-hint">Ask whoever gives out cards and PINs there to add your email address to your name under People. Your doors then show up here.</p></div>
       ) : mine.data.doors.length === 0 ? (
         <div className="ph-empty"><p>No doors yet: your access doesn’t include any door here.</p></div>
       ) : [...bySite.entries()].map(([site, doors]) => (
@@ -52,13 +54,22 @@ function DoorButton({ base, door }: { base: string; door: MyDoor }) {
   useEffect(() => {
     if (!command) return
     let live = true
+    let lost = 0
     const check = async () => {
       try {
         const c = await api.get<CommandState>(`${base}/commands/${command}`)
         if (!live) return
+        lost = 0
         if (c.done) { setState(c.ok ? 'opened' : 'failed'); setMessage(c.ok ? 'Opened' : `The door did not open${c.error ? `: ${c.error}` : ''}`); setCommand(null) }
-        else if (c.expired) { setState('failed'); setMessage('The door’s controller did not answer in time'); setCommand(null) }
-      } catch (e) { if (live) { setState('failed'); setMessage(e instanceof Error ? e.message : String(e)); setCommand(null) } }
+        else if (c.expired) { setState('failed'); setMessage('The door’s controller did not answer in time: the door may have opened'); setCommand(null) }
+      } catch (e) {
+        if (!live) return
+        const gone = e instanceof ApiError && e.status === 0
+        if (gone && ++lost < LOST_AFTER) return            // a blink of the network: the door was asked, so ask again what it did
+        setState('failed')
+        setMessage(gone ? 'The connection was lost before the door’s controller answered: the door may have opened' : e instanceof Error ? e.message : String(e))
+        setCommand(null)
+      }
     }
     const t = setInterval(() => void check(), OPEN_POLL_MS)
     return () => { live = false; clearInterval(t) }

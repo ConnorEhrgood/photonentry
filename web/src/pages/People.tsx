@@ -1,21 +1,27 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { Cardholder, Credential, Group, Site, Member } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { DIRECTORY_URL } from '../components/Layout'
 import { useTenant } from '../auth/TenantContext'
 import { useSites } from '../components/sites'
-import { ConfirmButton, ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { ConfirmButton, ErrorText, LoadFailed, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
 import { siteTime } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
+
+/** How many people the list shows at once; Find reaches the rest. */
+export const MOST = 200
+/** Somebody has to decide or do something about them: they lost their access to the app but their card works, or a door has not heard of their last change. */
+const needsYou = (p: Cardholder) => !!p.access_lost_at || p.doors === 'waiting'
 
 /** Every site's access groups, for naming a cardholder's groups and choosing them. */
 function useAllGroups(sites: Site[] | null) {
   const { api } = useAuth()
   const { current } = useTenant()
   return useLoad(async () => {
-    const out: (Group & { site: Site })[] = []
-    for (const s of sites ?? []) for (const g of await api.get<Group[]>(`/tenants/${current!.id}/sites/${s.id}/groups`)) out.push({ ...g, site: s })
-    return out
+    if (!sites) return null            // not "no groups": the sites are not here yet
+    const each = await Promise.all(sites.map(async (s) => (await api.get<Group[]>(`/tenants/${current!.id}/sites/${s.id}/groups`)).map((g) => ({ ...g, site: s }))))
+    return each.flat()
   }, [api, current?.id, sites])
 }
 
@@ -42,18 +48,21 @@ export function CredentialBadge({ c, holder, now = Date.now() }: { c: Credential
 /** The people who open doors (cardholders: PhotonEntry's own records), their groups and their cards and PINs. */
 export function PeoplePage() {
   const { api } = useAuth()
-  const { current, can } = useTenant()
+  const { current, can, path } = useTenant()
   const t = current!.id
   const sites = useSites()
   const groups = useAllGroups(sites.data)
   const people = useLoad(() => api.get<Cardholder[]>(`/tenants/${t}/cardholders`), [api, t])
   const [open, setOpen] = useState<Cardholder | 'new' | null>(null)
   const [filter, setFilter] = useState('')
-  if (people.error) return <ErrorText>{people.error}</ErrorText>
+  if (people.error) return <LoadFailed title="People" error={people.error} retry={() => void people.reload()} />
   if (!people.data) return <Loading what="people" />
   const groupName = (id: string) => groups.data?.find((g) => g.id === id)
   const multi = (sites.data?.length ?? 0) > 1
-  const shown = people.data.filter((p) => !filter || `${p.name} ${p.ref ?? ''} ${p.email}`.toLowerCase().includes(filter.toLowerCase()))
+  const found = people.data.filter((p) => !filter || `${p.name} ${p.ref ?? ''} ${p.email}`.toLowerCase().includes(filter.toLowerCase()))
+  // Thousands of rows would make every letter typed in Find wait. Nobody whose card still works although it should not may end up below the cut.
+  const first = found.length > MOST ? found.filter(needsYou) : []
+  const shown = first.length > 0 ? [...first, ...found.filter((p) => !needsYou(p))].slice(0, MOST) : found.slice(0, MOST)
   return (
     <>
       <PageHeader title="People">
@@ -64,7 +73,7 @@ export function PeoplePage() {
           <input id="people-filter" className="ph-input" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Name, reference or email" /></div>
       )}
       {people.data.length === 0 ? (
-        <div className="ph-empty"><p>No one has access yet. Add people here, or import a spreadsheet in <strong>Set up a site</strong>.</p></div>
+        <div className="ph-empty"><p>No one can open a door with a card or PIN yet. Add people here one by one{can('entry.config.manage') ? <>, or many at once in <Link to={path('/setup')}>Set up a site</Link></> : ''}.</p></div>
       ) : (
         <div className="ph-table-wrap">
           <table className="ph-table pe-table">
@@ -82,16 +91,18 @@ export function PeoplePage() {
               ))}
             </tbody>
           </table>
+          {found.length === 0 && <p className="ph-hint">Nobody matches “{filter}”.</p>}
+          {found.length > shown.length && <p className="ph-hint" role="status">Showing {shown.length} of {found.length.toLocaleString('en-US')} people{first.length > 0 && `, first the ${first.length.toLocaleString('en-US')} that ${first.length === 1 ? 'needs' : 'need'} someone`}. Type a name, reference or email in Find to see the rest.</p>}
         </div>
       )}
-      {open && <PersonDialog person={open === 'new' ? null : open} groups={groups.data ?? []} sites={sites.data ?? []} multi={multi}
+      {open && <PersonDialog person={open === 'new' ? null : open} groups={groups.data ?? []} groupsReady={!!groups.data} sites={sites.data ?? []} multi={multi}
         onClose={() => setOpen(null)} onSaved={async () => { await people.reload() }} />}
     </>
   )
 }
 
-function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
-  person: Cardholder | null; groups: (Group & { site: Site })[]; sites: Site[]; multi: boolean; onClose: () => void; onSaved: () => Promise<void>
+function PersonDialog({ person, groups, groupsReady, sites, multi, onClose, onSaved }: {
+  person: Cardholder | null; groups: (Group & { site: Site })[]; groupsReady: boolean; sites: Site[]; multi: boolean; onClose: () => void; onSaved: () => Promise<void>
 }) {
   const { api } = useAuth()
   const { current, can } = useTenant()
@@ -106,6 +117,8 @@ function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
   const [chosen, setChosen] = useState<string[]>(person?.groups ?? [])
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<Cardholder | null>(person)
+  const [busy, setBusy] = useState(false)
+  const [added, setAdded] = useState(false)
   // The list does not say which doors are behind: ask for this person.
   useEffect(() => {
     if (!person?.doors || person.doors === 'current') return
@@ -115,18 +128,20 @@ function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
   }, [api, t, person])
   const save = async () => {
     setError(null)
+    setBusy(true)
     try {
       // The account is sent only with its picker on screen: otherwise a link made by email must not be undone by a save.
       const body = { name: name.trim(), ref: ref.trim() || null, email: email.trim(), suspended, ...(can('entry.members.view') ? { person_id: personId || null } : {}) }
       const p = saved ? await api.patch<Cardholder>(`/tenants/${t}/cardholders/${saved.id}`, body) : await api.post<Cardholder>(`/tenants/${t}/cardholders`, body)
+      setSaved(p)                   // from here on it is a change: trying again after a failure below must not add the person twice
       const withGroups = await api.put<Cardholder>(`/tenants/${t}/cardholders/${p.id}/groups`, { group_ids: chosen })
       setSaved(withGroups)
       await onSaved()
-      if (!saved) return            // a new person: stay, so a card or PIN can be added next
+      if (!saved) { setAdded(true); return }            // a new person: stay, so a card or PIN can be added next
       onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
-    }
+    } finally { setBusy(false) }
   }
   // Their PhotonID access to the app ended (audit PID-12): suspend their cards, or keep them.
   const answer = async (keep: boolean) => {
@@ -143,7 +158,7 @@ function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
     <Modal title={person ? person.name : 'Add a person'} onClose={onClose} wide>
       {saved?.access_lost_at && (
         <div className="ph-banner ph-banner-warning" role="status">
-          <p><strong>Their access to PhotonEntry ended on {new Date(saved.access_lost_at).toLocaleDateString()}; their cards and PINs still work.</strong>{' '}
+          <p><strong>Their access to PhotonEntry ended on {new Date(saved.access_lost_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}; their cards and PINs still work.</strong>{' '}
             {saved.access_lost_why === 'app_only' ? 'They are still in this organization in PhotonID.' : 'Whether they are still in this organization is not known yet: PhotonID is asked.'}</p>
           <div className="ph-actions">
             <button className="ph-btn ph-btn-danger ph-btn-sm" onClick={() => void answer(false)}>Suspend their cards</button>
@@ -169,7 +184,7 @@ function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
       </div>
       <fieldset className="pe-fieldset">
         <legend>Access groups</legend>
-        {groups.length === 0 && <p className="ph-hint">No access groups yet: set up a site first.</p>}
+        {!groupsReady ? <Loading what="the access groups" /> : groups.length === 0 && <p className="ph-hint">No access groups yet: set up a site first.</p>}
         {groups.map((g) => (
           <label key={g.id} className="ph-check">
             <input type="checkbox" checked={chosen.includes(g.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, g.id] : chosen.filter((x) => x !== g.id))} />
@@ -196,9 +211,10 @@ function PersonDialog({ person, groups, sites, multi, onClose, onSaved }: {
       )}
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">
-        <button className="ph-btn" disabled={!name.trim()} onClick={() => void save()}>{saved ? 'Save' : 'Add'}</button>
+        <button className="ph-btn" disabled={!name.trim() || busy} onClick={() => void save()}>{saved ? 'Save' : 'Add'}</button>
         <button className="ph-btn ph-btn-ghost" onClick={onClose}>Close</button>
       </div>
+      {added && <p className="ph-banner ph-banner-ok" role="status">{saved?.name} was added.{can('entry.credential.issue') ? ' Give them a card or a PIN below, or close this and do it later.' : ''}</p>}
       {saved && can('entry.credential.issue') && <Credentials holder={saved} onChanged={async () => {
         setSaved(await api.get<Cardholder>(`/tenants/${t}/cardholders/${saved.id}`)); await onSaved()
       }} />}
@@ -211,7 +227,7 @@ export function randomPin(length: number): string {
   return Array.from(crypto.getRandomValues(new Uint32Array(length)), (n) => String(n % 10)).join('')
 }
 
-const FORMATS = [{ key: 'h10301', label: '26-bit (facility + number)' }, { key: 'w34', label: '34-bit (intercom readers)' }, { key: 'raw', label: 'Raw number' }]
+const FORMATS = [{ key: 'h10301', label: '26-bit (facility + number)' }, { key: 'w34', label: '34-bit (intercom readers)' }, { key: 'raw', label: 'Other: the number as the reader sends it' }]
 
 /** A person's cards and PINs. A card number and a PIN are never shown again after they are entered: a card shows its last digits. */
 function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () => Promise<void> }) {
@@ -226,6 +242,16 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
   const [number, setNumber] = useState('')
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  /** Turning one off (or on) or removing it. One that is still on after all must never look as if it were off. */
+  const change = async (c: Credential, off: boolean, go: () => Promise<unknown>) => {
+    setProblem(null)
+    try { await go() } catch (e) {
+      setProblem(`${off ? `This ${c.kind === 'card' ? 'card' : 'PIN'} may still open doors. ` : ''}${e instanceof Error ? e.message : String(e)}`)
+    }
+    await list.reload()
+    await onChanged().catch(() => {})
+  }
   const add = async () => {
     setError(null)
     try {
@@ -245,12 +271,13 @@ function Credentials({ holder, onChanged }: { holder: Cardholder; onChanged: () 
           <li key={c.id} className="pe-item">
             {c.kind === 'card' ? <>Card {c.card_facility != null ? `facility ${c.card_facility} ` : ''}{c.hint}</> : 'PIN'}{' '}
             <CredentialBadge c={c} holder={holder} />{' '}
-            <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void api.patch(`${base}/${c.id}`, { enabled: !c.enabled }).then(list.reload).then(onChanged)}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
-            <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => api.del(`${base}/${c.id}`).then(list.reload).then(onChanged)} />
+            <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => void change(c, c.enabled, () => api.patch(`${base}/${c.id}`, { enabled: !c.enabled }))}>{c.enabled ? 'Turn off' : 'Turn on'}</button>
+            <ConfirmButton small danger label="Remove" confirm="Remove it?" onConfirm={() => change(c, true, () => api.del(`${base}/${c.id}`))} />
           </li>
         ))}
         {list.data?.length === 0 && <li className="ph-hint">None yet.</li>}
       </ul>
+      <ErrorText>{problem ?? list.error}</ErrorText>
       <div className="pe-row">
         <div className="ph-field"><label htmlFor="c-kind">Add</label>
           <select id="c-kind" className="ph-input" value={kind} onChange={(e) => setKind(e.target.value as 'card' | 'pin')}><option value="card">A card</option><option value="pin">A PIN</option></select></div>

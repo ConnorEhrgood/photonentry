@@ -111,7 +111,7 @@ describe('publishing problems', () => {
     })
     await user.click(await screen.findByRole('button', { name: 'Publish to the doors' }))
     expect(await screen.findByText('door d: the controller has no door door9')).toBeInTheDocument()
-    expect(screen.getAllByText('None yet.').length).toBe(2)
+    expect(screen.getAllByText(/^None yet\./).length).toBe(2)
   })
 })
 

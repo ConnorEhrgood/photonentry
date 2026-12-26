@@ -19,8 +19,8 @@ function Hub({ title, tabs }: { title: string; tabs: { to: string; label: string
 export function settingsTabs(can: (capability: string) => boolean): { to: string; label: string }[] {
   const tabs = []
   if (can('entry.members.view')) tabs.push({ to: 'team', label: 'Team' })
-  if (can('entry.config.manage')) tabs.push({ to: 'guard', label: 'PhotonGuard' }, { to: 'console', label: 'PhotonConsole' }, { to: 'vox', label: 'PhotonVox' }, { to: 'licenses', label: 'Licenses' })
-  if (can('entry.audit.view')) tabs.push({ to: 'audit', label: 'Audit trail' })
+  if (can('entry.config.manage')) tabs.push({ to: 'guard', label: 'PhotonGuard connection' }, { to: 'console', label: 'PhotonConsole connection' }, { to: 'vox', label: 'PhotonVox connection' }, { to: 'licenses', label: 'Licenses' })
+  if (can('entry.audit.view')) tabs.push({ to: 'audit', label: 'Audit log' })
   return tabs
 }
 
@@ -37,5 +37,10 @@ export function SettingsIndex() {
 
 /** The API says no for anything outside a person's role; this is what they see if they follow a link there anyway. */
 export function NotForYou() {
-  return <div className="ph-empty"><p>Your role doesn’t include this page.</p></div>
+  return (
+    <>
+      <PageHeader title="Not in your role" />
+      <div className="ph-empty"><p>Your role doesn’t include this page.</p><p className="ph-hint">If you need it, ask an owner or admin of your organization.</p></div>
+    </>
+  )
 }

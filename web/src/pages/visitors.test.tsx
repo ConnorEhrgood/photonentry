@@ -52,7 +52,7 @@ describe('visitors', () => {
     const user = userEvent.setup()
     app('/visitors', { [`GET ${S}/passes`]: [], [`GET ${S}/visitor-groups`]: [] })
     await user.click(await screen.findByRole('button', { name: 'Make a pass' }))
-    expect(await screen.findByText(/No access group here is open to visitors yet/)).toBeInTheDocument()
+    expect(await screen.findByText(/No access group at .* is open to visitors yet/)).toBeInTheDocument()
   })
 
   it('a viewer has no Visitors page', async () => {

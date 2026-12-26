@@ -36,8 +36,8 @@ export function releasedDoor(d: NonNullable<Lockdown['released']>[number]): Said
   return { tone: 'error', text: d.was_locked_down ? 'STILL LOCKED DOWN' : 'Release not confirmed', more: `Its controller went offline ${ago(d.offline_since)}. The release is sent when it is back.` }
 }
 
-/** The organization's sites that are locked down now, checked again every few seconds. */
-export function useActiveLockdowns() {
+/** The organization's sites that are locked down now, checked again every few seconds. `old`: the last look failed, so they may not be any more. */
+export function useActiveLockdowns(): { list: Lockdown[]; old: boolean } {
   const { api } = useAuth()
   const { current, can } = useTenant()
   const allowed = !!current && can('entry.view')
@@ -48,7 +48,7 @@ export function useActiveLockdowns() {
     const t = setInterval(() => void reload(), LOCKDOWN_POLL_MS)
     return () => clearInterval(t)
   }, [allowed, reload])
-  return found.data ?? []
+  return { list: found.data ?? [], old: !!found.error }
 }
 
 /** What a lockdown does not cover (yet), in words for the banner: a door that is not locked down must never look as if it were. */
@@ -71,10 +71,11 @@ const noDoor = (l: Lockdown) => l.doors.length === 0 && (l.released ?? []).lengt
 export const unreleased = (l: Lockdown) => [...(l.active ? [] : l.doors), ...(l.released ?? [])].filter((d) => d.state !== 'done' && d.door !== '(removed)')
 
 /** On every page while a site is locked down: where, why, since when, and by whom. */
-export function LockdownBanner({ lockdowns }: { lockdowns: Lockdown[] }) {
+export function LockdownBanner({ lockdowns, old = false }: { lockdowns: Lockdown[]; old?: boolean }) {
   const { path } = useTenant()
   return (
     <div className="ph-banner ph-banner-error pe-lockdown-banner" role="alert">
+      {old && <p><strong>This may be out of date: we can’t check the lockdown right now.</strong> Don’t rely on it that these doors are still locked down. We keep trying.</p>}
       {lockdowns.map((l) => l.releasing ? (
         <p key={l.id}>
           <strong>{l.site}: the lockdown ended, but {unreleased(l).length} door(s) have not confirmed the release yet</strong>.
@@ -135,7 +136,7 @@ export function LockdownPanel({ lockdown, canEnd, onEnd, onDoor }: { lockdown: L
   )
 }
 
-/** Start a lockdown (the whole site, or some doors) or end one: both need a reason, kept in the audit trail. */
+/** Start a lockdown (the whole site, or some doors) or end one: both need a reason, kept in the audit log. */
 export function LockdownDialog({ base, siteName, doors, ending, onClose, onDone }: {
   base: string; siteName: string; doors: Door[]; ending: boolean; onClose: () => void; onDone: () => Promise<void>
 }) {
@@ -180,7 +181,7 @@ export function LockdownDialog({ base, siteName, doors, ending, onClose, onDone 
         <label htmlFor="lockdown-reason">{ending ? 'Why it can end' : 'Why'}</label>
         <input id="lockdown-reason" className="ph-input" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)}
           placeholder={ending ? 'For example: all clear from police' : 'For example: threat reported in the parking lot'} />
-        <span className="ph-hint">Kept in the audit trail, and shown to everyone at the site.</span>
+        <span className="ph-hint">Kept in the audit log, and shown to everyone at the site.</span>
       </div>
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">

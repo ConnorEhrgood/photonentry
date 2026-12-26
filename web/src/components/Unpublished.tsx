@@ -33,20 +33,27 @@ const PARTS: Record<string, string> = {
   time_zone: 'the time zone', settings: 'something that cannot be published as it is',
 }
 
+/** How many sites the banner names before the rest fold away. */
+export const FEW = 2
+
 /** On every page, until it is published: which sites have changes that are not at the doors, and what they are about (audit ENT-6). */
 export function UnpublishedBanner({ changes }: { changes: Changes }) {
   const { path } = useTenant()
   const waiting = changes.sites.filter((s) => s.unpublished.length > 0)
   if (waiting.length === 0) return null
-  return (
-    <div className="ph-banner ph-banner-warning" role="status">
-      {waiting.map((s) => (
+  const say = (s: Changes['sites'][number]) => (
         <p key={s.site_id}>
           {s.published_at === null ? <><strong>{s.site} has not been published yet</strong>: its doors have no settings from here.</>
             : <><strong>Unpublished changes at {s.site}</strong>: {s.unpublished.map((p) => PARTS[p] ?? p).join(', ')}. The doors don’t have them until someone publishes.</>}
           {' '}<Link to={path(`/access?site=${s.site_id}`)}>Publish from Access</Link>
         </p>
-      ))}
+  )
+  // An organization with many sites would otherwise find its pages under a screenful of these.
+  const more = waiting.slice(FEW)
+  return (
+    <div className="ph-banner ph-banner-warning pe-unpublished" role="status">
+      {waiting.slice(0, FEW).map(say)}
+      {more.length > 0 && <details><summary>And {more.length} more {more.length === 1 ? 'site' : 'sites'} with changes to publish</summary>{more.map(say)}</details>}
     </div>
   )
 }

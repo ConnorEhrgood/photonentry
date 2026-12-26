@@ -38,10 +38,19 @@ export interface ApiOptions {
   fetchImpl?: typeof fetch
 }
 
+/** No answer: no network, or the server is restarting. */
+export const NO_ANSWER = 'Can’t reach the server. Check your connection and try again.'
+/** The same for a request that changes something. It may have arrived, with only the answer lost: a door that opens, a lockdown that ended, a person
+ * added. "Can't reach the server" would say that nothing happened. */
+export const NO_ANSWER_TO_CHANGE = 'No answer from the server, so this may or may not have happened. Check your connection, and look before you try again.'
+/** How long the server may take to begin its answer; a browser would wait for minutes. */
+export const ANSWER_MS = 60_000
+
 /** FastAPI errors are either `{detail: "text"}` or `{detail: [{loc, msg}, ...]}`; show people one sentence. */
 export function describeError(status: number, body: unknown): string {
   const detail = (body as { detail?: unknown } | null)?.detail
-  if (typeof detail === 'string') return detail
+  // "Not found" and "Internal Server Error" are the server's own words, no sentence for a person: the status is worded below.
+  if (typeof detail === 'string' && !(status === 404 && /^not found\.?$/i.test(detail)) && detail !== 'Internal Server Error') return detail
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const sentence = (detail as { detail?: unknown }).detail
     if (typeof sentence === 'string') return sentence    // {code, detail}: the API wrote a sentence for people
@@ -49,16 +58,21 @@ export function describeError(status: number, body: unknown): string {
   if (Array.isArray(detail) && detail.length > 0) {
     return detail
       .map((d: { loc?: unknown[]; msg?: string }) => {
-        const field = Array.isArray(d.loc) ? d.loc.filter((p) => p !== 'body').join('.') : ''
+        if (d.msg?.startsWith('Value error, ')) return d.msg.slice('Value error, '.length)      // the API's own sentence, as its check wrote it
+        const field = Array.isArray(d.loc) ? d.loc.filter((p) => p !== 'body').join('.').replaceAll('_', ' ') : ''
         return field ? `${field}: ${d.msg ?? 'invalid'}` : (d.msg ?? 'invalid')
       })
       .join('; ')
   }
   if (status === 403) return 'You don’t have permission to do that.'
-  if (status === 404) return 'Not found.'
+  if (status === 404) return 'This is not here any more: it may have been removed, or your access to it has changed. Reload the page.'
   if (status === 429) return 'Too many attempts. Try again in a minute.'
-  return `Request failed (HTTP ${status}).`
+  if (status >= 500) return `Something went wrong on our side (error ${status}). Try again in a minute; if it keeps happening, contact Photon.`
+  return `That didn’t work (error ${status}).`
 }
+
+const noAnswer = (method: string) => new ApiError(0, method === 'GET' ? NO_ANSWER : NO_ANSWER_TO_CHANGE)
+const saved = () => window.dispatchEvent(new Event(SAVED_EVENT))
 
 export function createApi(opts: ApiOptions): Api {
   const doFetch = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
@@ -75,10 +89,15 @@ export function createApi(opts: ApiOptions): Api {
     if (token) headers.Authorization = `Bearer ${token}`
     if (json) headers['Content-Type'] = 'application/json'
     let res: Response
+    const late = new AbortController()
+    const timer = setTimeout(() => late.abort(), ANSWER_MS)
     try {
-      res = await doFetch(`${opts.baseUrl}${path}`, { method, headers, body })
+      res = await doFetch(`${opts.baseUrl}${path}`, { method, headers, body, signal: late.signal })
     } catch {
-      throw new ApiError(0, 'Can’t reach the server. Check your connection and try again.')
+      if (method !== 'GET') saved()        // perhaps: what is not published yet is asked again either way
+      throw noAnswer(method)
+    } finally {
+      clearTimeout(timer)
     }
     if (res.status === 401) {
       opts.onUnauthorized()
@@ -90,21 +109,23 @@ export function createApi(opts: ApiOptions): Api {
       const d = (parsed as { detail?: unknown } | null)?.detail
       throw new ApiError(res.status, describeError(res.status, parsed), d && typeof d === 'object' && !Array.isArray(d) ? (d as Record<string, unknown>) : null)
     }
-    if (method !== 'GET') window.dispatchEvent(new Event(SAVED_EVENT))
+    if (method !== 'GET') saved()
     return res
   }
 
-  async function parse<T>(res: Response): Promise<T> {
+  /** The answer to `method`, read to its end: one that breaks off halfway is no answer. */
+  async function ask<T>(method: string, path: string, b?: unknown): Promise<T> {
+    const res = method === 'GET' ? await raw(method, path) : await raw(method, path, b === undefined ? null : JSON.stringify(b), true)
     if (res.status === 204) return undefined as T
-    const text = await res.text()
+    const text = await res.text().catch(() => { throw noAnswer(method) })
     return (text ? JSON.parse(text) : undefined) as T
   }
 
   return {
-    get: async (p) => parse(await raw('GET', p)),
-    post: async (p, b) => parse(await raw('POST', p, b === undefined ? null : JSON.stringify(b), true)),
-    put: async (p, b) => parse(await raw('PUT', p, b === undefined ? null : JSON.stringify(b), true)),
-    patch: async (p, b) => parse(await raw('PATCH', p, b === undefined ? null : JSON.stringify(b), true)),
+    get: (p) => ask('GET', p),
+    post: (p, b) => ask('POST', p, b),
+    put: (p, b) => ask('PUT', p, b),
+    patch: (p, b) => ask('PATCH', p, b),
     del: async (p) => { await raw('DELETE', p) },
     blobUrl: async (p) => URL.createObjectURL(await (await raw('GET', p)).blob()),
   }

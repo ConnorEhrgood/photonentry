@@ -576,9 +576,10 @@ What the reviews of the December audit left open. No controller, reader or inter
 - **HTTPS from the intercoms to `entry-link`**, per intercom, with the certificate pinned if wanted (`acap/entry-link/app/tls.c`, migration 0027).
 - New bench tests: H15 (the lockdown test), H16 (PINs); H8 has the steps for HTTPS.
 
-## 2026-12-24: both branches together, reviewed (branch `next`, nothing deployed)
+## 2026-12-26: the branches together, reviewed (branch `next`, nothing deployed)
 
-`fix/attack` and `feature/lockdown-followups` on main 4b89d11, migrations in one row: 0024, 0024a, 0025, 0026, 0027. Read line by line by somebody who wrote neither. Changed:
+`fix/attack`, `feature/lockdown-followups` and `fix/ux` (web only, reviewed on its own) on main 4b89d11, migrations in one row: 0024, 0024a, 0025, 0026, 0027. The first two were read
+line by line by somebody who wrote neither. Changed:
 
 - **The lockdown test:** "I got out" counts only when the controller saw the door open while it was locked down; somebody who is stuck when a real lockdown took the door over is let
   out; a record names only a test of the door as it is now; it leaves the door's own unlock schedule alone when it does not begin or cannot be ended at once; PhotonGuard hears of no

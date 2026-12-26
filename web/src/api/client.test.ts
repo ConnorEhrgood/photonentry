@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { RenewalError } from '../ph-auth/signin'
-import { ApiError, createApi, describeError, RENEWAL_FAILED } from './client'
+import { ANSWER_MS, ApiError, createApi, describeError, NO_ANSWER, NO_ANSWER_TO_CHANGE, RENEWAL_FAILED } from './client'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
@@ -17,9 +17,15 @@ describe('describeError', () => {
       .toBe('width: must be > 0; bad'))
   it('falls back to friendly text by status', () => {
     expect(describeError(403, null)).toMatch(/permission/)
-    expect(describeError(404, {})).toBe('Not found.')
+    expect(describeError(404, {})).toBe('This is not here any more: it may have been removed, or your access to it has changed. Reload the page.')
     expect(describeError(429, {})).toMatch(/Too many/)
-    expect(describeError(500, {})).toBe('Request failed (HTTP 500).')
+    // The server's own two words are no sentence for a person, and a check's sentence is said as it was written.
+    expect(describeError(500, { detail: 'Internal Server Error' })).toMatch(/^Something went wrong on our side \(error 500\)/)
+    expect(describeError(404, { detail: 'Not found' })).toMatch(/^This is not here any more/)
+    expect(describeError(418, {})).toBe('That didn’t work (error 418).')
+    expect(describeError(422, { detail: [{ loc: ['body', 'visitor_email'], msg: 'Value error, That is not an email address.' }] })).toBe('That is not an email address.')
+    expect(describeError(422, { detail: [{ loc: ['body', 'visitor_name'], msg: 'Field required' }] })).toBe('visitor name: Field required')
+    expect(describeError(500, {})).toBe('Something went wrong on our side (error 500). Try again in a minute; if it keeps happening, contact Photon.')
   })
 })
 
@@ -59,7 +65,7 @@ describe('createApi', () => {
 
   it('tolerates a non-JSON error body', async () => {
     const { a } = api((async () => new Response('<html>', { status: 502 })) as unknown as typeof fetch)
-    await expect(a.get('/x')).rejects.toMatchObject({ detail: 'Request failed (HTTP 502).' })
+    await expect(a.get('/x')).rejects.toMatchObject({ detail: 'Something went wrong on our side (error 502). Try again in a minute; if it keeps happening, contact Photon.' })
   })
 
   it('PhotonID unreachable while renewing (RenewalError) is a retryable request error, not a sign-out, and sends nothing', async () => {
@@ -79,6 +85,30 @@ describe('createApi', () => {
   it('reports network failures plainly', async () => {
     const { a } = api((async () => { throw new TypeError('failed to fetch') }) as unknown as typeof fetch)
     await expect(a.get('/x')).rejects.toMatchObject({ status: 0, detail: expect.stringMatching(/Can’t reach the server/) })
+  })
+
+  it('a change without an answer may have happened: never "can’t reach the server, try again"', async () => {
+    const { a } = api((async () => { throw new TypeError('failed to fetch') }) as unknown as typeof fetch)
+    for (const go of [() => a.post('/x', {}), () => a.put('/x', {}), () => a.patch('/x', {}), () => a.del('/x')]) await expect(go()).rejects.toMatchObject({ status: 0, detail: NO_ANSWER_TO_CHANGE })
+  })
+
+  it('an answer that breaks off halfway is no answer', async () => {
+    const halfway = () => new Response(new ReadableStream({ start: (c) => { c.enqueue(new TextEncoder().encode('{"id":')); c.error(new TypeError('network error')) } }), { status: 200 })
+    const { a } = api((async () => halfway()) as unknown as typeof fetch)
+    await expect(a.get('/x')).rejects.toMatchObject({ status: 0, detail: NO_ANSWER })
+    await expect(a.post('/x', {})).rejects.toMatchObject({ status: 0, detail: NO_ANSWER_TO_CHANGE })
+  })
+
+  it('gives up after a minute without an answer, so no button says "Saving…" for good', async () => {
+    vi.useFakeTimers()
+    const { a } = api(((_u: string, init: RequestInit) => new Promise((_ok, no) => init.signal!.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))))) as unknown as typeof fetch)
+    let said = ''
+    void a.post('/x', {}).catch((e: ApiError) => { said = e.detail })
+    await vi.advanceTimersByTimeAsync(ANSWER_MS - 1000)
+    expect(said).toBe('')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(said).toBe(NO_ANSWER_TO_CHANGE)
+    vi.useRealTimers()
   })
 
   it('blobUrl returns an object URL for protected files', async () => {

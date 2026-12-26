@@ -45,7 +45,7 @@ export function Layout() {
   const footer: NavItem[] = settingsTabs(can).length > 0 ? [{ to: path('/settings'), label: 'Settings', icon: 'settings' }] : []
   const who = me?.name || me?.email || 'Account'
   const ends = current.expires_at ? new Date(current.expires_at) : null
-  const notice = lockdowns.length > 0 ? <LockdownBanner lockdowns={lockdowns} /> : current.status === 'suspended' ? (
+  const notice = lockdowns.list.length > 0 ? <LockdownBanner lockdowns={lockdowns.list} old={lockdowns.old} /> : current.status === 'suspended' ? (
     <div className="ph-banner ph-banner-warning" role="alert">
       This organization’s PhotonEntry plan needs attention: new doors and cardholders are paused. Every door and credential keeps working.
     </div>

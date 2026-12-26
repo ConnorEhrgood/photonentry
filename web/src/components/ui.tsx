@@ -1,21 +1,48 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as KeyboardEventOf, type MouseEvent as MouseEventOf, type ReactNode } from 'react'
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, iframe, [tabindex]:not([tabindex="-1"])'
+
+/** The behavior every dialog has: it takes the focus when it opens and gives it back when it closes, Tab stays inside it, Escape closes it (only the one on
+ * top, if two are open), and a click beside it closes it too, unless something in it was typed or changed: that click would throw it away. */
+function useDialog(onClose: () => void) {
   const dialog = useRef<HTMLDivElement>(null)
-  // Keyboard and screen-reader users land in the dialog when it opens and go back to what they were on when it closes.
+  const touched = useRef(false)
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     dialog.current?.focus()
     return () => before?.focus?.()
   }, [])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const onTop = () => [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) === dialog.current
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && onTop()) onClose() }
+    // A button that had the focus and is gone ("Delete" became "Yes, delete") leaves the browser to go on from its place, which can be out of the dialog
+    // when it was the last thing in it: then the focus comes back in.
+    const onFocus = (e: FocusEvent) => {
+      if (!dialog.current || !onTop() || dialog.current.contains(e.target as Node)) return
+      (dialog.current.querySelector<HTMLElement>(FOCUSABLE) ?? dialog.current).focus()
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('focusin', onFocus)
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('focusin', onFocus) }
   }, [onClose])
+  const onKeyDown = (e: KeyboardEventOf<HTMLDivElement>) => {
+    if (e.key !== 'Tab' || !dialog.current) return
+    const all = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    const first = all[0], last = all[all.length - 1]
+    const at = document.activeElement
+    if (e.shiftKey ? at === first || at === dialog.current : at === last) { e.preventDefault(); (e.shiftKey ? last : first).focus() }
+  }
+  return {
+    backdrop: { onMouseDown: (e: MouseEventOf<HTMLDivElement>) => { if (e.target === e.currentTarget && !touched.current) onClose() } },
+    box: { ref: dialog, tabIndex: -1, role: 'dialog', 'aria-modal': true, onKeyDown, onInput: () => { touched.current = true } },
+  }
+}
+
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const dialog = useDialog(onClose)
   return (
-    <div className="ph-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={dialog} tabIndex={-1} className={`ph-modal${wide ? ' ph-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+    <div className="ph-modal-backdrop" {...dialog.backdrop}>
+      <div {...dialog.box} className={`ph-modal${wide ? ' ph-modal-wide' : ''}`} aria-label={title}>
         <div className="ph-modal-header">
           <h2>{title}</h2>
           <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={onClose} aria-label="Close">✕</button>
@@ -27,6 +54,20 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 }
 
 export const ErrorText = ({ children }: { children: ReactNode }) => (children ? <p className="ph-error" role="alert">{children}</p> : null)
+
+/** A page whose data did not load: what it was, why, and a way to ask again without losing the page. */
+export function LoadFailed({ title, error, retry }: { title: string; error: string; retry: () => void }) {
+  return (
+    <>
+      <PageHeader title={title} />
+      <ErrorText>{error}</ErrorText>
+      <button className="ph-btn ph-btn-secondary" onClick={retry}>Try again</button>
+    </>
+  )
+}
+
+/** "1 door", "3 doors". */
+export const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
 /** `as="h2"` for a page that sits under a tabbed hub (Settings, Platform), whose own title is the h1. */
 export function PageHeader({ title, children, as: Heading = 'h1' }: { title: string; children?: ReactNode; as?: 'h1' | 'h2' }) {

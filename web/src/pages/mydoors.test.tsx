@@ -51,7 +51,7 @@ describe('my doors', () => {
 
   it('not linked yet, and linked with no doors', async () => {
     const r = app('/my-doors', { [`GET ${T}/my/doors`]: { linked: false, doors: [] } })
-    expect(await screen.findByText(/isn’t linked to a cardholder/)).toBeInTheDocument()
+    expect(await screen.findByText(/has connected your account to your card or PIN yet/)).toBeInTheDocument()
     r.unmount()
     app('/my-doors', { [`GET ${T}/my/doors`]: { linked: true, doors: [] } })
     expect(await screen.findByText(/No doors yet/)).toBeInTheDocument()

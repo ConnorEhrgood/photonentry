@@ -51,14 +51,14 @@ export function ScheduleDialog({ base, schedule, onClose, onSaved }: { base: str
               <input id={`from-${i}`} type="time" className="ph-input" value={w.start} onChange={(e) => set(i, { start: e.target.value })} /></div>
             <div className="ph-field"><label htmlFor={`to-${i}`}>Until</label>
               <input id={`to-${i}`} type="time" className="ph-input" value={toInput(w.end)} onChange={(e) => set(i, { end: fromEnd(e.target.value) })} />
-              <span className="ph-hint">00:00 means midnight, the end of the day.</span></div>
+              <span className="ph-hint">12:00 AM means midnight, the end of the day.</span></div>
           </div>
           {windows.length > 1 && <button className="ph-btn ph-btn-ghost ph-btn-sm" onClick={() => setWindows(windows.filter((_, j) => j !== i))}>Remove this window</button>}
         </fieldset>
       ))}
       <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => setWindows([...windows, { days: ['sa'], start: '09:00', end: '13:00' }])}>Add a window</button>
       <label className="ph-check"><input type="checkbox" checked={offOnHolidays} onChange={(e) => setOffOnHolidays(e.target.checked)} /> Off on the site’s holidays</label>
-      {bad && <p className="ph-error">Each window needs at least one day, and ends after it starts.</p>}
+      {bad && <p className="ph-error">Each window needs at least one day, and ends after it starts. For hours past midnight use two windows: one until midnight (12:00 AM), and one from midnight on the next day.</p>}
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">
         <button className="ph-btn" disabled={!name.trim() || bad} onClick={() => void save()}>Save</button>
@@ -114,11 +114,11 @@ export function GroupDialog({ base, group, doors, schedules, onClose, onSaved }:
         </fieldset>
       ))}
       <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => setRules([...rules, { doors: [], schedule_id: '' }])}>Add a rule</button>
-      <label className="ph-check"><input type="checkbox" checked={forVisitors} onChange={(e) => setForVisitors(e.target.checked)} /> Visitors’ passes may use this group
-        <span className="ph-hint"> (front-desk operators can then give it to visitors, for up to 31 days)</span></label>
-      <label className="ph-check"><input type="checkbox" checked={installerTest} onChange={(e) => setInstallerTest(e.target.checked)} /> Installer test group
-        <span className="ph-hint"> (the installer’s test cards and PINs: the only access a door gets until it is commissioned)</span></label>
-      {bad && <p className="ph-error">Each rule opens at least one door.</p>}
+      <label className="ph-check"><input type="checkbox" checked={forVisitors} onChange={(e) => setForVisitors(e.target.checked)} />
+        <span>Visitors’ passes may use this group <span className="ph-hint">(front-desk operators can then give it to visitors, for up to 31 days)</span></span></label>
+      <label className="ph-check"><input type="checkbox" checked={installerTest} onChange={(e) => setInstallerTest(e.target.checked)} />
+        <span>Installer test group <span className="ph-hint">(the installer’s test cards and PINs: the only access a door gets until it is commissioned)</span></span></label>
+      {doors.length === 0 ? <p className="ph-error">This site has no doors yet: add them first, with Set up this site on the Overview page.</p> : bad && <p className="ph-hint">Tick at least one door in each rule.</p>}
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">
         <button className="ph-btn" disabled={!name.trim() || bad || doors.length === 0} onClick={() => void save()}>Save</button>
@@ -136,15 +136,21 @@ export function HolidaysEditor({ base, days, onSaved }: { base: string; days: Ho
   const [year, setYear] = useState(String(new Date().getFullYear() + 1))
   const [kind, setKind] = useState('us-business')
   const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   const save = async (next: Holiday[]) => {
     setError(null)
-    try { await api.put(`${base}/holidays`, { days: next }); await onSaved() } catch (e) { setError(problems(e)) }
+    setNote(null)
+    try { await api.put(`${base}/holidays`, { days: next }); await onSaved(); return true } catch (e) { setError(problems(e)); return false }
   }
   const addYear = async () => {
+    setError(null)
+    setNote(null)
     try {
       const list = await api.get<Holiday[]>(`/holidays/${kind}/${year}`)
       const have = new Set(days.map((d) => d.day))
-      await save([...days, ...list.filter((h) => !have.has(h.day))])
+      const missing = list.filter((h) => !have.has(h.day))
+      if (missing.length === 0) return setNote(`All of the ${year} holidays are already in the list.`)
+      await save([...days, ...missing])
     } catch (e) { setError(problems(e)) }
   }
   return (
@@ -154,7 +160,7 @@ export function HolidaysEditor({ base, days, onSaved }: { base: string; days: Ho
         <div className="ph-field"><label htmlFor="hol-name">Name</label><input id="hol-name" className="ph-input" placeholder="Spring break" value={name} onChange={(e) => setName(e.target.value)} /></div>
       </div>
       <button className="ph-btn ph-btn-secondary ph-btn-sm" disabled={!day || days.some((d) => d.day === day)}
-        onClick={() => void save([...days, { day, name: name.trim() }]).then(() => { setDay(''); setName('') })}>Add the day</button>
+        onClick={() => void save([...days, { day, name: name.trim() }]).then((ok) => { if (ok) { setDay(''); setName('') } })}>Add the day</button>
       <div className="pe-row">
         <div className="ph-field"><label htmlFor="hol-kind">US holidays</label>
           <select id="hol-kind" className="ph-input" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -164,11 +170,12 @@ export function HolidaysEditor({ base, days, onSaved }: { base: string; days: Ho
       </div>
       <button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => void addYear()}>Add that year’s holidays</button>
       <ErrorText>{error}</ErrorText>
+      {note && <p className="ph-hint" role="status">{note}</p>}
       <ul className="pe-plain pe-columns">
         {days.map((h) => (
           <li key={h.day} className="pe-item">
             <span>{new Date(`${h.day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}: {h.name}</span>
-            <ConfirmButton small label="Remove" confirm="Remove?" onConfirm={() => save(days.filter((d) => d.day !== h.day))} />
+            <ConfirmButton small label="Remove" confirm="Remove?" onConfirm={async () => { await save(days.filter((d) => d.day !== h.day)) }} />
           </li>
         ))}
       </ul>

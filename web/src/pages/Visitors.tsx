@@ -1,22 +1,16 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import logo from '../assets/photon-logo.png'
-import type { PassPage, VisitorPass } from '../api/types'
+import type { PassPage, Site, VisitorPass } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
-import { SitePicker, useSite, useSites } from '../components/sites'
-import { ConfirmButton, ErrorText, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { NoSites, SitePicker, useSite, useSites } from '../components/sites'
+import { ConfirmButton, ErrorText, LoadFailed, Loading, Modal, PageHeader, StatusBadge } from '../components/ui'
+import { fromSiteInput, siteInput, siteVisit } from '../lib/format'
 import { useLoad } from '../lib/useLoad'
 
 const STATE: Record<VisitorPass['state'], { tone: 'ok' | 'info' | 'warning' | 'error'; text: string }> = {
   active: { tone: 'ok', text: 'Active' }, upcoming: { tone: 'info', text: 'Upcoming' }, over: { tone: 'info', text: 'Over' }, revoked: { tone: 'error', text: 'Revoked' },
-}
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-/** A datetime-local value (the browser's local time) for a moment `hours` from now, to the minute (a pass made at the desk works at once). */
-const local = (hours: number) => {
-  const d = new Date(Date.now() + hours * 3_600_000)
-  d.setSeconds(0, 0)
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
 /** Visitors' passes at a site: the front desk issues one (a PIN, and a link for the visitor), and revokes it. */
@@ -31,8 +25,10 @@ export function VisitorsPage() {
   const [making, setMaking] = useState(false)
   const [made, setMade] = useState<VisitorPass | null>(null)
   const [error, setError] = useState<string | null>(null)
-  if (sites.error || list.error) return <ErrorText>{sites.error || list.error}</ErrorText>
+  const when = (iso: string) => siteVisit(iso, site?.timezone)      // the doors' own time, also when the front desk is elsewhere
+  if (sites.error || list.error) return <LoadFailed title="Visitors" error={(sites.error || list.error)!} retry={() => { void sites.reload(); void list.reload() }} />
   if (!sites.data || !list.data) return <Loading what="visitors' passes" />
+  if (sites.data.length === 0) return <NoSites title="Visitors" />
   return (
     <>
       <PageHeader title="Visitors">
@@ -45,7 +41,7 @@ export function VisitorsPage() {
       {list.data.length === 0 ? <div className="ph-empty"><p>No passes at {site?.name} yet.</p></div> : (
         <div className="ph-table-wrap">
           <table className="ph-table pe-table">
-            <thead><tr><th>Visitor</th><th>When</th><th>Doors</th><th>State</th><th></th></tr></thead>
+            <thead><tr><th>Visitor</th><th>When</th><th>Doors</th><th>State</th><th><span className="ph-sr-only">Actions</span></th></tr></thead>
             <tbody>
               {list.data.map((p) => (
                 <tr key={p.id}>
@@ -71,7 +67,7 @@ export function VisitorsPage() {
           </table>
         </div>
       )}
-      {making && site && <PassDialog base={base} siteName={site.name} onClose={() => setMaking(false)} onMade={async (p) => { setMade(p); await list.reload() }} />}
+      {making && site && <PassDialog base={base} site={site} onClose={() => setMaking(false)} onMade={async (p) => { setMade(p); await list.reload() }} />}
       {made && (
         <Modal title={`Pass for ${made.visitor_name}`} onClose={() => setMade(null)}>
           <p>{made.emailed ? `It was emailed to ${made.visitor_email}.` : 'Give the visitor this link (or read them the PIN).'}</p>
@@ -88,25 +84,30 @@ export function VisitorsPage() {
   )
 }
 
-function PassDialog({ base, siteName, onClose, onMade }: { base: string; siteName: string; onClose: () => void; onMade: (p: VisitorPass) => Promise<void> }) {
+function PassDialog({ base, site, onClose, onMade }: { base: string; site: Site; onClose: () => void; onMade: (p: VisitorPass) => Promise<void> }) {
   const { api } = useAuth()
+  const { can, path } = useTenant()
   const groups = useLoad(() => api.get<{ id: string; name: string }[]>(`${base}/visitor-groups`), [api, base])
-  const [f, setF] = useState({ visitor_name: '', visitor_email: '', group_id: '', valid_from: local(0), valid_to: local(8) })
+  const [f, setF] = useState({ visitor_name: '', visitor_email: '', group_id: '', valid_from: siteInput(Date.now(), site.timezone), valid_to: siteInput(Date.now() + 8 * 3_600_000, site.timezone) })
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const group = f.group_id || groups.data?.[0]?.id || ''
   const save = async () => {
     setError(null)
+    setBusy(true)
     try {
       const p = await api.post<VisitorPass>(`${base}/passes`, { visitor_name: f.visitor_name.trim(), visitor_email: f.visitor_email.trim() || null, group_id: group,
-        valid_from: new Date(f.valid_from).toISOString(), valid_to: new Date(f.valid_to).toISOString() })
+        valid_from: fromSiteInput(f.valid_from, site.timezone).toISOString(), valid_to: fromSiteInput(f.valid_to, site.timezone).toISOString() })
       await onMade(p)
       onClose()
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   return (
-    <Modal title={`A pass for ${siteName}`} onClose={onClose}>
-      {groups.data && groups.data.length === 0 ? <p className="ph-hint">No access group here is open to visitors yet: an admin opens one on the Access page.</p> : (
+    <Modal title={`A pass for ${site.name}`} onClose={onClose}>
+      {groups.data && groups.data.length === 0 ? <p>No access group at {site.name} is open to visitors yet. {can('entry.config.manage')
+          ? <>On <Link to={path(`/access?site=${site.id}`)}>Access</Link>, change the group visitors should use (or add one with only the front door) and tick “Visitors’ passes may use this group”. Then come back here.</>
+          : 'Ask an admin of your organization to open one: they do it on the Access page.'}</p> : (
         <>
           <div className="ph-field"><label htmlFor="pass-name">Visitor’s name</label><input id="pass-name" className="ph-input" value={f.visitor_name} onChange={set('visitor_name')} /></div>
           <div className="ph-field"><label htmlFor="pass-email">Their email (optional)</label><input id="pass-email" type="email" className="ph-input" value={f.visitor_email} onChange={set('visitor_email')} />
@@ -117,11 +118,12 @@ function PassDialog({ base, siteName, onClose, onMade }: { base: string; siteNam
             <div className="ph-field"><label htmlFor="pass-from">From</label><input id="pass-from" type="datetime-local" className="ph-input" value={f.valid_from} onChange={set('valid_from')} /></div>
             <div className="ph-field"><label htmlFor="pass-to">Until</label><input id="pass-to" type="datetime-local" className="ph-input" value={f.valid_to} onChange={set('valid_to')} /></div>
           </div>
+          <p className="ph-hint">These are the times at {site.name}{site.timezone ? ` (${site.timezone.replace(/_/g, ' ')})` : ''}.</p>
         </>
       )}
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">
-        <button className="ph-btn" disabled={!f.visitor_name.trim() || !group} onClick={() => void save()}>Make the pass</button>
+        <button className="ph-btn" disabled={!f.visitor_name.trim() || !group || !f.valid_from || !f.valid_to || busy} onClick={() => void save()}>Make the pass</button>
         <button className="ph-btn ph-btn-ghost" onClick={onClose}>Cancel</button>
       </div>
     </Modal>

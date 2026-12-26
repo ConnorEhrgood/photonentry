@@ -31,7 +31,7 @@ export function MoreDoors({ base, siteName, lockdown, doors, onDone }: { base: s
           </div>
           <div className="ph-field"><label htmlFor="more-reason">Why</label>
             <input id="more-reason" className="ph-input" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
-            <span className="ph-hint">Kept in the audit trail.</span></div>
+            <span className="ph-hint">Kept in the audit log.</span></div>
           <ErrorText>{error}</ErrorText>
           <div className="ph-modal-footer">
             <button className="ph-btn ph-btn-danger" disabled={chosen.length === 0 || !reason.trim()} onClick={() => void go()}>Lock down now</button>
@@ -70,7 +70,7 @@ export function OneDoorDialog({ base, door, back, onClose, onDone }: { base: str
         there now, send someone with the key.</p>}
       <div className="ph-field"><label htmlFor="one-reason">Why</label>
         <input id="one-reason" className="ph-input" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={back ? 'For example: they are out' : 'For example: somebody is stuck inside'} />
-        <span className="ph-hint">Kept in the audit trail with your name, and shown to everyone at the site.</span></div>
+        <span className="ph-hint">Kept in the audit log with your name, and shown to everyone at the site.</span></div>
       <ErrorText>{error}</ErrorText>
       <div className="ph-modal-footer">
         <button className={`ph-btn${back ? ' ph-btn-danger' : ''}`} disabled={!reason.trim()} onClick={() => void go()}>{back ? 'Lock down now' : 'Release now'}</button>

@@ -1,9 +1,10 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { Controller, Door, Group, Holiday, Published, Schedule } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { useTenant } from '../auth/TenantContext'
-import { SitePicker, useSite, useSites } from '../components/sites'
-import { ErrorText, Loading, PageHeader, StatusBadge } from '../components/ui'
+import { NoSites, SitePicker, useSite, useSites } from '../components/sites'
+import { count, ErrorText, LoadFailed, Loading, PageHeader, StatusBadge } from '../components/ui'
 import { useLoad } from '../lib/useLoad'
 import { GroupDialog, HolidaysEditor, ScheduleDialog } from './AccessEdit'
 import { ConfirmButton } from '../components/ui'
@@ -13,7 +14,7 @@ import { windows } from '../lib/words'
 /** Who may open which door when: the site's access groups, the schedules they use, the holidays, and publishing to the controllers. */
 export function AccessPage() {
   const { api } = useAuth()
-  const { current, can } = useTenant()
+  const { current, can, path } = useTenant()
   const t = current!.id
   const sites = useSites()
   const [site, pick] = useSite(sites.data)
@@ -32,7 +33,8 @@ export function AccessPage() {
   const [changed, setChanged] = useState(false)
   const [problems, setProblems] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
-  if (sites.error || data.error) return <ErrorText>{sites.error || data.error}</ErrorText>
+  if (sites.error || data.error) return <LoadFailed title="Access" error={(sites.error || data.error)!} retry={() => { void sites.reload(); void data.reload() }} />
+  if (sites.data?.length === 0) return <NoSites title="Access" />
   if (!sites.data || !data.data) return <Loading what="access" />
   const { groups, schedules, doors, holidays, holidaysEnd, controllers } = data.data
   const door = (id: string) => doors.find((d) => d.id === id)?.name ?? 'a removed door'
@@ -40,9 +42,9 @@ export function AccessPage() {
   const behind = controllers.filter((c) => !c.settings.current).length
   const edit = can('entry.config.manage')
   const saved = async () => { setChanged(true); setPublished(null); await data.reload() }
-  const remove = async (path: string) => {
+  const remove = async (url: string) => {
     setError(null)
-    try { await api.del(path); await saved() } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    try { await api.del(url); await saved() } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   const publish = async () => {
     setError(null)
@@ -63,14 +65,14 @@ export function AccessPage() {
         ? 'Saved. Access you took away stops at the doors now; everything else waits until you publish.' : 'Saved. The doors keep their current settings until you publish.'}</p>}
       {behind > 0 && !published && !changed && <p className="ph-banner ph-banner-info" role="status">{behind === 1 ? 'A controller is' : `${behind} controllers are`} not up to date with the last publish.</p>}
       {published && <p className="ph-banner ph-banner-ok" role="status">
-        Published: {published.controllers.filter((c) => c.changed).length} controller(s) get new settings{published.controllers.some((c) => !c.changed) ? '; the rest had nothing new' : ''}.</p>}
+        Published: {count(published.controllers.filter((c) => c.changed).length, 'controller gets', 'controllers get')} new settings{published.controllers.some((c) => !c.changed) ? '; the rest had nothing new' : ''}.</p>}
       {problems.length > 0 && <ul className="ph-error" role="alert">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
       <ErrorText>{error}</ErrorText>
 
       <section aria-labelledby="groups-h" className="pe-section">
         <div className="ph-page-header"><h2 id="groups-h">Access groups</h2>
           {edit && <div className="ph-actions"><button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => setEditing({ what: 'group', item: null })}>Add an access group</button></div>}</div>
-        {groups.length === 0 ? <p className="ph-hint">None yet.</p> : (
+        {groups.length === 0 ? <p className="ph-hint">None yet. An access group is a set of doors and hours that you give to people: “Staff”, “Cleaning crew”.{edit && doors.length === 0 && <> <Link to={path(`/setup?site=${site?.id}`)}>Set up this site</Link> makes the usual ones for you, with their schedules.</>}</p> : (
           <div className="pe-cards">
             {groups.map((g) => (
               <div key={g.id} className="ph-card">
@@ -89,7 +91,7 @@ export function AccessPage() {
       <section aria-labelledby="sched-h" className="pe-section">
         <div className="ph-page-header"><h2 id="sched-h">Schedules</h2>
           {edit && <div className="ph-actions"><button className="ph-btn ph-btn-secondary ph-btn-sm" onClick={() => setEditing({ what: 'schedule', item: null })}>Add a schedule</button></div>}</div>
-        {schedules.length === 0 ? <p className="ph-hint">None yet.</p> : (
+        {schedules.length === 0 ? <p className="ph-hint">None yet. A schedule is a set of hours, such as Monday to Friday, 8:00 AM to 6:00 PM. A group without one opens its doors at all times.</p> : (
           <ul className="pe-plain">
             {schedules.map((s) => (
               <li key={s.id} className="pe-item"><span><strong>{s.name}:</strong> {windows(s.windows)}</span>

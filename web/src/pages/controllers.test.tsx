@@ -71,7 +71,7 @@ describe('a controller that leaves service (ENT-5)', () => {
     const first = app('/overview', { [`GET ${T}/controllers`]: [ctl(), ctl({ id: 'c2', name: 'Small', inventory: null })], [`GET ${S}/doors`]: [door('d1', 'Lobby')] })
     await user.click(await screen.findByRole('button', { name: 'Front desk' }))
     await user.click(screen.getByRole('button', { name: 'Replace it' }))
-    expect(await screen.findByText('The new controller has 0 free door(s) for 1.')).toBeInTheDocument()
+    expect(await screen.findByText('The new controller has 0 free doors for 1.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     first.unmount()
     app('/overview', { [`GET ${T}/controllers`]: [ctl()], [`GET ${S}/doors`]: [] }, meWith(OPERATOR))
