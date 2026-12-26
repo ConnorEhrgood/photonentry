@@ -16,6 +16,8 @@
 /* A long site name must not make the page wider than the phone. */
 .pe-site-picker { width: auto; max-width: min(100%, 24rem); min-width: 0; }
 .ph-page-header .ph-actions { min-width: 0; max-width: 100%; }
+/* Holds what is hidden inside it (a heading for screen readers): otherwise a table that scrolls makes the whole page scroll sideways. */
+.ph-table-wrap { position: relative; }
 .pe-news { position: sticky; top: 0.5rem; z-index: 5; }
 .pe-news .ph-banner { background-color: var(--surface-raised); box-shadow: var(--shadow-md); }
 @media (max-width: 900px) { .pe-news { top: 3.75rem; } }      /* under the phone's top bar */
