@@ -186,7 +186,7 @@ describe('trying a lockdown before the sign-off', () => {
     await user.click(await within(dialog).findByRole('button', { name: 'I cannot get out' }))
     expect(await within(dialog).findByText('Somebody did not get out during the last test.')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ test_id: 't1', got_out: false })
-    expect(within(dialog).getByLabelText(TICK)).toBeDisabled()
+    await waitFor(() => expect(within(dialog).getByLabelText(TICK)).toBeDisabled())
     await user.click(within(dialog).getByLabelText(PATHS.mechanical))
     expect(within(dialog).getByRole('button', { name: 'Lock it down for 60 seconds' })).toBeInTheDocument()       // put right, and again
   })
@@ -254,7 +254,7 @@ describe('trying a lockdown before the sign-off', () => {
   it('a door somebody did not get out of stays so at a new controller', async () => {
     const { dialog } = await form({ [`GET ${X}`]: info(test({ state: 'ended', got_out: false, here: false })) })
     expect(await within(dialog).findByText('Somebody did not get out during the last test.')).toBeInTheDocument()
-    expect(within(dialog).getByLabelText(TICK)).toBeDisabled()
+    await waitFor(() => expect(within(dialog).getByLabelText(TICK)).toBeDisabled())                      // the form hears of it one render later
   })
 
   it('an API without it still says how to try it', async () => {
