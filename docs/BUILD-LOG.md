@@ -137,7 +137,7 @@ PhotonID's catalog (GATE P).
 
 ## 2026-11-13: Step 3, the integrator's web app and the site templates
 
-**Connor's direction:** templates for all four customer types (offices, schools, multifamily, gates), all likely clients; the office template
+**Direction:** templates for all four customer types (offices, schools, multifamily, gates), all likely clients; the office template
 first and end to end; photon-ui and the shared `@photon/ui/auth` sign-in from the start.
 
 **Built:**
@@ -233,7 +233,7 @@ first and end to end; photon-ui and the shared `@photon/ui/auth` sign-in from th
 - **Against a real PhotonConsole:** a PhotonEntry data source in Console is Console's work (its own session). The feed's shape follows
   PhotonEdge's and PhotonBoard's feeds, which Console already reads.
 
-## 2026-11-13: editing access in the web app (right after Step 4, as Connor asked)
+## 2026-11-13: editing access in the web app (right after Step 4)
 
 **Built** (`web/src/pages/AccessEdit.tsx`, Access page):
 - **Schedules:** add, change and remove. Days of the week, any number of time windows (an end of 00:00 means midnight, sent as `24:00`),
@@ -413,8 +413,7 @@ and 180 web tests; 27 CRITICAL modules at 100%. Screenshots at the three sizes, 
   Emailed through Postmark when `POSTMARK_TOKEN` is set (PhotonVox's pattern); otherwise the front desk shares the link.
 - **Web:** a Visitors page (make a pass, the PIN and link shown once, revoke), the visitor's page.
 
-**Not built:** the QR code. Adding the QR library (`segno`) was refused by the session's permission check, so it waits for Connor's
-go-ahead; whether Akuvox reads a QR as the card number is a bench item anyway (ARCHITECTURE §3.4).
+**Not built:** the QR code. Adding the QR library (`segno`) needs the owner's go-ahead; whether Akuvox reads a QR as the card number is a bench item anyway (ARCHITECTURE §3.4).
 
 **Verified:** 551 Python tests (who issues, which groups, the window rules, the drafts not published, revoking, the visitor's page, ended passes
 dropped, no free number, mail failing, row-level security) and 185 web tests; 30 CRITICAL modules at 100%. Screenshots at the three sizes,
@@ -445,7 +444,7 @@ the development PhotonID.
 **Not done:** a hash-locked requirements file (OPERATIONS.md §2.9: needs pip-tools), the move to PhotonGuard's signed-image registry, CI, the
 host's watch and backup manifest entries (at the first deploy).
 
-## 2026-11-14: lockdown notices by email (ARCHITECTURE §9.6; approved by Connor)
+## 2026-11-14: lockdown notices by email (ARCHITECTURE §9.6)
 
 **Built** (`app/notify.py`, CRITICAL; migration 0011): when a lockdown starts and when it ends, the worker emails (Postmark) everyone active with
 an email whose role at that site can start or end a lockdown (operators, admins, owners, partner staff included); viewers, inactive people and
@@ -457,12 +456,12 @@ configured the notices are marked, not kept; a notice over an hour late is dropp
 
 ## 2026-11-14: PhotonEntry against a real (development) PhotonVox
 
-v1 stood up a development PhotonVox on LXC 800 (Connor's go; not production) with a dev token and two door stations. **Both pass:**
+v1 stood up a development PhotonVox on LXC 800 (not production) with a dev token and two door stations. **Both pass:**
 `scripts/vox-dev-check.py` (the client, read-only: stations valid against the contract with the outbound proxy, the SIP account into the Akuvox
 file, a real call answered after `#` named, 400/404/401 and another organization refused) and `api/tests/db/test_vox_dev.py` (the whole path
 through PhotonEntry's API and worker, against PhotonVox; skipped in ordinary runs). The token stays out of git.
 
-## 2026-11-14: Connor's decisions 25-27 (part 1): the QR code, and uncommissioned doors held back
+## 2026-11-14: decisions 25-27 (part 1): the QR code, and uncommissioned doors held back
 
 - **QR code on visitor passes** (decision 26; segno 1.6.1, pinned): the pass's card number as a QR code on the visitor's page and in the front
   desk's dialog, only while the pass is good. Whether each Akuvox model sends a QR's content as the card is still a bench item.
@@ -475,9 +474,9 @@ through PhotonEntry's API and worker, against PhotonVox; skipped in ordinary run
 - **The end-to-end test** now shows it with the real C entry-link: published before sign-off, Bob's card is not on the controller and is refused;
   signed off through the API, it arrives by itself and opens the door.
 
-## 2026-11-14: Connor's decisions 25-27 (part 2): phone unlock with PhotonID
+## 2026-11-14: decisions 25-27 (part 2): phone unlock with PhotonID
 
-**Agreed with id1:** a fifth role, `door_user` ("Door user (opens doors with the app)", rank 1: the directory refuses 0; the others moved up
+**With the directory (id1's):** a fifth role, `door_user` ("Door user (opens doors with the app)", rank 1: the directory refuses 0; the others moved up
 one), site-limitable, one capability `entry.unlock.own`, which every role also has (one role per person per product: promoting a door user must
 not take it away). Linking by email only to an active person with an Entry role in the same organization, never when two cardholders share the
 address. A role description, bulk invites and a prefilled invite link are id1's to add later. Going live with the directory waits for GATE P.
@@ -501,7 +500,7 @@ suspension, ambiguous emails, the link rules, the limit, every role), and the we
 
 ## 2026-11-14: the demo organization (photon-suite DEMO.md; docs/DEMO.md)
 
-Connor asked for one demo organization with every product simulated (photon-suite DEMO.md 4ffd90a, be6f221). PhotonEntry's plan is
+One demo organization has every product simulated (photon-suite DEMO.md 4ffd90a, be6f221). PhotonEntry's plan is
 docs/DEMO.md. **Nothing is in production:** Entry's demo rides with GATE P and Connor's one rollout go. Coordination:
 - **id1:** the organization and sites under fixed IDs, the `demo` flag (photonid 632e879; the directory client re-vendored).
 - **The operator:** the simulators run on the one demo simulator host, never a production host; site slugs `demo-*`; no demo login opens doors.

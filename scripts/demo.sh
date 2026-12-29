@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The demo organization's PhotonEntry part (docs/DEMO.md). Run on the runner; hosts are SSH aliases:
-#   <sim>    the demo simulator host (the operator's decision: never a production host)
+#   <sim>    the demo simulator host (never a production host)
 #   <entry>  the host running the PhotonEntry stack (prod-entry, staging-entry, or a test host; never prod, the shared server)
 #
 #   scripts/demo.sh build  <sim> [<ref>]          ship the commit (default origin/main) to <sim> and build the simulators' image there

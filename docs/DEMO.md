@@ -46,7 +46,7 @@ All three sites are `America/New_York`. `demo-billboards` has no Entry part. (Sl
 
 ## 2. How it is simulated (the real protocols, nothing real touched)
 
-**Where it runs (the operator's decision, 2026-11-14, for every product):**
+**Where it runs (decided 2026-11-14, for every product):**
 
 - All simulators run on **one demo simulator host**, never on a production host (not the Vultr host, not the Guard host). Which host it is, a small VPS or a container at home, goes to Connor in the one rollout go.
 - On that host, PhotonEntry's simulators are its own compose project, `photonentry-demo` (`deploy/demo/`): labeled, and capped at 0.5 CPU and 256 MB.
@@ -160,5 +160,5 @@ Each is a link an admin turns on in Entry's Integrations page.
 ## 6. Decisions
 
 - **Connor's:** only the go for the rollout. For Entry that is the same go as GATE P, together with the demo host the operator brings to him for every product.
-- **Answered by the operator (2026-11-14):** no demo login opens doors; the QA account stays a viewer.
-- **Settled without him:** Vox, Guard and Console links (v1, d2, d3).
+- **Decided 2026-11-14:** no demo login opens doors; the QA account stays a viewer.
+- **Also settled:** Vox, Guard and Console links (v1, d2, d3).

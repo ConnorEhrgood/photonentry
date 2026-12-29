@@ -1,4 +1,4 @@
-# The demo's simulators, on the demo simulator host only (docs/DEMO.md; the operator's decision 2026-11-14): their own compose project, labeled
+# The demo's simulators, on the demo simulator host only (docs/DEMO.md; decided 2026-11-14): their own compose project, labeled
 # and capped, with no port published. They reach PhotonEntry only over its public names, as a site's controllers and intercoms do.
 #   scripts/demo.sh build <sim>    builds the image on that host from the pushed commit
 #   scripts/demo.sh seed <sim> <entry>

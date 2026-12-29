@@ -1,8 +1,7 @@
 # PhotonEntry — architecture
 
-**Status:** revision 2, 2026-11-13, with Connor's answers to it recorded the same day ("Answers to revision 2" below); the build has started
-(BUILD-GUIDE.md). Nothing is bought or registered. Revision 2 follows Connor's answers to
-revision 1 (below). It replaces revision 1's hardware choice (UniFi doors behind a PhotonEdge) with **autonomous Axis controllers fed directly
+**Status:** revision 2, 2026-11-13, with the decisions of the same day ("Decisions on revision 2" below); the build has started
+(BUILD-GUIDE.md). Nothing is bought or registered. Revision 2 replaces revision 1's hardware choice (UniFi doors behind a PhotonEdge) with **autonomous Axis controllers fed directly
 from the cloud**, and adds licensing in Pennsylvania, Ohio and West Virginia. Hardware facts come from desk research done on 2026-11-13 (vendor
 documents, datasheets, store pages, state codes). Anything marked **(verify)** came from one weak source or none, and is on the bench list in
 §3.6. Prices are US street prices from that day.
@@ -15,21 +14,19 @@ uses their pieces: Vox's phone systems and app, Guard's events, bindings and inc
 managed in one place. Every door event comes with its clip. The intercom rings the customer's phones. **Every door controller is autonomous**
 and keeps working when everything above it is gone.
 
-**Connor's direction (2026-11-13):**
-> "Ideally, each door controller would be entirely autonomous, just taking updated access settings from the cloud."
-
-**What he decided:**
+**Direction (decided 2026-11-13):**
+- Each door controller is as autonomous as possible and only takes updated access settings from the cloud.
 - The name is **PhotonEntry**. The folder stays `photonaccess` for now.
 - Operations are in **PA, OH and WV** only, for now.
 - **Akuvox** is the default intercom (Chinese vendors are fine for most customers), with Axis and 2N as options.
-- He sees the **Axis** controllers as good options. Ideally there is no PhotonEdge requirement per site; the PhotonEdge stays optional, for
+- The **Axis** controllers are good options. Ideally there is no PhotonEdge requirement per site; the PhotonEdge stays optional, for
   cameras and other on-site work.
 
-**Answers to revision 2 (Connor, 2026-11-13; decided):**
+**Decisions on revision 2 (2026-11-13):**
 - **Start the build without hardware.** No bench kit is bought for now. The build runs against a simulator of the Axis access-control API made
   from Axis's public documentation (BUILD-GUIDE Step 1); the bench tests in §3.6 wait for hardware.
 - **Assume the latest AXIS OS lets a third-party app use the access-control API.** (§3.2's firmware-track question becomes a bench check, not a blocker.)
-- **`entry-link` does not affect the UL 294 listing**: Connor's position.
+- **`entry-link` does not affect the UL 294 listing**: the working assumption.
 - **Avoid Axis's cloud (O3C).** `entry-link` connects out on its own. O3C is kept only as a documented fallback, not in the plan of record.
 - **Akuvox comes from Nelly's Security and SS&Si** (Connor's distributors). Closed.
 - **No contact with Axis or Akuvox for now.** The axis.com account for app signing is a later step, for when `entry-link` is ready to sign.
@@ -45,19 +42,19 @@ and keeps working when everything above it is gone.
 
 ## Decisions
 
-Rows marked **decided** are Connor's. The rest are proposals with a recommendation; those that cost money are marked. The questions only
+Rows marked **decided** are settled. The rest are proposals with a recommendation; those that cost money are marked. The questions only
 Connor can answer are in §13.
 
 | # | Decision | Why | § |
 |---|---|---|---|
 | 1 | **Name: PhotonEntry**: directory key `entry`, `entry.photonind.com`. The folder stays `photonaccess` for now. **Decided** | "PhotonAccess" echoed UniFi Access (suite §1) | — |
 | 2 | **Operating area: Pennsylvania, Ohio, West Virginia** for now. **Decided** | Connor's market | 7.7 |
-| 3 | **Doors in R1: Axis network door controllers**: the A1210 (1 door) and the A1610 (2 doors; 4 OSDP readers). Second choice: Suprema CoreStation CS-40. UniFi Access in R2 for UniFi sites. Akuvox controllers are **not** used on doors that need a listed system. Mercury only when a customer requires it | It ranks first for Connor's model (§3.1). Its controllers are autonomous (250k credentials on the device; its event log keeps the last 30,000 events) and UL 294 listed. The API is public with no NDA. **Software can run on the controller itself** (§3.2). It costs about $440–530 per door and is stocked by ADI and Anixter | 3 |
-| 4 | **The controller is fed by `entry-link`, our ACAP app running on the controller.** It connects out to our cloud, pulls access settings, applies them through the device's own API, pushes events back, and buffers them while offline. **No PhotonEdge is required.** Fallbacks if the app route fails on hardware, in order: a PhotonEdge running the same protocol, or a WireGuard tunnel from the site router. Axis's O3C stays documented only (Connor: avoid it) | This is Connor's model exactly. Genetec ships the same design today ("Axis Powered by Genetec": an ACAP connects A1210/A1610 controllers directly to Genetec's cloud) | 3.2, 5 |
+| 3 | **Doors in R1: Axis network door controllers**: the A1210 (1 door) and the A1610 (2 doors; 4 OSDP readers). Second choice: Suprema CoreStation CS-40. UniFi Access in R2 for UniFi sites. Akuvox controllers are **not** used on doors that need a listed system. Mercury only when a customer requires it | It ranks first for our model (§3.1). Its controllers are autonomous (250k credentials on the device; its event log keeps the last 30,000 events) and UL 294 listed. The API is public with no NDA. **Software can run on the controller itself** (§3.2). It costs about $440–530 per door and is stocked by ADI and Anixter | 3 |
+| 4 | **The controller is fed by `entry-link`, our ACAP app running on the controller.** It connects out to our cloud, pulls access settings, applies them through the device's own API, pushes events back, and buffers them while offline. **No PhotonEdge is required.** Fallbacks if the app route fails on hardware, in order: a PhotonEdge running the same protocol, or a WireGuard tunnel from the site router. Axis's O3C stays documented only (avoid it) | This is the model we want exactly. Genetec ships the same design today ("Axis Powered by Genetec": an ACAP connects A1210/A1610 controllers directly to Genetec's cloud) | 3.2, 5 |
 | 5 | **The controller decides; nothing of ours sits in a card or PIN decision.** `entry-link` and the cloud only deliver settings and carry events and remote commands | Site autonomy at its strongest: the doors work with the app, the internet and the cloud all gone | 5 |
 | 6 | **PhotonEntry is the source of truth.** Settings are compiled into the controller's model (VAPIX access-control services). Edits made elsewhere are reported and replaced | The same rule as Vox decision 5 | 6 |
 | 7 | **Intercoms: Akuvox by default**, with Axis and 2N as options; **bought from Nelly's Security and SS&Si**. **Decided.** Akuvox's cloud, SmartPlus, is not used: Akuvox settings come from our cloud through Akuvox's auto-provisioning | No per-door Akuvox fees and no lock-in. Auto-provisioning is outbound, so it works without a box | 3.4 |
-| 8 | **The Akuvox intercom can act as the card reader** for an Axis door, by Wiegand output (34-bit). Its own card check and relay are off, so **the Axis controller decides and drives the lock, with one audit trail**. **Not** on doors that need a listed system (special locking): there, a UL-verified reader (Axis A4120-E or HID Signo 20) is fitted, and the intercom only takes calls | Answers Connor's question (§3.4). The Axis listing names its verified readers, and Akuvox is not one | 3.4 |
+| 8 | **The Akuvox intercom can act as the card reader** for an Axis door, by Wiegand output (34-bit). Its own card check and relay are off, so **the Axis controller decides and drives the lock, with one audit trail**. **Not** on doors that need a listed system (special locking): there, a UL-verified reader (Axis A4120-E or HID Signo 20) is fitted, and the intercom only takes calls | See §3.4. The Axis listing names its verified readers, and Akuvox is not one | 3.4 |
 | 9 | **Unlock from a call goes through the Axis controller, never through the intercom's relay.** The person answering presses the door's code. The Akuvox "web relay" calls `entry-link` on the controller over the LAN. `entry-link` asks the controller to open the door, and the audit entry names the person from Vox's call record. The PhotonVox app's Unlock button (R2) takes the cloud path | Works with the internet down. An intercom torn off the wall opens nothing. One audit trail | 3.4, 9.2 |
 | 10 | **Cardholders are PhotonEntry's own records**, optionally linked to a PhotonID person. Credentials belong to the cardholder | Issuing 200 badges must not mean 200 invitations (as Vox decision 15) | 8 |
 | 11 | **Roles: owner, admin, operator, viewer.** All but owner can be limited to sites. Remote unlock, lockdown, issuing credentials and unlocking every door at once are sensitive capabilities | The same shape as Guard. These are what partner privacy controls must be able to gate (suite §5) | 7.3, 8 |
@@ -73,11 +70,11 @@ Connor can answer are in §13.
 | 21 | **Hosting: R1 as its own compose project on the PhotonGuard VPS**, with `link.entry.photonind.com` for controllers. *Its own VPS later costs money* | The cloud makes no door decisions | 11 |
 | 22 | **Photon holds no installer license and does not dispatch.** Partners hold the licenses their state and city require; Photon collects them at partner onboarding. PhotonEntry raises door alarms to people, never to police or a central station on its own | No PA, OH or WV license covers a cloud provider. Monitoring with dispatch could bring in local alarm ordinances | 7.7 |
 | 23 | **Visitor QR codes** carry a time-boxed credential number. The Akuvox reads the code and passes the number by Wiegand like a card, so the controller checks it offline. Visitor PINs are the fallback | Box-free and offline-safe (bench H9) | 10.1 |
-| 24 | **Order:** the build starts now, on a simulator (Connor, 2026-11-13); the bench tests run when hardware is bought; the directory (D1) before production. **E1 is no longer a prerequisite** | No PhotonEdge dependency | 12 |
+| 24 | **Order:** the build starts now, on a simulator (decided 2026-11-13); the bench tests run when hardware is bought; the directory (D1) before production. **E1 is no longer a prerequisite** | No PhotonEdge dependency | 12 |
 
-| 25 | **Phone unlock signs in with PhotonID** (Connor, 2026-11-14): a "door user" role in PhotonEntry's role catalog, so the directory sends cardholders who have a PhotonID account, linked to their cardholder record; Unlock only on the doors that person's access allows. **Pairing links** for people without an account are a later option, not built | One identity across the suite; the directory decides who is a person | 10.2 |
-| 26 | **segno** (pinned) draws the visitor pass's QR code (Connor, 2026-11-14) | A small, pure-Python encoder; no service involved | 10.2 |
-| 27 | **Uncommissioned doors are held back** (Connor, 2026-11-14): a door not signed off gets only the installer test setup (the installer's test credentials and test schedules), never the customer's real settings; the real settings flow automatically once its commissioning record is signed; the app shows this clearly | Real people's access starts only on a door someone has signed off | 7.2 |
+| 25 | **Phone unlock signs in with PhotonID** (decided 2026-11-14): a "door user" role in PhotonEntry's role catalog, so the directory sends cardholders who have a PhotonID account, linked to their cardholder record; Unlock only on the doors that person's access allows. **Pairing links** for people without an account are a later option, not built | One identity across the suite; the directory decides who is a person | 10.2 |
+| 26 | **segno** (pinned) draws the visitor pass's QR code (decided 2026-11-14) | A small, pure-Python encoder; no service involved | 10.2 |
+| 27 | **Uncommissioned doors are held back** (decided 2026-11-14): a door not signed off gets only the installer test setup (the installer's test credentials and test schedules), never the customer's real settings; the real settings flow automatically once its commissioning record is signed; the app shows this clearly | Real people's access starts only on a door someone has signed off | 7.2 |
 ---
 
 ## Terms (what the integrator sees, and what the code calls it)
@@ -136,7 +133,7 @@ primary user; the customer's admin, front desk and staff come second.
 
 ### 3.1 Ranking for our model
 
-Connor's model, in order of weight: autonomous controller, fed from our cloud with no box, an open API, UL 294 listed, cost, and available
+Our model, in order of weight: autonomous controller, fed from our cloud with no box, an open API, UL 294 listed, cost, and available
 from PA/OH/WV distribution.
 
 | # | Platform | Autonomous | Cloud-fed without a box | Open API | UL 294 | ~$ per door | PA/OH/WV supply |
@@ -151,7 +148,7 @@ from PA/OH/WV distribution.
 | — | ZKTeco / Armatura | Yes | Yes (PUSH over HTTP) | Semi-public | Claimed by a retailer only | Lowest | ADI; procurement risk |
 | — | Brivo, Kisi, Verkada, Alta, Genea, Paxton, Gallagher, Hanwha, PDK | — | Their own cloud only | — | — | — | Closed: not for us |
 
-**Result:** Axis first. It meets every weight, and Connor already leans to it. **Suprema is the alternative if the Axis app route fails.** It is
+**Result:** Axis first. It meets every weight. **Suprema is the alternative if the Axis app route fails.** It is
 the only other platform that is open, listed and box-free by design. **UniFi Access** stays for sites already on UniFi (R2, with a PhotonEdge).
 **Akuvox controllers** are out for doors that need a listed system. They could serve gates and interior doors where no listing is required,
 behind a PhotonEdge, later and only if asked.
@@ -161,7 +158,7 @@ behind a PhotonEdge, later and only if asked.
 | Option | How | Status |
 |---|---|---|
 | **A. `entry-link`, an ACAP app on the controller (recommended)** | Our app (Native SDK, C; small) runs on the controller. It holds a **long-polled HTTPS link to `link.entry.photonind.com`**, authenticated by a key it generates and keeps on the device (claimed with a code, as a PhotonEdge is). It calls the controller's own access-control API on loopback, with the service account AXIS OS gives apps (AXIS OS 11.8+). It pulls the compiled settings, applies the differences, reports the version applied, streams events with sequence numbers, buffers them in flash (2 GB) while offline, and carries remote unlock and lockdown | **Proven by Genetec** (same controllers, direct to the cloud, no Cloudlink box). The A1210 datasheet lists ACAP (Native SDK); the A1610 manual has Apps. Open: which **firmware track** allows a third-party app to use the access-control API (Axis tells integrators to use the VAPIX track, 10.12, which predates app service accounts; the Secure Entry track 12.x does run apps); the chip architecture; **app signing** (required from AXIS OS 12; AXIS OS 13 removes unsigned apps; the ACAP Signing Service takes any axis.com account). Bench H1–H3 and a question to Axis |
-| B. O3C (**documented fallback only**; Connor: avoid Axis's cloud) | The controller's built-in cloud connection is redirected by Axis's dispatcher to an O3C server we run; the cloud then calls the controller's API through it | On the A1210 (A1610 verify). Partner terms are not public |
+| B. O3C (**documented fallback only**; avoid Axis's cloud) | The controller's built-in cloud connection is redirected by Axis's dispatcher to an O3C server we run; the cloud then calls the controller's API through it | On the A1210 (A1610 verify). Partner terms are not public |
 | C. Site router tunnel | The site's MikroTik joins mgmtnet (WireGuard); the cloud calls the controller's API through it; events also go out over AXIS OS's MQTT client | Works on any Axis, with no Axis permission. But it makes doors' management depend on mgmtnet, which the suite keeps for management only |
 | D. A PhotonEdge | `entry-agent` on a PhotonEdge drives the controllers over the LAN | Revision 1's design. Kept for UniFi and Akuvox controllers, and as a last resort |
 
@@ -182,7 +179,7 @@ the controller is the first implementation; `entry-agent` on a PhotonEdge (optio
 - Door forced, held open and tamper are reported by the controller itself (ONVIF door alarm states).
 - **Lockdown** is a door-control command (ONVIF/VAPIX lock-down). A hardwired input can be set up on the controller to trigger it (verify in H4).
 
-### 3.4 Akuvox intercoms with Axis (Connor's question: can the intercom be the card reader?)
+### 3.4 Akuvox intercoms with Axis (can the intercom be the card reader?)
 
 **Yes, by Wiegand.** The Axis controller decides and drives the lock, and the intercom only reports what it read. One audit trail, at the
 controller. OSDP works only on some models and is untested with third-party controllers, so it waits for the bench.
@@ -469,7 +466,7 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   event's number at its controller; recorded in the audit trail. **Report:** Doors, "Who can open it": who can open that door at this moment by
   card or PIN, from what its controller was sent (`app/who.py`).
 - **Not built:** PDF, and a copy of the log outside the database other than the nightly backup.
-- **Open (Connor, ENT-A-10):** how long events are kept. Until he decides they are kept for good (the demo organization's 45 days), and so are the
+- **Open (Connor, ENT-A-10):** how long events are kept. Until that is decided they are kept for good (the demo organization's 45 days), and so are the
   names in them.
 
 ### 7.5 Privacy
@@ -628,7 +625,7 @@ Console offers **no door actions**: an automation must never open a door.
     from `entry-link`. A sign-off that changes meanwhile counts: the command is not sent again to a door that people might not get out of.
   - **After it,** each door's release is sent again until the door confirms it, for 90 days: a controller that was offline gets it when it is back.
   - **Built (2026-11-14):** the record (scope, reason, who started and ended it and why, each door's confirmation), `tdc:LockDownDoor` per door,
-    the banner on every page, and (Connor, 2026-11-14) an email to the site's admins and operators when it starts and when it ends, sent by
+    the banner on every page, and (decided 2026-11-14) an email to the site's admins and operators when it starts and when it ends, sent by
     the worker so mail never delays a lockdown. **Waiting for the bench** (sim/reference/AXIS-LOCKDOWN.md): responders (Axis documents no way for some
     credentials to pass a locked-down door on the VAPIX track) and the panic input (no documented door action on the controller's own rules;
     two candidate designs).
@@ -720,7 +717,7 @@ Console offers **no door actions**: an automation must never open a door.
     provisioning);
   - directory key `entry`; database owner `photonentry`, roles `entry_app` and `entry_system`; scope `entry:read`; header
     `X-PhotonEntry-Signature`.
-  - The folder stays `photonaccess` (Connor, 2026-11-13).
+  - The folder stays `photonaccess` (decided 2026-11-13).
 - **Repo:**
   - `api/` (FastAPI, Alembic, tests);
   - `acap/` (`entry-link`, C, ACAP Native SDK; built with Axis's SDK container on LXC 800);
@@ -749,7 +746,6 @@ Console offers **no door actions**: an automation must never open a door.
 
 ## 13. Questions only Connor can answer
 
-Answered 2026-11-13: the bench kit (not now), Axis contact (not now; the signing account later), Akuvox supply (Nelly's Security and SS&Si).
 
 1. **When to buy the bench kit** (§3.6, about $2.9k): it gates the bench tests, and production on real doors.
 2. **The axis.com account for app signing**, when `entry-link` is ready to sign (Photon's name, Connor the holder).

@@ -5,7 +5,7 @@ autonomous. It takes its access settings from our cloud through `entry-link`, ou
 
 **Read first:**
 - `~/projects/photon-suite/ARCHITECTURE.md` and `OPERATIONS.md`;
-- then this repo's [ARCHITECTURE.md](ARCHITECTURE.md) **in full** (revision 2, with Connor's answers);
+- then this repo's [ARCHITECTURE.md](ARCHITECTURE.md) **in full** (revision 2);
 - then this guide.
 
 Work through the steps in order. Stop at every **GATE** and wait for Connor. Items only Connor can provide are marked **(Connor)**.
@@ -14,16 +14,16 @@ Work through the steps in order. Stop at every **GATE** and wait for Connor. Ite
 
 | Item | State |
 |---|---|
-| Design | `docs/ARCHITECTURE.md` revision 2; Connor's answers recorded 2026-11-13; both build decisions confirmed (HTTPS long-poll; the link service in Python) |
+| Design | `docs/ARCHITECTURE.md` revision 2; both build decisions confirmed (HTTPS long-poll; the link service in Python) |
 | Hardware | **None, by decision.** The build runs on the simulator (`sim/`) until the bench kit is bought (GATE H) |
 | PhotonID directory | Built, not in production. `entry` is not in its catalog yet. Step 2 uses its contract and fake |
 | Repo `~/projects/photonaccess` | Git; remote `origin` = github.com/ConnorEhrgood/photonentry (private, created 2026-11-13). Push to `main` as you go, never force-push |
 | Step 1 | Done 2026-11-13 (BUILD-LOG.md) |
 | Step 2 | Done 2026-11-13 (BUILD-LOG.md): database, directory, the integrator's API, the link on Postgres |
-| Step 3 | Done 2026-11-13 (BUILD-LOG.md): the web app on photon-ui and the shared sign-in; templates for offices, schools, multifamily and gates (Connor: all are likely clients). The commissioning record moved to Step 6 |
-| Step 4 | Done 2026-11-13 (BUILD-LOG.md): door events in PhotonEntry's words; to PhotonGuard (sent to Guard's documented ingest; Guard's own ingest is not built yet, so not tried against it); the PhotonConsole feed. Then (Connor, the same day): editing schedules, groups and holidays in the web app, done |
+| Step 3 | Done 2026-11-13 (BUILD-LOG.md): the web app on photon-ui and the shared sign-in; templates for offices, schools, multifamily and gates (all are likely clients). The commissioning record moved to Step 6 |
+| Step 4 | Done 2026-11-13 (BUILD-LOG.md): door events in PhotonEntry's words; to PhotonGuard (sent to Guard's documented ingest; Guard's own ingest is not built yet, so not tried against it); the PhotonConsole feed. Then, the same day: editing schedules, groups and holidays in the web app, done |
 | Suite home | Done 2026-11-14, not deployed (BUILD-LOG.md): the suite's addresses, the app switcher, `GET /v1/summary` (photonid docs/HOME-BRIEFS.md) |
-| Step 6 | Lockdown, commissioning and visitors' passes done 2026-11-14 (BUILD-LOG.md); phone unlock, the QR code and holding back uncommissioned doors wait for Connor's answers; responders and the panic input for the bench |
+| Step 6 | Lockdown, commissioning and visitors' passes done 2026-11-14 (BUILD-LOG.md); phone unlock, the QR code and holding back uncommissioned doors wait for the owner's decisions; responders and the panic input for the bench |
 | Step 8 prep | Done 2026-11-14, not deployed: images, compose, the host Caddy's site file, `scripts/deploy.sh`, `/readyz`, JSON logs, docs/OPERATIONS.md (checked on LXC 800) |
 | Demo organization | Built and tested 2026-11-14, not deployed (docs/DEMO.md, BUILD-LOG.md): the seed, the simulators for the demo host, `scripts/demo.sh`; rides with GATE P and Connor's rollout go |
 | Step 5 | Done 2026-11-14 (BUILD-LOG.md): intercoms, the Akuvox provisioning server, entry-link's endpoint for the web relay and action URLs; PhotonVox door stations and call records on PhotonEntry's side, against a fake of the proposed contract (docs/VOX.md: PhotonVox's side is v1's, with Connor's go-ahead) |
@@ -99,7 +99,7 @@ Testable with no hardware and no database.
 - Site wizard: claim controllers, map doors, commission doors (ARCHITECTURE §7.2).
 - Templates; cardholders with bulk import; groups, schedules, holidays; door events; the fleet page.
 - Every page reviewed at 1440×900, 820×1180 and 390×844.
-- ~~GATE 3~~ answered 2026-11-13: templates for all four kinds of site (offices, schools, multifamily, gates).
+- ~~GATE 3~~ settled 2026-11-13: templates for all four kinds of site (offices, schools, multifamily, gates).
 - The commissioning record (ARCHITECTURE §7.2) is built with the licenses in Step 6.
 
 ## 4. Step 4: events onward (done 2026-11-13)
