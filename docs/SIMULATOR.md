@@ -1,7 +1,7 @@
 # The Axis door controller simulator (`sim/`)
 
 A simulated **AXIS A1210 / A1610** network door controller, built only from Axis's public VAPIX documentation for physical access
-control. `entry-link` and the cloud are tested against it end to end until real controllers are on the bench (BUILD-GUIDE GATE H).
+control. `entry-link` and the cloud are tested against it end to end until real controllers are on the bench ([OPEN-WORK.md](OPEN-WORK.md), GATE H). **None has been:** everything here is a reading of the documents.
 
 - **The reference:** `sim/reference/AXIS-PACS.md`, compiled 2026-11-13 from developer.axis.com (calling convention, door control, access
   control, users, schedules, ID points, events, the event logger, ACAP loopback access). Axis's JSON examples are quoted there verbatim;

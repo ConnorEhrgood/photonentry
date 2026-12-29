@@ -1,14 +1,15 @@
 # PhotonEntry — architecture
 
-**Status:** revision 2, 2026-11-13, with the decisions of the same day ("Decisions on revision 2" below); the build has started
-(BUILD-GUIDE.md). Nothing is bought or registered. Revision 2 replaces revision 1's hardware choice (UniFi doors behind a PhotonEdge) with **autonomous Axis controllers fed directly
-from the cloud**, and adds licensing in Pennsylvania, Ohio and West Virginia. Hardware facts come from desk research done on 2026-11-13 (vendor
-documents, datasheets, store pages, state codes). Anything marked **(verify)** came from one weak source or none, and is on the bench list in
-§3.6. Prices are US street prices from that day.
+**What this is:** the design and its reasons, with what is built marked in each part (summary: §12). **Nothing is deployed, nothing was bought, and no
+real controller, intercom, lock or door has ever been driven by it:** what is built was tested against simulators and fakes. Every statement below
+about what an Axis or Akuvox device does comes from public vendor documents and is unproven until the bench tests (§3.6) are done. Hardware facts come
+from desk research done on 2026-11-13 (vendor documents, datasheets, store pages, state codes). Anything marked **(verify)** came from one weak source
+or none. Prices are US street prices from that day. What is left to do: [OPEN-WORK.md](OPEN-WORK.md).
 
-Suite-wide topics (PhotonID and organizations, the rules for working on Photon, conventions, hosting, networks) are in
-`~/projects/photon-suite/ARCHITECTURE.md` and `OPERATIONS.md`; read them first. This document follows the PhotonVox and PhotonGuard designs and
-uses their pieces: Vox's phone systems and app, Guard's events, bindings and incidents, and PhotonEdge where a site has one.
+Suite-wide topics (PhotonID and organizations, the rules for working on Photon, conventions, hosting, networks) are in `ARCHITECTURE.md` and
+`OPERATIONS.md` of the `photon-suite` repository; read them first. "Suite §" below means that ARCHITECTURE.md. This document uses pieces of the
+PhotonVox and PhotonGuard designs: Vox's phone systems and app, Guard's events, bindings and incidents, and PhotonEdge where a site has one.
+References like ENT-1 and PID-12 are findings of the security audits of 2026-11-17 and 2026-12-22, kept as names for the rules that came out of them.
 
 **The product:** cloud access control with video intercom for integrators. Doors, readers, credentials, schedules and visitor passes are
 managed in one place. Every door event comes with its clip. The intercom rings the customer's phones. **Every door controller is autonomous**
@@ -16,39 +17,39 @@ and keeps working when everything above it is gone.
 
 **Direction (decided 2026-11-13):**
 - Each door controller is as autonomous as possible and only takes updated access settings from the cloud.
-- The name is **PhotonEntry**. The folder stays `photonaccess` for now.
+- The name is **PhotonEntry**; the GitHub repository is `photonentry`. The earlier name PhotonAccess survives only in local folder names.
 - Operations are in **PA, OH and WV** only, for now.
 - **Akuvox** is the default intercom (Chinese vendors are fine for most customers), with Axis and 2N as options.
 - The **Axis** controllers are good options. Ideally there is no PhotonEdge requirement per site; the PhotonEdge stays optional, for
   cameras and other on-site work.
 
-**Decisions on revision 2 (2026-11-13):**
-- **Start the build without hardware.** No bench kit is bought for now. The build runs against a simulator of the Axis access-control API made
-  from Axis's public documentation (BUILD-GUIDE Step 1); the bench tests in §3.6 wait for hardware.
+**Working assumptions (2026-11-13):**
+- **The build runs without hardware**, against a simulator of the Axis access-control API made from Axis's public documentation
+  ([SIMULATOR.md](SIMULATOR.md)); the bench tests in §3.6 wait for hardware.
 - **Assume the latest AXIS OS lets a third-party app use the access-control API.** (§3.2's firmware-track question becomes a bench check, not a blocker.)
 - **`entry-link` does not affect the UL 294 listing**: the working assumption.
-- **Avoid Axis's cloud (O3C).** `entry-link` connects out on its own. O3C is kept only as a documented fallback, not in the plan of record.
-- **Akuvox comes from Nelly's Security and SS&Si** (Connor's distributors). Closed.
+- **Avoid Axis's cloud (O3C).** `entry-link` connects out on its own. O3C is kept only as a documented fallback.
+- **Akuvox comes from Nelly's Security and SS&Si**, distributors Photon buys from.
 - **No contact with Axis or Akuvox for now.** The axis.com account for app signing is a later step, for when `entry-link` is ready to sign.
 
-**Build decisions (2026-11-13, made while writing the build guide; Connor confirms or reverses):**
+**Build decisions (2026-11-13):**
 - **The link is HTTPS long-polling, not a WebSocket.** `entry-link` is C on the controller; with libcurl alone (in the ACAP SDK) a held
   `POST /link/v1/sync` carries settings, events and commands both ways within about a second, needs no WebSocket client, and passes every proxy.
 - **The link service is part of the Python API** (the same image, its own hostname `link.entry.photonind.com`), not a Go service: a long-poll
   needs nothing a FastAPI worker cannot do, and one language in the cloud keeps one data layer.
-- **PINs are stored encrypted (Fernet), not hashed**, because they must reach the controllers in clear (§7.5 corrected).
+- **PINs are stored encrypted (Fernet), not hashed**, because they must reach the controllers in clear (§7.5).
 
 ---
 
 ## Decisions
 
-Rows marked **decided** are settled. The rest are proposals with a recommendation; those that cost money are marked. The questions only
-Connor can answer are in §13.
+Rows marked **decided** are settled; the build follows the others too, and those that cost money are marked. A decision is not a statement that the
+thing is built: §12 says what is. What is still open is in [OPEN-WORK.md](OPEN-WORK.md).
 
 | # | Decision | Why | § |
 |---|---|---|---|
-| 1 | **Name: PhotonEntry**: directory key `entry`, `entry.photonind.com`. The folder stays `photonaccess` for now. **Decided** | "PhotonAccess" echoed UniFi Access (suite §1) | — |
-| 2 | **Operating area: Pennsylvania, Ohio, West Virginia** for now. **Decided** | Connor's market | 7.7 |
+| 1 | **Name: PhotonEntry**: directory key `entry`, `entry.photonind.com`. **Decided** | "PhotonAccess" echoed UniFi Access (suite §1) | — |
+| 2 | **Operating area: Pennsylvania, Ohio, West Virginia** for now. **Decided** | The market Photon works in | 7.7 |
 | 3 | **Doors in R1: Axis network door controllers**: the A1210 (1 door) and the A1610 (2 doors; 4 OSDP readers). Second choice: Suprema CoreStation CS-40. UniFi Access in R2 for UniFi sites. Akuvox controllers are **not** used on doors that need a listed system. Mercury only when a customer requires it | It ranks first for our model (§3.1). Its controllers are autonomous (250k credentials on the device; its event log keeps the last 30,000 events) and UL 294 listed. The API is public with no NDA. **Software can run on the controller itself** (§3.2). It costs about $440–530 per door and is stocked by ADI and Anixter | 3 |
 | 4 | **The controller is fed by `entry-link`, our ACAP app running on the controller.** It connects out to our cloud, pulls access settings, applies them through the device's own API, pushes events back, and buffers them while offline. **No PhotonEdge is required.** Fallbacks if the app route fails on hardware, in order: a PhotonEdge running the same protocol, or a WireGuard tunnel from the site router. Axis's O3C stays documented only (avoid it) | This is the model we want exactly. Genetec ships the same design today ("Axis Powered by Genetec": an ACAP connects A1210/A1610 controllers directly to Genetec's cloud) | 3.2, 5 |
 | 5 | **The controller decides; nothing of ours sits in a card or PIN decision.** `entry-link` and the cloud only deliver settings and carry events and remote commands | Site autonomy at its strongest: the doors work with the app, the internet and the cloud all gone | 5 |
@@ -57,24 +58,24 @@ Connor can answer are in §13.
 | 8 | **The Akuvox intercom can act as the card reader** for an Axis door, by Wiegand output (34-bit). Its own card check and relay are off, so **the Axis controller decides and drives the lock, with one audit trail**. **Not** on doors that need a listed system (special locking): there, a UL-verified reader (Axis A4120-E or HID Signo 20) is fitted, and the intercom only takes calls | See §3.4. The Axis listing names its verified readers, and Akuvox is not one | 3.4 |
 | 9 | **Unlock from a call goes through the Axis controller, never through the intercom's relay.** The person answering presses the door's code. The Akuvox "web relay" calls `entry-link` on the controller over the LAN. `entry-link` asks the controller to open the door, and the audit entry names the person from Vox's call record. The PhotonVox app's Unlock button (R2) takes the cloud path | Works with the internet down. An intercom torn off the wall opens nothing. One audit trail | 3.4, 9.2 |
 | 10 | **Cardholders are PhotonEntry's own records**, optionally linked to a PhotonID person. Credentials belong to the cardholder | Issuing 200 badges must not mean 200 invitations (as Vox decision 15) | 8 |
-| 11 | **Roles: owner, admin, operator, viewer.** All but owner can be limited to sites. Remote unlock, lockdown, issuing credentials and unlocking every door at once are sensitive capabilities | The same shape as Guard. These are what partner privacy controls must be able to gate (suite §5) | 7.3, 8 |
+| 11 | **Roles: owner, admin, operator, viewer**, and door user (decision 25). All but owner can be limited to sites. Remote unlock, lockdown, issuing credentials and unlocking every door at once are sensitive capabilities | The same shape as Guard. These are what partner privacy controls must be able to gate (suite §5) | 7.3, 8 |
 | 12 | **Intercom calls go through PhotonVox.** The door station is a Vox **door station** extension, and its call flow is a Vox outcome | One phone system for the customer, following its hours and holidays | 9.2 |
 | 13 | **Intercom video:** at a site with a PhotonEdge, the intercom camera is a Guard camera and the PhotonVox app shows Guard's live view. At a site without one, the video travels over SIP through Vox (bench test H6). Live view is included with PhotonEntry; recording needs a Guard plan | No box required. The best path is used where a PhotonEdge already exists | 9.1, 9.2 |
 | 14 | **Door events go to Guard**: as events on bindings with their clips. **Forced and held-open doors open Guard incidents** (a new incident source, `access`) | Guard's ingest and incidents do this already. Axis reports forced and held-open doors itself | 9.1 |
 | 15 | **Fire alarm release is hardwired, never in software.** PhotonEntry reports it and offers no override | Codes and AHJ practice | 7 |
 | 16 | **A door enters service only after a signed commissioning record**: lock type, egress hardware, fire release tested, REX and door contact checked, the AHJ reference, and **the licensed installer** (WV low-voltage license number; Ohio fire-protection certification for a fire tie-in) | Puts the integrator's responsibility on record (§7.7) | 7.2 |
-| 17 | **Lockdown in R1**: from the app (cloud → `entry-link`), and from a hardwired panic input set up on the controller itself, which works offline. Later from a Vox feature code. It never affects egress or fire release | Schools and offices ask for it first. The seed of suite emergency alerts | 9.6 |
-| 18 | **Audit trail append-only**: 3 years by default, per organization. The controller's own event log (the last 30,000 events) is the second copy and fills gaps | Investigations and insurers | 7.4 |
+| 17 | **Lockdown in R1**: from the app (cloud → `entry-link`), and from a hardwired panic input set up on the controller itself, which works offline (**the panic input is not built**, §9.6). Later from a Vox feature code. It never affects egress or fire release | Schools and offices ask for it first. The seed of suite emergency alerts | 9.6 |
+| 18 | **Audit trail append-only**: 3 years by default, per organization (**no retention period is built**: §7.4). The controller's own event log (the last 30,000 events) is the second copy and fills gaps | Investigations and insurers | 7.4 |
 | 19 | **No biometrics in R1** | BIPA-style laws; none needed for R1 | 7.5 |
 | 20 | **Price per door per month**, wholesale to partners. Cardholders and visitor passes unlimited | Easy to quote; in line with the market | 10.3 |
 | 21 | **Hosting: R1 as its own compose project on the PhotonGuard VPS**, with `link.entry.photonind.com` for controllers. *Its own VPS later costs money* | The cloud makes no door decisions | 11 |
 | 22 | **Photon holds no installer license and does not dispatch.** Partners hold the licenses their state and city require; Photon collects them at partner onboarding. PhotonEntry raises door alarms to people, never to police or a central station on its own | No PA, OH or WV license covers a cloud provider. Monitoring with dispatch could bring in local alarm ordinances | 7.7 |
 | 23 | **Visitor QR codes** carry a time-boxed credential number. The Akuvox reads the code and passes the number by Wiegand like a card, so the controller checks it offline. Visitor PINs are the fallback | Box-free and offline-safe (bench H9) | 10.1 |
-| 24 | **Order:** the build starts now, on a simulator (decided 2026-11-13); the bench tests run when hardware is bought; the directory (D1) before production. **E1 is no longer a prerequisite** | No PhotonEdge dependency | 12 |
-
+| 24 | **Order:** the build starts now, on a simulator (decided 2026-11-13); the bench tests run when hardware is bought and come before any real door. No PhotonEdge work has to come first | No PhotonEdge dependency | 12 |
 | 25 | **Phone unlock signs in with PhotonID** (decided 2026-11-14): a "door user" role in PhotonEntry's role catalog, so the directory sends cardholders who have a PhotonID account, linked to their cardholder record; Unlock only on the doors that person's access allows. **Pairing links** for people without an account are a later option, not built | One identity across the suite; the directory decides who is a person | 10.2 |
 | 26 | **segno** (pinned) draws the visitor pass's QR code (decided 2026-11-14) | A small, pure-Python encoder; no service involved | 10.2 |
 | 27 | **Uncommissioned doors are held back** (decided 2026-11-14): a door not signed off gets only the installer test setup (the installer's test credentials and test schedules), never the customer's real settings; the real settings flow automatically once its commissioning record is signed; the app shows this clearly | Real people's access starts only on a door someone has signed off | 7.2 |
+
 ---
 
 ## Terms (what the integrator sees, and what the code calls it)
@@ -118,7 +119,7 @@ primary user; the customer's admin, front desk and staff come second.
 |---|---|
 | Tenancy in every table, RLS on | `tenant_id` (directory organization id) everywhere, and a tenant-isolation test for every route |
 | PhotonID says who; products decide what | A read-only copy of the directory (notify, then pull); cardholders are PhotonEntry's own (decision 10) |
-| **Devices talk only outbound** | `entry-link` dials out (WSS 443). Intercoms pull their settings and register to Vox outbound. Nothing at a site listens on the internet |
+| **Devices talk only outbound** | `entry-link` dials out (HTTPS, port 443). Intercoms pull their settings and register to Vox outbound. Nothing at a site listens on the internet |
 | Device credentials are their own namespace | Each controller's `entry-link` has its own key made on the device; one revocation per controller |
 | **Site autonomy** | **Absolute for doors** (decision 5) |
 | Two timestamps | Every door event keeps the controller's time and ingest time. The controller's clock is compared with ours at every sync: a warning from 5 seconds, critical from 30; refused from 5 minutes (`app/clocks.py`) |
@@ -157,7 +158,7 @@ behind a PhotonEdge, later and only if asked.
 
 | Option | How | Status |
 |---|---|---|
-| **A. `entry-link`, an ACAP app on the controller (recommended)** | Our app (Native SDK, C; small) runs on the controller. It holds a **long-polled HTTPS link to `link.entry.photonind.com`**, authenticated by a key it generates and keeps on the device (claimed with a code, as a PhotonEdge is). It calls the controller's own access-control API on loopback, with the service account AXIS OS gives apps (AXIS OS 11.8+). It pulls the compiled settings, applies the differences, reports the version applied, streams events with sequence numbers, buffers them in flash (2 GB) while offline, and carries remote unlock and lockdown | **Proven by Genetec** (same controllers, direct to the cloud, no Cloudlink box). The A1210 datasheet lists ACAP (Native SDK); the A1610 manual has Apps. Open: which **firmware track** allows a third-party app to use the access-control API (Axis tells integrators to use the VAPIX track, 10.12, which predates app service accounts; the Secure Entry track 12.x does run apps); the chip architecture; **app signing** (required from AXIS OS 12; AXIS OS 13 removes unsigned apps; the ACAP Signing Service takes any axis.com account). Bench H1–H3 and a question to Axis |
+| **A. `entry-link`, an ACAP app on the controller (recommended)** | Our app (Native SDK, C; small) runs on the controller. It holds a **long-polled HTTPS link to `link.entry.photonind.com`**, authenticated by a key it generates and keeps on the device (claimed with a code, as a PhotonEdge is). It calls the controller's own access-control API on loopback, with the service account AXIS OS gives apps (AXIS OS 11.8+). It pulls the compiled settings, applies the differences, reports the version applied, streams events with sequence numbers, buffers them on the controller's flash while offline (up to 10,000; the rest wait in the controller's own log), and carries remote unlock and lockdown | **Proven by Genetec** (same controllers, direct to the cloud, no Cloudlink box). The A1210 datasheet lists ACAP (Native SDK); the A1610 manual has Apps. Open: which **firmware track** allows a third-party app to use the access-control API (Axis tells integrators to use the VAPIX track, 10.12, which predates app service accounts; the Secure Entry track 12.x does run apps); the chip architecture; **app signing** (required from AXIS OS 12; AXIS OS 13 removes unsigned apps; the ACAP Signing Service takes any axis.com account). Bench H1–H3 and a question to Axis |
 | B. O3C (**documented fallback only**; avoid Axis's cloud) | The controller's built-in cloud connection is redirected by Axis's dispatcher to an O3C server we run; the cloud then calls the controller's API through it | On the A1210 (A1610 verify). Partner terms are not public |
 | C. Site router tunnel | The site's MikroTik joins mgmtnet (WireGuard); the cloud calls the controller's API through it; events also go out over AXIS OS's MQTT client | Works on any Axis, with no Axis permission. But it makes doors' management depend on mgmtnet, which the suite keeps for management only |
 | D. A PhotonEdge | `entry-agent` on a PhotonEdge drives the controllers over the LAN | Revision 1's design. Kept for UniFi and Akuvox controllers, and as a last resort |
@@ -226,7 +227,7 @@ controller. OSDP works only on some models and is untested with third-party cont
   2. Akuvox's web relay sends an HTTP request on the LAN to `entry-link`.
   3. `entry-link` opens the door through the controller's API, and records the call's door station and time.
   4. The cloud joins that record to Vox's call record to name the person.
-- This path needs no internet. It does need `entry-link` running; when it is not, the caller is told to use a credential.
+- This path needs no internet. It does need `entry-link` running; when it is not, the door does not open from a call, and a credential is needed.
 - **Doors that need a listed system** (special locking: maglocks with sensor release, delayed egress) get a **UL-verified reader** on the Axis
   (A4120-E or Signo 20). The intercom beside it only takes calls (decision 8).
 - **Akuvox settings without SmartPlus** come from our cloud by **auto-provisioning**:
@@ -257,10 +258,12 @@ controller. OSDP works only on some models and is untested with third-party cont
     - firmware pinned to a version we have tested.
   - **Akuvox's FCC and NDAA standing:** not on the FCC covered list; a Section 889 statement from about 2022; very likely not TAA compliant.
     Government buyers get Axis or 2N intercoms.
-- **Akuvox supply:** **Nelly's Security and SS&Si** (Connor's distributors; decided 2026-11-13).
+- **Akuvox supply:** **Nelly's Security and SS&Si** (decided 2026-11-13).
 - **Axis supply:** ADI and Anixter (Wesco). The Tri-Ed branch in Cranberry Township, PA is now Anixter. Branches still to confirm.
 
-### 3.6 Bench tests (gate before the build)
+### 3.6 Bench tests (before any real door)
+
+None has been run: no hardware was bought. The order, and what else has to be done before a real door: [OPEN-WORK.md](OPEN-WORK.md).
 
 **Firmware track (2026-11-14, sim/reference/AXIS-LOCKDOWN.md §0):** A1610/A1210 ship on firmware tracks (Secure Entry, VAPIX, Genetec), and
 Axis tells integrators to use the VAPIX track; switching needs a factory reset. Order the bench units on the VAPIX track, or plan the reset.
@@ -282,7 +285,7 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H14 | **Taking away**: an unlock schedule, and a door, removed during open hours; a schedule still in use removed; a controller taken out of service | The door locks; cards are gone whatever the controller refuses |
 | H11 | UL Product iQ: A1210 and A1610 listings and their conditions; the -B variants | Written down |
 
-**The bench kit (Connor decides; nothing is bought):**
+**The bench kit (nothing is bought):**
 
 | Item | ~Price | For |
 |---|---|---|
@@ -296,7 +299,7 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | DESFire EV3, MIFARE Classic and 125 kHz cards; Akuvox ACR-CID01 encoder (verify price) | ~$100 | H5 |
 
 **About $2.9k** for the A1610, one reader, the midspan, the S535, the bench door and cards. **About $3.6k** with the A1210 and the second reader.
-FusionPBX staging exists already (Vox's CT 610).
+PhotonVox has a staging FusionPBX for H6.
 
 ---
 
@@ -304,8 +307,8 @@ FusionPBX staging exists already (Vox's CT 610).
 
 ```
  CLOUD                                                 SITE (access-control VLAN 10.152; no Photon box required)
- entry-web ── entry-api ── Postgres + Timescale        Axis controller ── entry-link (our app) ──WSS out──▶ link.entry.photonind.com
-   ▲            │  ├─ link service (WSS) ◀─────────────────│   └─ its own API (loopback)  ─▶ relays, readers, REX, door contacts
+ entry-web ── entry-api ── Postgres + Timescale        Axis controller ── entry-link (our app) ─HTTPS out─▶ link.entry.photonind.com
+   ▲            │  ├─ link service       ◀─────────────────│   └─ its own API (loopback)  ─▶ relays, readers, REX, door contacts
  people         │  ├─ provisioning (Akuvox) ◀── HTTPS pull ─── Akuvox intercom ── Wiegand ──▶ Axis reader port
  (web, app)     │  ├─ Guard: events, incidents                    └── SIP/TLS ──▶ PhotonVox engine ; web relay (LAN) ──▶ entry-link
                 │  ├─ Vox: door stations, call records
@@ -315,12 +318,12 @@ FusionPBX staging exists already (Vox's CT 610).
 
 | Piece | What it does | Stack |
 |---|---|---|
-| **entry-api** | Directory copy and authorization; sites, doors, controllers, cardholders, credentials, groups, schedules, passes; the compiler; door events and the audit; links to Guard, Vox, Console | FastAPI + Postgres 16 + TimescaleDB |
+| **entry-api** | Directory copy and authorization; sites, doors, controllers, cardholders, credentials, groups, schedules, passes; the compiler; door events and the audit; links to Guard, Vox, Console; publishing, the Akuvox provisioning files and the Console feed | FastAPI + Postgres 16 (TimescaleDB's image; door events are a plain table until their volume calls for a hypertable) |
 | **link service** | Controllers' long-polled HTTPS link: claim, settings versions, event intake with sequence numbers, commands; refuses unknown or revoked keys | Part of the Python API (build decision, 2026-11-13) |
-| **entry-worker** | Compiling and publishing, drift reports, visitor passes (Postmark), Akuvox provisioning files, the Console feed, retention | Python, same image as the API |
+| **entry-worker** | Keeps the directory copy current; sends removals, lockdowns and their releases again until they have arrived; alerts and lockdown mail (Postmark); door events to Guard; PhotonVox's SIP accounts and who answered; trims the demo's events (`api/app/worker.py`) | Python, same image as the API |
 | **entry-web** | The integrator's and customer's app, including the phone unlock page; desktop and phone equally first-class | React 19 + Vite + `@photon/ui` |
-| **entry-link** (on the controller) | Applies settings, buffers and sends events, carries commands, receives the intercom's web relay | ACAP Native SDK (C), signed |
-| **entry-agent** (optional) | The same protocol on a PhotonEdge, for controllers that cannot host `entry-link` (UniFi, R2) | Go, PhotonEdge service |
+| **entry-link** (on the controller) | Applies settings, buffers and sends events, carries commands, receives the intercom's web relay | C. Built for a PC only so far; on the controller an ACAP Native SDK app, signed (not packaged yet) |
+| **entry-agent** (optional) | The same protocol on a PhotonEdge, for controllers that cannot host `entry-link` (UniFi, R2). Not built | Go, PhotonEdge service |
 
 ---
 
@@ -340,7 +343,7 @@ FusionPBX staging exists already (Vox's CT 610).
   site cannot take new settings (the worker retries, and sweeps every site every five minutes so a removal is never lost).
 - **So does taking access away in a site's setup** (`app/cuts.py`, audit 2026-12-22 ENT-6): a removed group, door, rule or intercom, shorter
   hours, a new holiday. Only the cut goes out; whatever a change adds waits for a publish, and until then every page of the app says
-  "Unpublished changes at …" to those who may publish. `CUTS_AT_ONCE=false` makes these cuts wait too (**Connor's decision, open**: on is the
+  "Unpublished changes at …" to those who may publish. `CUTS_AT_ONCE=false` makes these cuts wait too (**the owner's choice, open**: on is the
   default because an admin who removes a group expects its cards to stop, as when suspending a person).
 - **Revocation offline:** a credential revoked while a site is cut off stays valid there until it reconnects. The app shows unapplied changes
   per door ("Back door: not applied, offline since 14:02").
@@ -350,8 +353,8 @@ FusionPBX staging exists already (Vox's CT 610).
   down when a lockdown or its release is not confirmed within a minute. They are told again when it is over. The same alerts are on the
   Overview page and in the PhotonConsole feed. Our own outage is not reported as the customer's controllers being offline.
 - **A replaced controller** is claimed, and the cloud sends it the whole configuration; nothing on site is needed.
-- `entry-link` updates are signed releases, rolled out by channel (lab → early → stable), with the previous version kept (PhotonEdge's release
-  model, on the controller). The doors never depend on it.
+- **Not built:** updating `entry-link` in the field. Planned: signed releases, rolled out by channel (lab → early → stable), with the previous version
+  kept (PhotonEdge's release model, on the controller). The doors never depend on it.
 
 ---
 
@@ -376,25 +379,25 @@ calendar, which Vox's business hours should read too (§14).
   the shape of the controller's access-control services.
 - Settings are versioned. `entry-link` applies the difference from the version it holds and reports the version applied.
 - **Capabilities** per controller kind decide what the app offers.
-- **Drift:** `entry-link` reads the controller back hourly and after any change it did not make. The difference is reported and replaced at
-  the next publish.
+- **Drift:** every hour `entry-link` compares the controller with the settings it holds and puts back what differs, without waiting for a publish
+  (`acap/entry-link/app/link.c`, `REAPPLY_S`; `apply.c`). It touches only PhotonEntry's own objects and the named fields of the doors in the settings.
+  What it cannot put back is reported as an apply error; a difference that it did put back is not reported.
 
 ### 6.3 One door-event model
 
-```
-door_event
-  id, tenant_id, site_id, door_id, reader_id, controller_id
-  kind     granted | denied | opened | closed | forced | held_open | held_cleared | unlocked | locked | intercom_call | intercom_unlock
-           | tamper | offline | online | lockdown_on | lockdown_off | emergency_release | power_fail
-  method   card | pin | qr | mobile | remote | schedule | rex | intercom
-  reason   for a denial: unknown | outside schedule | expired | lockdown | suspended
-  cardholder_id, credential_id, actor (who acted remotely or answered the call)
-  occurred_at (controller time), received_at, source_ref (controller event id), seq (per controller)
-  guard_event_id, vox_call_id
-```
+The cloud stores what the controller reported (`door_event`: controller, sequence number, site, the controller's time and the time of arrival, topic,
+source, data, and `ref`, the controller's own event token), with the door's and the person's names as they were on arrival. `app/events.py` puts each
+event into PhotonEntry's words, for the events page, the export, Guard and the Console feed alike:
 
-- Sequence numbers per controller make backfill exact.
-- Axis reports forced, held open and tamper itself. UniFi (R2) needs them worked out by `entry-agent`, as in revision 1.
+- **kind:** granted, denied, access_taken, access_not_taken, opened, closed, forced, held_open, held_warning, alarm_cleared, tamper, tamper_cleared,
+  mode, intercom_call, intercom_refused, intercom_tamper, other (a topic this build does not know: kept, never an error);
+- **severity:** info, warning, critical;
+- **method** of a grant: credential, rex, intercom;
+- **reason** of a denial: outside_schedule, credential_off, expired, not_yet_valid, no_access, wrong_pin, anti_passback, unknown_credential, other.
+
+- Each event is stored exactly once per controller and sequence number, in order, so a backfill is exact. After a crash of `entry-link` the same event
+  can arrive under a second number; `ref` shows that it is the same.
+- Axis reports forced, held open and tamper itself. UniFi (R2) needs them worked out by `entry-agent`.
 
 ---
 
@@ -437,7 +440,7 @@ unlock schedule and nobody else's card or PIN; signing or voiding its record rep
 so the real settings arrive or leave by themselves. Intercoms and an admin's remote unlock still work on it; a lockdown leaves it alone (§7.1).
 
 **Refused at signing since the audit of 2026-12-22 (ENT-8; `app/commissioning.py`).** *Draft: a licensed installer or the local authority has
-not reviewed these rules yet (Connor arranges it), and the attorney's answer on door work is open (WAITING-ON-CONNOR 48).*
+not reviewed these rules yet, and the attorney's answer on door work is open.*
 - A magnetic lock, or delayed or controlled egress, without a **tested fire release**.
 - A lock type and a wired failure state that contradict each other ("strike, fail-safe" recorded as fail-secure).
 - A fire release test **more than 90 days old** on the day of signing.
@@ -466,7 +469,7 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   event's number at its controller; recorded in the audit trail. **Report:** Doors, "Who can open it": who can open that door at this moment by
   card or PIN, from what its controller was sent (`app/who.py`).
 - **Not built:** PDF, and a copy of the log outside the database other than the nightly backup.
-- **Open (Connor, ENT-A-10):** how long events are kept. Until that is decided they are kept for good (the demo organization's 45 days), and so are the
+- **Open (the owner's decision, ENT-A-10):** how long events are kept. Until that is decided they are kept for good (the demo organization's 45 days), and so are the
   names in them.
 
 ### 7.5 Privacy
@@ -475,7 +478,7 @@ privacy controls when they exist (suite §5). Until then, every remote action by
 - Card numbers are encrypted (Fernet `SECRETS_KEY`).
 - PINs are encrypted in the cloud (Fernet), because the controllers need them in clear; they are never shown again after entry.
 - New PINs have 6 to 8 digits and are not obvious ones (`app/pins.py`, audit 2026-12-22 ENT-10), and 5 wrong PINs within 5 minutes at one
-  reader raise an alert. **Open (Connor):** the minimum, and card plus PIN on outside doors.
+  reader raise an alert. **Open (the owner's decision):** the minimum, and card plus PIN on outside doors.
 - No biometrics in R1.
 
 ### 7.6 Device security
@@ -536,20 +539,21 @@ directory organization ── site ─< door ─< reader ; door >── controll
 ```
 
 - Organizations and sites come from the directory, and doors belong to sites.
-- **Cardholders** are PhotonEntry's own (decision 10). A linked PhotonID person can sign in to unlock from the app; others **pair a phone by a
-  one-time QR code** (as Vox decision 25).
+- **Cardholders** are PhotonEntry's own (decision 10). A linked PhotonID person can sign in to unlock from the app. Pairing a phone
+  by a one-time QR code, for people without an account, is not built (decision 25).
 - **Cards are not tied to app access** (audit 2026-12-22, PID-12; `app/standing.py`). When somebody's access to PhotonEntry ends, the directory
   is asked whether they still belong to the organization. Whoever left it, or was disabled, has their cards suspended there and taken off the doors
   at once, also when they still have access in another organization. An admin can lift that, and it stands until the person is back in the organization. Whoever only lost the app keeps their card, and the People page asks the
-  admin to suspend it or keep it. **Open (Connor):** ask, or suspend (`LOST_ACCESS`).
+  admin to suspend it or keep it. **Open (the owner's decision):** ask, or suspend (`LOST_ACCESS`).
 - **Bulk import:** CSV or paste; HR or identity-provider sync (SCIM) later.
 
 | Role | Limitable to sites | Can |
 |---|---|---|
-| `owner` | no | Everything, including unlocking every door and retention |
+| `owner` | no | Everything, including the emergency override that opens a locked-down door once, and the audit trail |
 | `admin` | yes | Doors, controllers, cardholders, credentials, groups, schedules, visitor rules, commissioning |
 | `operator` | yes | Front desk: events, live intercom video, remote unlock, visitor passes, start or end a lockdown |
 | `viewer` | yes | Events and door state |
+| `door_user` | yes | Opens, from the app, the doors their own cardholder record allows; sees nothing else (§10.2) |
 
 Fine limits stay in PhotonEntry (door groups; hosts issue passes only for their doors). Integrators act through partner grants.
 
@@ -559,11 +563,14 @@ Fine limits stay in PhotonEntry (door groups; hosts issue passes only for their 
 
 ### 9.1 PhotonGuard
 
+**State (2026-12-29, from both repositories):** PhotonEntry's sender is built and tested against a fake. PhotonGuard's ingest (`/ingest/v1/events`), access
+incidents and door bindings are not built, so no event has ever reached it.
+
 - **Door events onto cameras:**
   - each door has a Guard binding (`door:<id>`);
   - `entry-api` posts granted, denied, forced, held-open and intercom events to Guard's `POST /ingest/v1/events`, with the controller's time;
   - the clip runs from 10 s before to 20 s after;
-  - the door event shows the clip.
+  - the door event shows the clip (not built).
 - **Forced and held-open doors are Guard incidents** (source `access`, beside alarm panels): the same lifecycle, verification links and
   central-station delivery.
 - **The intercom camera** is a Guard camera at sites with a PhotonEdge. `guard-agent` reads it through MediaMTX. Live view is included with
@@ -571,6 +578,8 @@ Fine limits stay in PhotonEntry (door groups; hosts issue passes only for their 
 - **Clips need the cameras to be in Guard**: a PhotonEdge, or Photon cameras. Without either, door events stand alone.
 
 ### 9.2 PhotonVox
+
+**State:** door stations and call records are built on both sides ([VOX.md](VOX.md)); door calls on the phone app, video and the lockdown feature code are not.
 
 - **A door station is a Vox extension of a new kind** (`door_station`). Its SIP account comes from Vox; Akuvox provisioning (§3.4) puts it on
   the intercom.
@@ -585,15 +594,19 @@ Fine limits stay in PhotonEntry (door groups; hosts issue passes only for their 
   - **Sites with a PhotonEdge:** Guard's peer-to-peer live view in the app as the call rings.
   - **Sites without one:** H.264 over SIP through Vox to the app and to video desk phones, if H6 shows it works through ring groups.
   - Otherwise audio only, with a snapshot (the intercom can post one to `entry-link`; verify).
-- **What Vox adds:** the `door_station` kind; call records PhotonEntry can query by door station and time; a lockdown feature code (for
+- **What Vox has:** the `door_station` kind and call records PhotonEntry can query by door station and time. **What it still lacks:** a lockdown feature code (for
   example `*55` plus a PIN, never a code containing 911); the app's door-call screen.
 
 ### 9.3 PhotonEdge (optional)
+
+**State:** nothing of this is built.
 
 Not needed for doors. Where a site has one (for Guard), it adds intercom live view and Guard clips. It runs `entry-agent` for controllers that
 cannot host `entry-link`: UniFi Access in R2, and Akuvox controllers if ever used.
 
 ### 9.4 PhotonID directory
+
+**State:** built here. The directory lists `entry` as "not connected yet", so it cannot be switched on for anybody.
 
 PhotonEntry is a directory product (`entry`), with the roles in §8 and the sensitive capabilities in §7.3. It stores `home_region` from its
 first migration and syncs by notify, then pull.
@@ -605,18 +618,18 @@ first migration and syncs by notify, then pull.
 - controller and intercom health (online, tamper, firmware, `entry-link` version);
 - counts of forced, held-open and denied events.
 
-Console offers **no door actions**: an automation must never open a door.
+Console offers **no door actions**: an automation must never open a door. **State:** the feed is built; PhotonConsole has no PhotonEntry data source yet.
 
 ### 9.6 Lockdown and emergency alerts
 
 - **Lockdown (decision 17)** has a scope (the site or door groups) and a reason.
   - **It starts from:**
     - the app (operators and up);
-    - a **hardwired panic input** set up on the controller, which works with everything above it down;
+    - a **hardwired panic input** set up on the controller, which works with everything above it down (**not built**, see below);
     - later, a Vox feature code, a Guard alarm and a Console automation.
   - **It does:**
     - locks the doors that people can always leave through (§7.1) and suspends their unlock schedules;
-    - refuses ordinary credentials, while the **responders** group keeps working;
+    - refuses every card and PIN. A **responders** group that keeps working is wanted and **not built** (see below): responders need a key;
     - notifies every admin and operator.
   - **It ends** only by a person with the capability, with a reason. Each door then follows its unlock schedule again.
   - **While it is on** (2026-12-22, ENT-7): a door that did not confirm is sent the command again, after a refusal with a growing wait (15 s to
@@ -630,7 +643,7 @@ Console offers **no door actions**: an automation must never open a door.
     credentials to pass a locked-down door on the VAPIX track) and the panic input (no documented door action on the controller's own rules;
     two candidate designs).
 - **Emergency alerts** (suite idea, not designed): a lockdown publishes an emergency event that Vox (paging, call lists), Board (messages on
-  signs), Guard (incident, bookmarks) and Console can act on. It deserves a suite design pass (§14).
+  signs), Guard (incident, bookmarks) and Console can act on. It needs a suite design (§14).
 
 ---
 
@@ -661,21 +674,21 @@ Console offers **no door actions**: an automation must never open a door.
 ### 10.2 For the end user
 
 - **Phone unlock (R1):** a mobile web page that can be installed on the home screen. **Built (2026-11-14, decision 25):** a "Door user (opens
-  doors with the app)" role (rank 1; every role has `entry.unlock.own`, agreed with id1) so the directory sends PhotonID people to PhotonEntry;
+  doors with the app)" role (rank 1; every role has `entry.unlock.own`, an extra role in the directory's catalog) so the directory sends PhotonID people to PhotonEntry;
   each is linked to their own cardholder (by an admin, or by email when exactly one cardholder matches); "My doors" lists the doors that
   record opens now (schedule in the site's time zone, holidays, validity, suspension, commissioning, lockdown, the controller in service) and
   opens one through the link, written by the system in the person's name, audited, at most 10 a minute. A door user sees nothing else. The web
   app has a manifest for the home screen. **Later:** pairing links for people without an account; a prefilled invite link and bulk invites in
-  the account app (id1).
-  - Sign in with PhotonID or pair by QR, then **Unlock** on the doors you may open.
+  the account app (the photonid repository).
+  - Sign in with PhotonID, then **Unlock** on the doors you may open.
   - The path is cloud → `entry-link`, 1–3 s. The phone and the site must both be online.
 - **The PhotonVox app (R2):** door calls with video and Unlock, and the same door list.
 - **Guest:** the pass in an email or text, shown to the intercom.
   - **Built (2026-11-14):** a pass (front desk, `entry.visitors.manage`) in one access group an admin opened to visitors, for up to 31 days,
     with a 6-digit PIN and a 32-bit card number; the visitor's own page at a link (no sign-in) shows where, when and the PIN; emailed through
     Postmark when configured. Published at once from the last published site document, never with an admin's drafts.
-  - **Not yet:** the QR code. It needs a QR library (`segno`, a dependency to approve) and the bench (does Akuvox output a QR's content as
-    the card number, or only after matching a user it stores?).
+  - **The QR code** (built 2026-11-14, decision 26): the pass's card number, on the visitor's page and at the front desk, only while the pass is good.
+    Unproven: whether an Akuvox outputs a QR's content as the card number, or only after matching a user it stores (bench H9).
 - **Tap or Wallet credentials (R3):** need readers that accept third-party mobile credentials. Candidates: HID Signo with HID's mobile
   platform (paid per credential), or Apple's and Google's employee-badge programs. A research item.
 
@@ -709,80 +722,67 @@ Console offers **no door actions**: an automation must never open a door.
 
 - **Cloud:**
   - one compose project (`entry-api` with the link service, `entry-worker`, `entry-web`, Postgres + TimescaleDB, one-shot migrate);
-  - on the PhotonGuard VPS at first, behind its Caddy (decision 21);
-  - OPERATIONS.md Part 2 from the first deploy, and its database joins the nightly encrypted backup.
+  - on the PhotonGuard VPS at first, behind its Caddy (decision 21; which server is to be confirmed before the first deploy);
+  - the suite's operations standard from the first deploy ([OPERATIONS.md](OPERATIONS.md)), and its database joins the nightly encrypted backup.
   - Each controller holds one long-poll open at a time (an idle coroutine), so thousands fit on the VPS.
-- **Names:**
+- **Names** (planned; none is set up as far as this repository knows):
   - `entry.photonind.com`, `api.entry.photonind.com`, `link.entry.photonind.com` (controllers), `prov.entry.photonind.com` (intercom
     provisioning);
   - directory key `entry`; database owner `photonentry`, roles `entry_app` and `entry_system`; scope `entry:read`; header
     `X-PhotonEntry-Signature`.
-  - The folder stays `photonaccess` (decided 2026-11-13).
 - **Repo:**
   - `api/` (FastAPI, Alembic, tests);
-  - `acap/` (`entry-link`, C, ACAP Native SDK; built with Axis's SDK container on LXC 800);
+  - `acap/` (`entry-link`, C; so far only the PC build for the tests);
   - `sim/` (the Axis access-control API simulator, from Axis's public documentation);
   - `web/`;
-  - `contract/` (site document, compiled settings, link protocol, door events, Guard and Vox payloads, Console feed);
+  - `contract/` (compiled settings, link protocol, Guard and Vox payloads, templates, the directory's summary);
   - `docs/`.
-- **`entry-link` signing key:** a release key kept like PhotonBoard's (in `~/keys`, Bitwarden and one other place). The Axis signing account
-  is Photon's, with Connor as the holder.
+- **`entry-link` signing key** (does not exist yet): a release key kept like PhotonBoard's, with two copies apart from the working one. The Axis signing
+  account is to be Photon's, held by the owner.
 
 ---
 
-## 12. Order of work
+## 12. What is built, and what is not
 
-| Step | What | Needs |
-|---|---|---|
-| **1** | Scaffold on a simulator: repo, link service, settings model and compiler, `entry-link` skeleton, the Axis simulator, tests end to end | Nothing (started 2026-11-13) |
-| **2** | Database and directory: migration with RLS, directory copy, cardholders and credentials stored, the link on Postgres | D1 (or the directory's fake) |
-| **later** | Bench H1–H11 (`docs/SPIKES.md`) and app signing | The bench kit and an axis.com account (Connor, when ready) |
-| **3** | Integrator app: wizard, templates, import, groups, schedules, holidays, commissioning, events, fleet | Steps 1–2 |
-| **4** | Akuvox: provisioning, reader mode, Vox door station, unlock from a call | Vox R1's engine adapter; H5–H8 |
-| **5** | Guard: events, clips, access incidents, intercom cameras | Guard's ingest and incidents deployed |
-| **6** | Visitor passes, phone unlock, lockdown, audit export, Console feed; a pilot site in PA, OH or WV | — |
+Built means: in this repository, and tested against the simulator, fakes and (once, in development) PhotonVox. None of it has run at a real door.
 
----
+| Built | Where |
+|---|---|
+| The site document, the compiler to Axis's objects, versions, publish; removals and cuts without a publish | `api/app/document.py`, `api/app/compiler/`, `api/app/publishing.py`, `api/app/revocation.py`, `api/app/cuts.py` |
+| The link: claim, settings, events once and in order, commands with expiry | `api/app/link/`, `contract/link/` |
+| `entry-link`, as a PC program | `acap/entry-link/` |
+| PhotonID sign-in, the directory copy, roles, row-level security | `api/app/oidc.py`, `api/app/sync.py`, `api/app/roles.py`, `api/app/rls.py` |
+| The web app: setup wizard with four templates (office, school, multifamily, gate), people, access, doors, events, settings, the phone unlock page | `web/` |
+| Commissioning records and licenses; doors not in service held back | `api/app/commissioning.py`, `api/app/sitedoc.py` |
+| Lockdown from the app, its mails, the emergency override | `api/app/routes/lockdown.py`, `api/app/notify.py` |
+| Alerts by mail and in the app | `api/app/alerts.py` |
+| Visitors' passes with PIN and QR code | `api/app/passes.py` |
+| Akuvox provisioning, unlock from a call, who answered | `api/app/akuvox.py`, `api/app/vox.py`, `acap/entry-link/app/local.c` |
+| Events to PhotonGuard, the PhotonConsole feed, the home dashboard's summary (PhotonEntry's side) | `api/app/guard.py`, `api/app/consolefeed.py`, `api/app/summary.py` |
+| The demo organization | [DEMO.md](DEMO.md) |
 
-## 13. Questions only Connor can answer
-
-
-1. **When to buy the bench kit** (§3.6, about $2.9k): it gates the bench tests, and production on real doors.
-2. **The axis.com account for app signing**, when `entry-link` is ready to sign (Photon's name, Connor the holder).
-3. **The two build decisions** above (HTTPS long-poll; the link service in Python).
-4. **First customers:** offices, schools, multifamily or gates? This decides the first templates and whether lockdown or the resident
-   intercom comes first. How many doors in year one?
-5. **Partners' licenses and the agreement:**
-   - Which partners (or Photon's own technicians) will install in WV? They need SP-LV licenses.
-   - Who does fire-alarm tie-ins in Ohio? That needs State Fire Marshal certification.
-   - Who drafts the partner agreement's compliance clauses?
-   - Is Photon's liability insurance right for door products?
-6. **The phone app for customers without Vox:** the PhotonVox app, a separate app, or one suite app later? (Recommended: the phone page in R1;
-   decide before R2.)
-7. **Defaults:**
-   - intercom live view included without a Guard plan (decision 13);
-   - 3-year audit retention (decision 18);
-   - per-door pricing at roughly $5–8 wholesale (decision 20).
-8. **Existing UniFi Access sites:** support them in R2 (with a PhotonEdge), or not at all?
+**Not built:** the ACAP package for the controller (there is a manifest; the app does not read its parameter or the D-Bus service account yet) and its
+updates in the field; responders and the wired panic input; unlocking every door at once; a retention period, a PDF export; reminders before a
+license expires; pairing links for people without an account; texted passes; SCIM; `entry-agent` and UniFi; 2N and Axis intercoms; mobile
+credentials; metering and billing.
 
 ---
 
-## 14. Proposed changes to other documents (not applied)
+## 13. Open decisions
 
-- **PhotonVox** (docs/VOX.md, contract/vox/; sent to v1 2026-11-14): the `door_station` extension kind, integration tokens with scope
-  `vox:entry`, `GET /integrations/entry/v1/door-stations` and `/door-calls`, and the unlock code's DTMF reaching the intercom.
+They are in [OPEN-WORK.md](OPEN-WORK.md), with the bench tests and the list before the first real door.
 
-- **Suite ARCHITECTURE:**
-  - §1: a PhotonEntry row (planned).
-  - §5 roles: owner, admin, operator, viewer.
-  - §7: Entry → Guard (events, incidents), Entry ↔ Vox (door stations, call records, unlock), Entry → Console (feed), controllers → the
-    Entry link service.
-  - §11: a PhotonEntry R1 phase after D1. It does not need E1.
-- **Suite topics to design:**
-  - a shared **site calendar** (Vox and Entry);
-  - **emergency alerts** (Entry, Vox, Board, Guard);
-  - a **suite release-key list** that includes `entry-link`'s signing key.
-- **PhotonGuard:** incident source `access`; the `intercom` live-only entitlement; bindings of kind `door`.
-- **PhotonVox:** the `door_station` extension kind; call-record lookup for Entry; the lockdown feature code; the app's door-call screen.
+---
+
+## 14. What other products still have to provide
+
+As of 2026-12-29, read in their repositories:
+
+- **PhotonGuard:** the ingest itself (`POST /ingest/v1/events`; what PhotonEntry sends is in `contract/guard/`), an incident source `access` for door
+  alarms that start and end, bindings of kind `door` that may be named `entry-door-<door id>`, and a live-only entitlement for the intercom's camera.
+- **PhotonConsole:** a PhotonEntry data source that reads `GET /integrations/console/v1/doors`.
+- **PhotonID directory:** `entry` made available in the catalog, with its product credential and notice secret, at the first deploy.
+- **PhotonVox:** the lockdown feature code, and the app's door-call screen. Door stations and call records are built ([VOX.md](VOX.md)).
 - **PhotonEdge:** `entry-agent` as an optional service (UniFi, R2).
-- **photonid:** `entry` in the catalog once PhotonEntry publishes its roles.
+- **Suite topics to design:** a shared **site calendar** (Vox and Entry); **emergency alerts** (Entry, Vox, Board, Guard); a **suite release-key list**
+  that includes `entry-link`'s signing key.

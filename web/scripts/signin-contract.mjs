@@ -1,4 +1,4 @@
-// The suite's sign-in contract (photonid docs/SIGNIN-PLAN.md) for PhotonEntry, end to end against the DEV PhotonID on LXC 800, with screenshots of
+// The suite's sign-in contract (photonid docs/SIGN-IN.md) for PhotonEntry, end to end against the DEV PhotonID on the test host, with screenshots of
 // PhotonEntry's own sign-in pages at 1440, 820 and 390. Modeled on photonid/directory/web/scripts/signin-contract.mjs, which also covers PhotonID's
 // own pages (password reset, authenticator app, invitations); this one checks what is PhotonEntry's: the client registration and the app's pages.
 //   VITE_API_URL=https://api.test npm run build && node scripts/signin-contract.mjs <output dir>

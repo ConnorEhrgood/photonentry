@@ -2,7 +2,7 @@
 gives the same people, cards and doors.
 
 Everything here is fictional: names from two short lists, addresses on `example.com`, no phone numbers. The directory holds the organization and
-its sites under fixed IDs (id1, 2026-11-14), the same in development and production.
+its sites under fixed IDs, the same in development and production.
 """
 from __future__ import annotations
 

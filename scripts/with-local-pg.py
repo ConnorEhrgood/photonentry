@@ -2,7 +2,7 @@
 
     ~/.venvs/photonentry/bin/python scripts/with-local-pg.py -- python -m pytest api/tests/db
 
-Fast iteration on the runner, which has no Docker. The authoritative run is `scripts/remote-test.sh` (Postgres 16 in Docker on LXC 800).
+For a machine without Docker. The authoritative run is `scripts/remote-test.sh` (Postgres 16 in Docker on the test host).
 As there: a plain (non-superuser) owner role runs the migrations; the routes connect as `entry_app` (row-level security applies), the link and
 the sync as `entry_system`.
 """

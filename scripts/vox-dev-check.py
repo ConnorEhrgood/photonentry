@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PhotonEntry's PhotonVox client against a running PhotonVox (docs/VOX.md), read-only: the door stations, a station's SIP account onto an
-intercom and into its Akuvox file, the call behind a door, and a refused token. For the development PhotonVox on LXC 800, never production.
+intercom and into its Akuvox file, the call behind a door, and a refused token. For a development PhotonVox, never production.
   VOX_API_URL=http://10.10.0.80:8113 VOX_TOKEN_FILE=<file> VOX_ORG=<directory organization id> ~/.venvs/photonentry/bin/python scripts/vox-dev-check.py
 The token is read from a file and never printed."""
 import json

@@ -1,4 +1,4 @@
-"""A site's intercoms (ARCHITECTURE §3.4, BUILD-GUIDE §5): Akuvox intercoms at doors, set up by PhotonEntry's provisioning server.
+"""A site's intercoms (ARCHITECTURE §3.4): Akuvox intercoms at doors, set up by PhotonEntry's provisioning server.
 
 Admins at the site add an intercom (its door, model and MAC address); PhotonEntry makes every secret it needs: the relay password entry-link
 checks, the intercom's own admin password, and the token in its provisioning address. The **setup** view shows the installer what to type into

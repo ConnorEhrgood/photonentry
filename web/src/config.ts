@@ -21,7 +21,7 @@ export function readConfig(injected: Raw | undefined, vite: Raw): AppConfig {
     apiUrl: pick('VITE_API_URL'), oidcIssuer: pick('VITE_OIDC_ISSUER'), oidcClientId: pick('VITE_OIDC_CLIENT_ID'),
     oidcAudienceProject: pick('VITE_OIDC_AUDIENCE_PROJECT'), directoryAppUrl: pick('VITE_DIRECTORY_APP_URL') || 'https://account.photonind.com',
     directoryApiUrl: pick('VITE_DIRECTORY_API_URL') || 'https://api.account.photonind.com',
-    // Production's directory project (photonid docs/HOME-BRIEFS.md); development sets its own.
+    // Production's directory project (photonid docs/HOME.md); development sets its own.
     directoryAudienceProject: pick('VITE_DIRECTORY_AUDIENCE_PROJECT') || '398636902653100035',
   }
 }

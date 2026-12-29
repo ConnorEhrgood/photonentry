@@ -1,4 +1,4 @@
-"""PhotonVox (Step 5, part 2; docs/VOX.md): the connection, an intercom's door station, and who answered a door's call
+"""PhotonVox (docs/VOX.md): the connection, an intercom's door station, and who answered a door's call
 
 Revision ID: 0005
 Revises: 0004

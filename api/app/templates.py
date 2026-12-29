@@ -1,4 +1,4 @@
-"""Site templates: a site's starting setup in one step (BUILD-GUIDE §3, ARCHITECTURE §10.1).
+"""Site templates: a site's starting setup in one step (ARCHITECTURE §10.1).
 
 A template names **door slots** (the doors a site of that kind usually has: "Main entrance", "Server room"), the **schedules** it needs, the
 **access groups** that combine them, and a **holiday calendar**. The integrator maps each slot to one of a claimed controller's doors (or leaves

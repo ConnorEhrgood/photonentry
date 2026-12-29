@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys PhotonEntry (photon-suite OPERATIONS.md §2.2). Run on the runner:
+# Deploys PhotonEntry (photon-suite OPERATIONS.md §2.2). Run it on the machine that has the SSH alias:
 #   scripts/deploy.sh <env> [<ref>]        env: prod or staging; ref: a commit or tag, default origin/main
 #
 #   1. refuses a dirty tree, and (prod) a commit that is not on origin/main;
@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 
 ENV=${1:?usage: scripts/deploy.sh <prod|staging> [<ref>]}
 # HOST: the SSH alias, PhotonEntry's own (the alias `prod` is photon-infra-a, the shared server); no addresses in scripts (§2.2).
-# NAME: what that server must call itself (`hostname -s`). OPEN (Connor): which server PhotonEntry runs on; the documents say the PhotonGuard VPS.
+# NAME: what that server must call itself (`hostname -s`). OPEN: which server PhotonEntry runs on; the documents say the PhotonGuard VPS.
 case "$ENV" in
   prod)    HOST=prod-entry;    NAME=photon-guard-n1-va ;;
   staging) HOST=staging-entry; NAME=${ENTRY_HOST_NAME:?for staging, set ENTRY_HOST_NAME to the name the server gives itself} ;;

@@ -12,7 +12,7 @@ const STEPS = ['Controllers', 'Template', 'Doors', 'People', 'Publish'] as const
 /** How often the wizard looks again while a controller reports its doors or applies its settings. */
 export const POLL_MS = 3000
 
-/** Setting up a site, start to finish (BUILD-GUIDE §3): claim its controllers, pick a template, say which door is which, add people, publish. */
+/** Setting up a site, start to finish (ARCHITECTURE §10.1): claim its controllers, pick a template, say which door is which, add people, publish. */
 export function SetupPage() {
   const sites = useSites()
   const [site, pick] = useSite(sites.data)

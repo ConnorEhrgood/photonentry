@@ -1,6 +1,6 @@
-/* entry-link: PhotonEntry's app on an Axis network door controller (ARCHITECTURE §3.2, BUILD-GUIDE §1).
+/* entry-link: PhotonEntry's app on an Axis network door controller (ARCHITECTURE §3.2).
  *
- * Configuration (environment; on the controller the ACAP build reads its parameters and the D-Bus service account instead, Step 7):
+ * Configuration (environment; on the controller the ACAP build is to read its parameters and the D-Bus service account instead: not built, docs/OPEN-WORK.md §1):
  *   ENTRY_LINK_CLOUD        the link service, e.g. https://link.entry.photonind.com
  *   ENTRY_LINK_STATE_DIR    where the key, the event queue and the state live (on the controller: the app's localdata)
  *   ENTRY_LINK_VAPIX        the controller's API base (default http://127.0.0.12)

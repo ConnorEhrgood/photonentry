@@ -4,7 +4,7 @@ import { RenewalError } from '../ph-auth/signin'
 import type { Me } from '../api/types'
 import type { TokenSource } from './tokenSource'
 
-/** The suite's sign-in contract (photonid docs/SIGNIN-PLAN.md, through the shared `ph-auth` module):
+/** The suite's sign-in contract (photonid docs/SIGN-IN.md, through the shared `ph-auth` module):
  *  `signedOut`: go straight to PhotonID. `problem`: PhotonID signed the person in a moment ago and the API still refuses (401): shown, never
  *  redirected again (no loop). `pending`: signed in, but the directory has not told us about this person yet (a fresh invitation); we keep asking.
  *  `noAccess`: signed in with an account that has no access to PhotonEntry. A 403 is always one of those pages, never a redirect.

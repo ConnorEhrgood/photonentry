@@ -31,7 +31,7 @@ def owner_session():
 
 @pytest.fixture()
 def demo_org(fake):
-    """The directory's demo organization under its fixed IDs (id1, 2026-11-14), with Connor as owner, a viewer and Photon staff."""
+    """The directory's demo organization under its fixed IDs, with an owner, a viewer and Photon staff."""
     fake.add_org("Photon Demo", id=str(demo.ORG), slug="demo", demo=True)
     for s, city in zip(demo.SITES, ("Pittsburgh, PA", "Washington, PA", "Wheeling, WV")):
         fake.add_site(str(demo.ORG), s.slug, {"demo-hq": "Headquarters", "demo-warehouse": "Distribution Center", "demo-apartments": "Riverside Apartments"}[s.slug],

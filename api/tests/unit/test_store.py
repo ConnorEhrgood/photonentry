@@ -1,4 +1,4 @@
-"""The store's rules, written against the interface so the Postgres store (Step 2) runs the same tests."""
+"""The store's rules, written against the interface so the Postgres store runs the same tests."""
 from __future__ import annotations
 
 import time

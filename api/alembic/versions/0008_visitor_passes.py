@@ -1,4 +1,4 @@
-"""Visitors' passes (Step 6): the last published site document, passes, and access groups opened to visitors
+"""Visitors' passes: the last published site document, passes, and access groups opened to visitors
 
 Revision ID: 0008
 Revises: 0007

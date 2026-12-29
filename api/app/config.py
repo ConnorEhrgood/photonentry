@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     oidc_jwks_url: str = ""
     oidc_algorithms: str = "RS256"
     # PhotonEntry's own web client at PhotonID. A token another app asked for (its client_id is not this one), even with our audience, is
-    # refused everywhere but GET /v1/summary, which the account app's home dashboard calls with its own token (photonid docs/HOME-PLAN.md §2).
+    # refused everywhere but GET /v1/summary, which the account app's home dashboard calls with its own token (photonid docs/HOME.md §2).
     oidc_web_client_id: str = ""
     # The PhotonID account app (the home dashboard): the one origin allowed to read /v1/summary from a browser.
     account_origin: str = "https://account.photonind.com"

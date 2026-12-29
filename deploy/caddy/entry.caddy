@@ -1,4 +1,4 @@
-# PhotonEntry behind the host's Caddy (the PhotonGuard VPS's, BUILD-GUIDE Step 8): copy into its sites folder. Upstreams by container name on the
+# PhotonEntry behind the host's Caddy (planned: the PhotonGuard VPS's, docs/OPERATIONS.md §1): copy into its sites folder. Upstreams by container name on the
 # external "entry-edge" network (docker network create entry-edge; the host's Caddy joins it too). Each name serves only its part of the API.
 #   ENTRY_APP_ADDRESS   entry.photonind.com        the web app
 #   ENTRY_API_ADDRESS   api.entry.photonind.com    the API (people, PhotonConsole's feed, the home dashboard's summary)

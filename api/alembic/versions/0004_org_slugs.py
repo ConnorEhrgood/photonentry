@@ -1,4 +1,4 @@
-"""Organization slugs: the suite's addresses, /org/<slug>/ (photon-suite ARCHITECTURE §6; photonid docs/HOME-PLAN.md)
+"""Organization slugs: the suite's addresses, /org/<slug>/ (photon-suite ARCHITECTURE §6; photonid docs/HOME.md)
 
 Revision ID: 0004
 Revises: 0003

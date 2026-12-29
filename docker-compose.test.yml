@@ -1,6 +1,6 @@
 # Throwaway Postgres + the test image. Nothing here touches a real database.
-#   scripts/remote-test.sh runs it on LXC 800 (the runner has no Docker).
-# The database image is the one PhotonGuard and PhotonVox use on LXC 800 (TimescaleDB on Postgres 16): no extra download on a host short of
+#   scripts/remote-test.sh runs it on the test host.
+# The database image is the one PhotonGuard and PhotonVox use on the test host (TimescaleDB on Postgres 16): no extra download on a host short of
 # disk, and the extension is there for when door events become a hypertable.
 name: photonentry-test
 

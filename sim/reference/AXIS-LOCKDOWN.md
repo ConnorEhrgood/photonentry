@@ -49,7 +49,7 @@ Compiled 2026-11-14 from **public** Axis documents only (no account, no contact)
 Unlock or Access overrides a LockDown; whether an AccessPoint's `ActionArgument` can carry a priority (which would let exempt credentials act
 at a higher level through their own access profile, like the Duress pattern).
 
-**So for PhotonEntry:** lockdown = `tdc:LockDownDoor` per door (built, Step 6). **Responders are not built**: bench probes 1–3 below decide
+**So for PhotonEntry:** lockdown = `tdc:LockDownDoor` per door (built). **Responders are not built**: bench probes 1–3 below decide
 between a priority-level design and no responders on the VAPIX track.
 
 ## 2. A wired panic input that locks down without the cloud

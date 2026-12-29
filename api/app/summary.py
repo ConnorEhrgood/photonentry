@@ -1,4 +1,4 @@
-"""PhotonEntry's line on the suite's home dashboard (photonid docs/HOME-PLAN.md §2, contract photonid directory/contract/summary.schema.json):
+"""PhotonEntry's line on the suite's home dashboard (photonid docs/HOME.md §2, contract photonid directory/contract/summary.schema.json):
 "8 of 8 doors online", per organization and per site. CRITICAL: it crosses to another app, and must say only what the person may see.
 
 Worked out from what PhotonEntry already keeps (controllers' last contact, the doors' newest alarm state), never by asking a controller. Run in the

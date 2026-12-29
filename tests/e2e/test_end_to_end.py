@@ -747,7 +747,7 @@ def test_nothing_is_written_while_nothing_happens(world):
     until(lambda: (w.state / "state.json").stat().st_mtime_ns != before, "the state after a new event")
 
 
-# ---- the intercoms' endpoint (BUILD-GUIDE §5): unlock from a call, action URLs ----
+# ---- the intercoms' endpoint (ARCHITECTURE §3.4): unlock from a call, action URLs ----
 
 
 def local(w, path: str, auth=None):

@@ -1,7 +1,7 @@
 """Test-wide settings, loaded before any test imports app code (app.config reads the environment once).
 
-The database suite (api/tests/db) runs only when a database is provided: scripts/with-local-pg.py on the runner, scripts/remote-test.sh on
-LXC 800. Everything else needs nothing."""
+The database suite (api/tests/db) runs only when a database is provided: scripts/with-local-pg.py on this machine, scripts/remote-test.sh on
+the test host. Everything else needs nothing."""
 import os
 
 os.environ.setdefault("OIDC_ISSUER", "https://idp.test")

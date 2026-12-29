@@ -2,7 +2,7 @@
 
 Built from Axis's public VAPIX documentation (developer.axis.com/vapix/physical-access-control: the door control, access control, user,
 schedule, IdPoint and event logger services). `docs/SIMULATOR.md` lists what is simulated, what is simplified and every behavior Axis does not
-document that we had to choose (marked INFERRED there and in comments here). When the bench (BUILD-GUIDE GATE H) shows a difference, this file
+document that we had to choose (marked INFERRED there and in comments here). When the bench (docs/OPEN-WORK.md, GATE H) shows a difference, this file
 is fixed first.
 
 The object stores hold the services' JSON objects as Axis returns them (`token` lowercase, other fields capitalized). Runtime door state is

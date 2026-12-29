@@ -1,4 +1,4 @@
-"""Visitors' passes (ARCHITECTURE §10.2; Step 6). CRITICAL: an operator gives a stranger a way in.
+"""Visitors' passes (ARCHITECTURE §10.2). CRITICAL: an operator gives a stranger a way in.
 
 A pass is a cardholder of its own, in **one access group an admin opened to visitors** (`for_visitors`), at one site, valid for a window of
 at most 31 days, with two credentials: a 6-digit PIN for the keypad, and a 32-bit card number (34-bit Wiegand) that its QR code carries (Akuvox reads it at

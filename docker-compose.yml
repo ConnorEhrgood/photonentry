@@ -1,4 +1,4 @@
-# PhotonEntry on its host (BUILD-GUIDE Step 8: the PhotonGuard VPS, behind that host's Caddy): the database, a one-shot migration, the API (which
+# PhotonEntry on its host (planned: the PhotonGuard VPS, behind that host's Caddy): the database, a one-shot migration, the API (which
 # also serves the controllers' link and the intercoms' provisioning), the worker and the web app. OPERATIONS.md walks through it.
 #   docker network create entry-edge                  # once; the host's Caddy joins it and loads deploy/caddy/entry.caddy
 #   scripts/deploy.sh prod                            # builds the pushed commit on the host, migrates, starts, waits for health, tags

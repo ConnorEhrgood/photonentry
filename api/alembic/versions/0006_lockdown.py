@@ -1,4 +1,4 @@
-"""Lockdown as a record (Step 6; ARCHITECTURE §9.6): scope, reason, who started and ended it
+"""Lockdown as a record (ARCHITECTURE §9.6): scope, reason, who started and ended it
 
 Revision ID: 0006
 Revises: 0005

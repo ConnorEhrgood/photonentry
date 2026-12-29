@@ -82,7 +82,7 @@ class ClockError(LinkAuthError):
 
 class NonceCache:
     """Nonces seen per key inside the window. In memory: a restart forgets them, which a five-minute window makes harmless only together with
-    the time check (a request older than five minutes is refused anyway). Several API workers each keep their own; Step 2 moves it to Postgres.
+    the time check (a request older than five minutes is refused anyway). Several API workers would each keep their own (docs/OPEN-WORK.md §5).
 
     Forgetting is in arrival order (a queue), not a scan of every entry on every request (audit 2026-11-17, ENT-B-1): a nonce is kept until no
     request with its time can pass the time check any more (`t` + the window; at most two windows after it arrived)."""

@@ -1,6 +1,6 @@
 """Where the link service keeps controllers, their settings versions, their events and the commands waiting for them.
 
-`Store` is the interface; `MemoryStore` the Step 1 implementation (tests and the simulator runs). Step 2 adds the Postgres store, which must
+`Store` is the interface; `MemoryStore` keeps everything in memory (tests and runs without a database). The real one is `PgStore` (pgstore.py), which must
 pass the same tests (api/tests/unit/test_store.py is written against the interface).
 
 The rules that matter, whatever the storage:

@@ -22,7 +22,7 @@ export function Layout() {
   const inSite = useMatch('/org/:orgSlug/site/:siteSlug/*')
   const orgSlug = current ? orgKey(current) : null
   const siteSlug = inSite?.params.siteSlug ?? null
-  // The suite's app switcher: every product, opening on this same organization and site (never another customer; photonid docs/HOME-PLAN.md §3).
+  // The suite's app switcher: every product, opening on this same organization and site (never another customer; photonid docs/HOME.md §3).
   const lockdowns = useActiveLockdowns()
   const changes = useChanges()
   const loadSwitcher = useCallback(async () => loadApps(config.directoryApiUrl, await source.getAccessToken(), orgSlug!, siteSlug), [source, orgSlug, siteSlug])

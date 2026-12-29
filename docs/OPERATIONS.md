@@ -1,13 +1,14 @@
 # PhotonEntry: operations
 
-The suite's standard is `photon-suite/OPERATIONS.md` Part 2; this is PhotonEntry's page of it (§2.11's shape). **Not deployed yet**: production
-waits for GATE P (BUILD-GUIDE Step 8: the bench results, the code and operations lists, the legal answers, and Connor's go-ahead).
+The suite's standard is `OPERATIONS.md` Part 2 in the `photon-suite` repository; this is PhotonEntry's page of it. **Not deployed anywhere:** production
+waits for GATE P ([OPEN-WORK.md](OPEN-WORK.md) §3). So this page describes what is prepared, not a running system. `scripts/deploy.sh` has run only in its
+own test, against a stand-in server (`api/tests/unit/test_deploy_script.py`); the backup, watch and proxy parts have not been set up.
 
 ## 1. Where it runs
 
 | | |
 |---|---|
-| Host | The PhotonGuard VPS, `photon-guard-n1-va` (BUILD-GUIDE Step 8), behind that host's Caddy. SSH alias **`prod-entry`** (`staging-entry` for staging), never `prod`: that is `photon-infra-a`, the shared server with PhotonID, PhotonBoard, PhotonConsole and PhotonVox. `scripts/deploy.sh` asks the server for its name and refuses any other. **Open (Connor):** which server PhotonEntry runs on; another one changes the name in `scripts/deploy.sh` and here |
+| Host | The PhotonGuard VPS, `photon-guard-n1-va`, behind that host's Caddy. SSH alias **`prod-entry`** (`staging-entry` for staging), never `prod`: that is `photon-infra-a`, the shared server with PhotonID, PhotonBoard, PhotonConsole and PhotonVox. `scripts/deploy.sh` asks the server for its name and refuses any other. **Open (the owner's decision):** which server PhotonEntry runs on; another one changes the name in `scripts/deploy.sh` and here |
 | Folder | `/opt/photon/photonentry/`: `releases/<sha>/` (the last three), `current` → the running one, `.env` (mode 600, outside releases) |
 | Compose project | `photonentry` (`docker-compose.yml`): `db` (TimescaleDB on Postgres 16, the host's pinned image), `migrate` (one-shot), `api`, `worker`, `web` |
 | Names | `entry.photonind.com` (web), `api.entry.photonind.com` (API), `link.entry.photonind.com` (controllers' link, `/link/v1` only), `prov.entry.photonind.com` (intercoms' settings, `/provision/v1` only): `deploy/caddy/entry.caddy` in the host Caddy's sites folder |
@@ -29,11 +30,11 @@ scripts/deploy.sh prod deploy/prod/20261120-1   # roll back: deploy the previous
   accepts a newer database). That is safe for an additive migration only; after a DESTRUCTIVE one, restore the dump first.
 - **Rehearse one full deploy and one rollback on staging** before the first production deploy (GATE P). Neither has been run on any server.
 
-- **First time on a host:** on the runner, `Host prod-entry` in `~/.ssh/config` (the server's address, its deploy user and key); on the server, `docker network create entry-edge`; add the host Caddy to `entry-edge` and copy `deploy/caddy/entry.caddy` into its
+- **First time on a host:** on the machine that deploys, `Host prod-entry` in `~/.ssh/config` (the server's address, its deploy user and key); on the server, `docker network create entry-edge`; add the host Caddy to `entry-edge` and copy `deploy/caddy/entry.caddy` into its
   sites folder (it uses the host's `secure` snippet); write `/opt/photon/photonentry/.env` from `.env.example` (§3); then the deploy.
 - **Migrations** run in `migrate` before the API and worker start, as the database owner (the only service with its password). Expand, then
-  contract (OPERATIONS.md §2.3); a migration that drops or rewrites data says `-- DESTRUCTIVE` in its docstring, and the deploy takes a backup first (`scripts/deploy.sh`: a `pg_dump` into `/opt/photon/photonentry/pre-migration/`, mode 700, the newest three kept; no dump, no migration).
-- **Checked 2026-11-14 on LXC 800** (not a deploy): both images build, the stack starts with every service healthy (read-only, all
+  contract (suite OPERATIONS.md §2.3); a migration that drops or rewrites data says `-- DESTRUCTIVE` in its docstring, and the deploy takes a backup first (`scripts/deploy.sh`: a `pg_dump` into `/opt/photon/photonentry/pre-migration/`, mode 700, the newest three kept; no dump, no migration).
+- **Checked 2026-11-14 on the test host** (not a deploy, and not repeated since): both images build, the stack starts with every service healthy (read-only, all
   capabilities dropped), migrations reach head, `/readyz` reports ready with its version, `/config.js` is served from the environment, logs are
   JSON; both Caddyfiles validate. Everything was removed afterwards.
 
@@ -54,23 +55,22 @@ production configuration (`app/config.py production_safe`).
 | `PIN_MIN_DIGITS`, `PIN_MAX_DIGITS` | `6`, `8` | How long a new PIN may be (`app/pins.py`); PINs given out before keep working. The maximum is also **what the readers take**: the controller's readers must be set to at least this (Axis's own setup writes 4), and it is lowered here if the bench shows less. Publishing then names whoever has a longer one |
 
 **A test or staging stack points at the development PhotonID** (`OIDC_ISSUER`, `DIRECTORY_URL`) and at no other product's production address:
-the template's values are production's. (On 2026-11-14 a check stack on LXC 800 kept the template's `DIRECTORY_URL` and its worker asked the
-production directory a few times with made-up credentials; the directory refused them. Nothing was changed; it is why this line is here.)
+the template's values are production's, and a worker started with them asks the production directory at once.
 
 **The demo organization** (docs/DEMO.md): its simulators run on the demo simulator host, never here; on this host only the stack's one-shot
 `demo` service (`--profile demo`), run by `scripts/demo.sh`. `scripts/demo.sh remove <sim> prod-entry` takes the demo out entirely.
 
 ## 4. Backups and restore
 
-- Tier **High** (OPERATIONS.md §2.7): who may open which door, every door event and the audit trail. Nightly encrypted dump through the host's
+- Tier **High** (suite OPERATIONS.md §2.7): who may open which door, every door event and the audit trail. Nightly encrypted dump through the host's
   backup manifest (an entry for `photonentry-db-1`, database `photonentry`), both off-site copies; WAL archiving with the rest of tier High.
 - **Restore:** stop `api` and `worker`; restore the dump into a fresh `db`; start; `/readyz`. Controllers keep deciding on their own throughout
   (they hold their settings), and their events wait in `entry-link`'s queue and arrive once the link is back.
 - **`SECRETS_KEY` is not in the dump, and the dump cannot be read without it:** cards, PINs, stored settings and intercom passwords are sealed
   with it. Keep a copy of `SECRETS_KEY` and `FINGERPRINT_KEY` outside the server **before the first real card is entered**, and again after
-  every rotation. **Place: OPEN (Connor)**. Recommended: his password manager (Bitwarden), as for PhotonBoard's release key, with a second copy
-  in the suite's sops file. Written here once decided: `________________`.
-- **To add at the first deploy:** the manifest entry, and a restore drill onto LXC 800 that also opens one sealed value with the kept copy of the
+  every rotation. **The place is not decided.** Recommended: the owner's password manager, as for PhotonBoard's release key, with a second copy
+  in the suite's encrypted secrets file.
+- **To add at the first deploy:** the manifest entry, and a restore drill onto the test host that also opens one sealed value with the kept copy of the
   key (a card's last digits on the People page), so the copy is proven and not only stored.
 
 ## 5. What is watched
@@ -105,13 +105,12 @@ production directory a few times with made-up credentials; the directory refused
 ## 7. Secrets and rotation
 
 - **Secrets in addresses:** an intercom's provisioning token (`/provision/v1/<token>/`) and a visitor's pass (`/passes/v1/<token>`, the web
-  app's `/pass/<token>`) are in their URLs. The API cuts them out of its log lines (`app/obs.py redact`, since 2026-11-14; before that its access
-  log wrote them). The host Caddy's access log, if the host turns it on, would hold them too: check at the first deploy, and leave it off for
+  app's `/pass/<token>`) are in their URLs. The API cuts them out of its log lines (`app/obs.py redact`). The host Caddy's access log, if the host turns it on, would hold them too: check at the first deploy, and leave it off for
   `prov.` and `/pass/`, or redact there.
 
 - In `.env` (mode 600) on the host, and (O1) encrypted in git with sops + age. Never printed, never logged.
 - **`SECRETS_KEY`** (its copy outside the server: §4): add a new key first in the list (the old one stays to decrypt), deploy; re-seal is a later, separate job.
-- **The directory's product credential and notice secret:** issued by id1; rotate in the directory, then `.env`, then restart the worker.
+- **The directory's product credential and notice secret:** issued by the PhotonID directory; rotate there, then `.env`, then restart the worker.
 - **Database logins:** the first migration sets them from `.env`; to rotate, `ALTER ROLE … PASSWORD` as the owner, then `.env`, then restart.
 - **Expiring:** none of PhotonEntry's own; the directory credential follows the directory's rules.
 
@@ -119,5 +118,6 @@ production directory a few times with made-up credentials; the directory refused
 
 - Small: an API with long-polls held by every controller (one open request each, ~25 s), a worker, and a database growing mostly by door events
   (a few hundred bytes each). Memory ceilings: api 384 MB, worker 256 MB, web 64 MB, db 512 MB.
-- **The first limit** is the number of long-polls per API process (each holds a thread while it waits): at a few hundred controllers, more API
-  replicas behind the proxy (the link's state is in Postgres, LISTEN/NOTIFY wakes the right one), then door events as a TimescaleDB hypertable.
+- **The first limit** has not been measured. A waiting long-poll holds an open request and no thread (`api/app/link/service.py`), and one uvicorn process
+  serves them all. More API replicas behind the proxy would work (the link's state is in Postgres, LISTEN/NOTIFY wakes the right one), except that each
+  keeps its own replay check ([OPEN-WORK.md](OPEN-WORK.md) §5). After that, door events as a TimescaleDB hypertable.

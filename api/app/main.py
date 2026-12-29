@@ -47,7 +47,7 @@ class SummaryCors:
 
 
 def create_app(link: Link, routes: bool = True) -> FastAPI:
-    """`routes=False`: the link service alone (the Step 1 tests run it on the in-memory store, with no database)."""
+    """`routes=False`: the link service alone (tests run it on the in-memory store, with no database)."""
     problem = settings.production_safe()
     if problem:
         raise RuntimeError(f"Unsafe production configuration: {problem}")

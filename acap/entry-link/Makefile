@@ -1,4 +1,4 @@
-# Host build of entry-link, for tests against the simulator (sim/). The controller build uses Axis's ACAP Native SDK (Step 7).
+# Host build of entry-link, for tests against the simulator (sim/). The controller build, with Axis's ACAP Native SDK, is not made yet (docs/OPEN-WORK.md §1).
 CC ?= gcc
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Werror -Wno-missing-field-initializers -pthread -D_POSIX_C_SOURCE=200809L

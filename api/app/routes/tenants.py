@@ -74,7 +74,7 @@ def list_alerts(ctx: Ctx = Depends(require_somewhere("entry.view")), db: Session
 @router.get("/members")
 def list_members(ctx: Ctx = Depends(require_somewhere("entry.members.view")), db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     """PhotonEntry's view of the people the directory says have access here. People are added, removed and given roles in the directory ("Manage
-    organization"); phone users (people who only have a phone) are PhotonEntry's own and arrive with Step 3."""
+    organization"); phone users (people who only have a phone, without an account) are not built (ARCHITECTURE decision 25)."""
     rows = db.execute(select(Access, Person).join(Person, Person.id == Access.person_id).where(Access.tenant_id == ctx.tenant_id)).all()
     out = []
     for a, p in rows:

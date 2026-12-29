@@ -2,7 +2,7 @@
 
 A PIN alone opens a door and says who opened it, so it must not be guessable: with 100 people on 4-digit PINs, one try in 100 opens the door.
 New PINs have `PIN_MIN_DIGITS` to `PIN_MAX_DIGITS` digits (6 to 8), and are not the ones people try first. PINs given out before keep working
-(the document takes 4 to 8). **Connor's decision, open:** the minimum, and card plus PIN on outside doors.
+(the document takes 4 to 8). **The owner's decision, open:** the minimum, and card plus PIN on outside doors.
 
 `PIN_MAX_DIGITS` is also what the readers take. Axis's own setup writes readers with a limit of 4 digits (sim/reference/AXIS-PACS.md); the
 controller's side must raise it to at least this number, or longer PINs never open the door. If the bench shows that a reader takes fewer,

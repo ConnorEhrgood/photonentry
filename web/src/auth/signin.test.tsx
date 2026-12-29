@@ -6,7 +6,7 @@ import { App } from '../App'
 import { FakeSource, fakeFetch, ME } from '../test/helpers'
 import { AuthProvider } from './AuthContext'
 
-/** The suite's sign-in contract (photonid docs/SIGNIN-PLAN.md) as PhotonEntry's app follows it, through the shared ph-auth module. */
+/** The suite's sign-in contract (photonid docs/SIGN-IN.md) as PhotonEntry's app follows it, through the shared ph-auth module. */
 function app(path: string, source: FakeSource, routes: Record<string, unknown> = {}) {
   const f = fakeFetch({ 'GET /me': ME, ...routes })
   vi.stubGlobal('fetch', f.fn)

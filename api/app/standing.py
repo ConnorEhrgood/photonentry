@@ -6,7 +6,7 @@ is never tied to the feed alone. The projection only notes that the access ended
 still belongs to the organization (`GET /v1/standing`, photonid directory contract):
 - **left the organization, or disabled:** their cards and PINs there are suspended and taken off the doors at once, whatever the setting says;
 - **still there, only the app access ended:** `LOST_ACCESS` decides. `ask` (the default): the card keeps working, and the People page asks the admin to
-  suspend it or keep it. `suspend`: it is suspended. **Which of the two is Connor's decision, open;**
+  suspend it or keep it. `suspend`: it is suspended. **Which of the two is the owner's decision, open;**
 - **no answer:** nothing changes, the People page says that it is not known yet, and it is asked again every five minutes.
 Once a day it asks for every cardholder linked to a person: somebody who had lost the app access before leaving sends no notice at all.
 

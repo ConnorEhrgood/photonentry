@@ -1,12 +1,12 @@
 # PhotonEntry's part of the demo organization
 
-The shared spec is `photon-suite/DEMO.md` (4ffd90a): the organization `demo`, its sites, the hard rules and the process. This page is
-PhotonEntry's plan against it. **Nothing goes to production until the operator brings Connor's go**, and Entry's demo can only ride with
-Entry's first production deploy (GATE P).
+The shared rules are in `DEMO.md` of the `photon-suite` repository: the organization `demo`, its sites, the hard rules. This page is what PhotonEntry
+adds. **State:** built and tested; run once in full on a test host (2026-11-14) and removed. **Not in production:** it can only come with or after
+PhotonEntry's first deploy ([OPEN-WORK.md](OPEN-WORK.md), GATE P), and needs the owner's go-ahead.
 
 ## 1. What the demo shows
 
-The directory's fixed IDs (id1, 2026-11-14), the same in development and production:
+The directory's fixed IDs, the same in development and production:
 
 | | ID |
 |---|---|
@@ -15,7 +15,7 @@ The directory's fixed IDs (id1, 2026-11-14), the same in development and product
 | `demo-warehouse` Distribution Center, Washington PA | `736b1e29-7f84-40a8-b06b-1495902f7d2f` |
 | `demo-apartments` Riverside Apartments, Wheeling WV | `e8088684-45b6-45f3-aebc-5e0efc638a3c` |
 
-All three sites are `America/New_York`. `demo-billboards` has no Entry part. (Slugs as in photon-suite DEMO.md be6f221; below, hq, warehouse and apartments are short for them.)
+All three sites are `America/New_York`. `demo-billboards` has no Entry part. (Below, hq, warehouse and apartments are short for the slugs.)
 
 | Site | Template | Controllers (simulated) | Doors | Intercom |
 |---|---|---|---|---|
@@ -42,13 +42,13 @@ All three sites are `America/New_York`. `demo-billboards` has no Entry part. (Sl
   - **Intercom calls:** a call at hq's front about every hour in business hours, and at the apartments' lobby every 30 to 60 minutes from 8 to 21. Most end in an unlock from the intercom; a few end unanswered.
   - **Actions from the app:** unlocks, lockdowns and door modes go through the real path (cloud → entry-link → controller) and show as events. After an unlock, the simulated door is opened and closed, as a person walking through would.
 - **History back-filled:** 30 days of the same pattern. On day one the event list, the dashboards and the intercom pages look lived-in.
-- **Phone unlock (decision 25) is not part of the demo** (the operator, 2026-11-14): no demo login opens doors. The QA account stays a viewer with no cardholder record linked, so its My doors says "not linked". The store-review account is m1's, later.
+- **Phone unlock (decision 25) is not part of the demo:** no demo login opens doors. The QA account stays a viewer with no cardholder record linked, so its My doors says "not linked".
 
 ## 2. How it is simulated (the real protocols, nothing real touched)
 
 **Where it runs (decided 2026-11-14, for every product):**
 
-- All simulators run on **one demo simulator host**, never on a production host (not the Vultr host, not the Guard host). Which host it is, a small VPS or a container at home, goes to Connor in the one rollout go.
+- All simulators run on **one demo simulator host**, never on a production host; `scripts/demo.sh` refuses one. Which host it is: `DEMO.md` in `photon-suite`.
 - On that host, PhotonEntry's simulators are its own compose project, `photonentry-demo` (`deploy/demo/`): labeled, and capped at 0.5 CPU and 256 MB.
 - They reach production only as a real site does: over HTTPS to `link.entry.photonind.com` (the controllers) and `prov.entry.photonind.com` (the intercoms). No port is opened on either side.
 
@@ -63,7 +63,7 @@ All three sites are `America/New_York`. `demo-billboards` has no Entry part. (Sl
   - **Calls:** they report the call's start and end with the action URLs that file gives them.
   - **Unlocking:** they unlock through entry-link's web relay with the relay password from the same file.
   - **Not done:** no SIP and no audio. Their MAC addresses are locally administered (`02:50:DE:…`), so they never clash with a real device.
-- **The driver** (`sim/demo/`): presents cards and PINs, presses exit buttons, and opens, holds and forces doors on the simulators. It also places the intercom calls, all from a seeded random pattern per site and hour.
+- **The driver** (`sim/demo_sim/`): presents cards and PINs, presses exit buttons, and opens, holds and forces doors on the simulators. It also places the intercom calls, all from a seeded random pattern per site and hour.
 
 **Back-filled history goes through the same path.** Before entry-link first starts, the driver writes 30 days of events into each simulator's own event log, with times in the past. That is a demo-only function of the simulator; the log holds 30,000 rows and the plan stays under 20,000 per controller. entry-link then reads that log from row 0, numbers the events and sends them; the cloud stores them as it stores any controller's.
 
@@ -76,7 +76,7 @@ The intercoms' events in the history (call started, opened from the intercom, ca
   - applies the templates;
   - creates people, cards, passes, intercoms and commissioning records;
   - publishes.
-- `remove` takes it all out. It deletes every row of the demo organization in PhotonEntry and disables its controllers; the directory's organization and sites stay, as they are id1's.
+- `remove` takes it all out. It deletes every row of the demo organization in PhotonEntry and disables its controllers; the directory's organization and sites stay, as they are the directory's.
 
 `seed` refuses any organization that is not marked `demo` by the directory.
 
@@ -95,9 +95,9 @@ All three are idempotent.
 - PhotonEntry copies the directory's `demo` flag (on the organization document; absent means false) to `tenant.demo`.
 - **No email at all for a demo organization** (`app/mail.py`):
   - lockdown notices and visitors' passes are logged, never sent;
-  - this holds even with Postmark configured, and for every address, Connor's included.
+  - this holds even with Postmark configured, and for every address.
 - **Billing and usage counts:** PhotonEntry has none yet; when they come they skip `tenant.demo`.
-- **Platform alerts:** PhotonEntry sends no alert to Connor yet; the future controller-offline alert skips demo organizations.
+- **Alerts** (`app/alerts.py`) are shown in the app and mailed to nobody, by the same rule.
 - **History is trimmed:** a worker job keeps 45 days of events for demo organizations only.
 
 **The simulated mark:**
@@ -107,33 +107,30 @@ All three are idempotent.
 
 **Other products (not needed for day one):**
 
-| Product | What it would add | Who decides |
-|---|---|---|
-| PhotonVox | "Answered by" on intercom calls needs v1's demo door stations (docs/VOX.md). Without them the calls still show, with no answerer | v1 |
-| PhotonGuard | Door events on the hq and warehouse camera timelines: Guard's own ingest, when d2 has it | d2 |
-| PhotonConsole | The door feed into Console's dashboards | d3 |
+| Product | What it would add |
+|---|---|
+| PhotonVox | "Answered by" on intercom calls needs demo door stations in PhotonVox ([VOX.md](VOX.md)). Without them the calls still show, with no answerer |
+| PhotonGuard | Door events on the hq and warehouse camera timelines: needs PhotonGuard's ingest, which is not built |
+| PhotonConsole | The door feed into Console's dashboards; needs a PhotonEntry data source there, which is not built |
 
 Each is a link an admin turns on in Entry's Integrations page.
 
-## 3. Development and staging
+## 3. Tests
 
 - **Tests in the suite:**
   - **The history and driver:** each site's day, the denials and alarms, the intercom calls; the history stays under the log's limit.
   - **seed and remove:** run twice gives the same result; refused without the flag; nothing is left after remove; no cardholder is linked to anyone.
   - **No mail for a demo organization,** even with a Postmark token configured.
   - **Simulated badges for staff only.**
-  - **An end-to-end run** on the runner: the real entry-link binaries against the simulators with history, a card at a reader, a forced door, and an intercom call that ends in an unlock. Everything arrives as events, in order, exactly once.
-- **The dev copy:** seeded with the directory's IDs above (the organization row as the directory's sync writes it, `demo: true`).
-- **A full run on LXC 800, as production would run it** (done 2026-11-14, then everything removed):
-  - the PhotonEntry stack and the `photonentry-demo` project in Docker, as two separate projects; the simulators reach the stack only by its published address, standing in for the public names;
-  - `demo.sh seed`, then a few hours live;
-  - `demo.sh reset`, then `demo.sh remove`;
-  - removed afterwards, as with the 2026-11-14 stack check.
-- **Pulling from id1's dev directory** (where `entry` is not in the catalog yet): id1 will add it when asked. It is not needed to build.
+  - **An end-to-end run:** the real entry-link binaries against the simulators with history, a card at a reader, a forced door, and an intercom call that ends in an unlock. Everything arrives as events, in order, exactly once.
+- **A full run in Docker on a test host, as production would run it** (done once, 2026-11-14; not repeated since the audit fixes of December):
+  - the PhotonEntry stack and the `photonentry-demo` project as two separate projects; the simulators reached the stack only by its published address;
+  - `demo.sh build` and `seed`: six controllers claimed, set up and signed off; 47,102 events of history arrived; the lobby intercom rang and opened its door;
+  - `demo.sh reset`, a restart and `demo.sh remove`: a clean demo again; each controller's state kept; no demo rows left.
 
-## 4. Production steps (after Connor's go, with or after GATE P)
+## 4. Production steps (with or after GATE P)
 
-1. **id1:** the organization and sites already have their fixed IDs. With the GATE P deploy, `entry` is switched on for `demo` and the flag reaches PhotonEntry in the next sync. Check: `tenant.demo` is true for `3560c835…`.
+1. **In the directory:** the organization and sites already have their fixed IDs. `entry` is made available and switched on for `demo`, and the flag reaches PhotonEntry in the next sync. Check: `tenant.demo` is true for `3560c835…`.
 2. **The PhotonEntry deploy itself** (GATE P, `scripts/deploy.sh prod`). It carries migration 0014 (`tenant.demo`, `controller.simulated`, `intercom.simulated`).
 3. **Build the demo image:** `scripts/demo.sh build <sim>` builds the `photonentry-demo` image on the demo host from the deployed commit.
 4. **Seed:** `scripts/demo.sh seed <sim> prod-entry`. The simulated controllers dial `link.entry.photonind.com` and the intercoms fetch from `prov.entry.photonind.com`, as a site's would. Check:
@@ -151,14 +148,8 @@ Each is a link an admin turns on in Entry's Integrations page.
 
 | | |
 |---|---|
-| CPU and memory | One container on the demo host, capped at 0.5 CPU and 256 MB. Measured in Docker on LXC 800 (2026-11-14): 124 to 141 MB and about 8% of one CPU, live, after 30 days of history; entry-link 1.4 MB each. Production's share: the API serving six controllers, about what one small site costs |
+| CPU and memory | One container on the demo host, capped at 0.5 CPU and 256 MB. Measured in Docker on a test host (2026-11-14): 124 to 141 MB and about 8% of one CPU, live, after 30 days of history; entry-link 1.4 MB each. Production's share: the API serving six controllers, about what one small site costs |
 | Database | About 3,000 events a day, ~3 MB a day, kept 45 days: ~150 MB at most, in the nightly backup (cents of B2) |
 | Bandwidth | Six controllers' long-polls and events, two intercoms' hourly settings: an estimated 0.5 GB a month each way. The first history upload is a one-off of about 50 MB |
 | B2 / media | None (PhotonEntry stores no media) |
-| Total | **Under $1 a month** for PhotonEntry, plus its share of the demo host (the host's price is in the one rollout go) |
-
-## 6. Decisions
-
-- **Connor's:** only the go for the rollout. For Entry that is the same go as GATE P, together with the demo host the operator brings to him for every product.
-- **Decided 2026-11-14:** no demo login opens doors; the QA account stays a viewer.
-- **Also settled:** Vox, Guard and Console links (v1, d2, d3).
+| Total | **Under $1 a month** for PhotonEntry, plus its share of the demo host |

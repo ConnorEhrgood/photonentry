@@ -178,7 +178,7 @@ export interface Member {
   pending: boolean
 }
 
-/** An Akuvox intercom at a door (BUILD-GUIDE §5). Its secrets are only in the audited setup view (IntercomSetup). */
+/** An Akuvox intercom at a door (ARCHITECTURE §3.4). Its secrets are only in the audited setup view (IntercomSetup). */
 export interface Intercom {
   id: string
   name: string

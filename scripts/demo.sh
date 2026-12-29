@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The demo organization's PhotonEntry part (docs/DEMO.md). Run on the runner; hosts are SSH aliases:
+# The demo organization's PhotonEntry part (docs/DEMO.md). Hosts are SSH aliases of the machine it runs on:
 #   <sim>    the demo simulator host (never a production host)
 #   <entry>  the host running the PhotonEntry stack (prod-entry, staging-entry, or a test host; never prod, the shared server)
 #
@@ -12,7 +12,7 @@
 #   scripts/demo.sh status <sim> <entry>
 #
 # The roster (cards, the intercoms' provisioning addresses) goes from the seed straight into the simulators through the pipe: it is never
-# written on the runner or the PhotonEntry host. Nothing here prints a secret. DEMO_CLOUD and DEMO_PROVISION override the public names, DEMO_SIM_BASE
+# written on that machine or the PhotonEntry host. Nothing here prints a secret. DEMO_CLOUD and DEMO_PROVISION override the public names, DEMO_SIM_BASE
 # and DEMO_ENTRY_BASE the folders (a test host).
 set -euo pipefail
 cd "$(dirname "$0")/.."

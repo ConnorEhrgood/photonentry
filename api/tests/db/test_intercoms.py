@@ -1,4 +1,4 @@
-"""Intercoms on Postgres (BUILD-GUIDE §5): who may set them up, what is kept secret, and what reaches the controller at publish."""
+"""Intercoms on Postgres (ARCHITECTURE §3.4): who may set them up, what is kept secret, and what reaches the controller at publish."""
 from __future__ import annotations
 
 import hashlib

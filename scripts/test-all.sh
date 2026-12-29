@@ -2,7 +2,7 @@
 # Every suite, stopping at the first failure:  scripts/test-all.sh [--remote]
 #   the contract check, entry-link built with -Werror, then the whole Python suite (cloud, simulator, end to end with the real C entry-link,
 #   and the database suite on a throwaway local Postgres 16) with branch coverage and the 100% gate on the CRITICAL modules.
-#   --remote   the authoritative run instead: the same suite on LXC 800, Postgres 16 in Docker (scripts/remote-test.sh)
+#   --remote   the authoritative run instead: the same suite on the test host, Postgres 16 in Docker (scripts/remote-test.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY=${PHOTONENTRY_VENV:-$HOME/.venvs/photonentry}/bin/python

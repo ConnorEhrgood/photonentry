@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuilds api/requirements.lock (every package the API image installs, by version and checksum) from api/requirements.txt, inside the Python image the API is
-# built on, on LXC 800 (the runner has no Docker). Run it when requirements.txt changes, run the tests, and commit both. (As PhotonGuard's script of this name.)
+# built on, on the test host (it has Docker). Run it when requirements.txt changes, run the tests, and commit both. (As PhotonGuard's script of this name.)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SSH=${ENTRY_BUILD_SSH:-lxc800}

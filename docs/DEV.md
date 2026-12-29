@@ -1,36 +1,49 @@
 # PhotonEntry: working on it
 
+What the product is and what is built: [README](../README.md). The design: [ARCHITECTURE.md](ARCHITECTURE.md). What is left: [OPEN-WORK.md](OPEN-WORK.md).
+
+**Rules of this repository**, on top of the suite's (`ARCHITECTURE.md` §2 in the `photon-suite` repository):
+- **The controller decides.** Nothing of ours is ever part of a card or PIN decision, and commands expire: a stale unlock is never carried out.
+- **Never connect to a real door controller or intercom** that the owner has not named. The simulator is the only controller for now.
+- **Leaving is always possible.** Change nothing about lockdown, sign-off or unlocking without reading ARCHITECTURE §7 and §9.6.
+- **CRITICAL modules** (the list is in `api/tests/check_critical.py`) stay at 100% line and branch coverage.
+- **Every table has a row-level security policy, and every route a test that another organization is refused.** Tests fail otherwise.
+- Desktop and phone are equally first-class: look at every changed page at the three sizes.
+
 Layout:
 - `api/`: the cloud (FastAPI): the integrator's routes, the link service, the site document and the compiler, the directory copy, Postgres (Alembic).
-- `web/`: the integrator's and customer's web app (React 19 + Vite, photon-ui vendored, the shared PhotonID sign-in). Dev port 5193.
-- `acap/entry-link/`: the app on the controller (C).
+- `web/`: the integrator's and customer's web app (React 19 + Vite, photon-ui vendored, the shared PhotonID sign-in).
+- `acap/entry-link/`: the app on the controller (C); `acap/vendor/cjson`: cJSON.
 - `sim/`: the Axis controller simulator, with its reference.
 - `contract/`: JSON Schemas, samples and the signing vector.
 - `tests/e2e/`: the end-to-end tests.
 - `scripts/`, `docs/`.
 
-## Tools (the runner loses everything outside /home/connor)
+**Development ports** (they collide with no other Photon product's): API and link **8133**, simulator **8134**, entry-link's intercom endpoint **8135**
+(8742 on a controller), web **5193**. The demo's end-to-end test uses 18701 to 18706 and 18801 to 18806.
+
+## Tools
 
 ```
 python3 -m venv ~/.venvs/photonentry
 ~/.venvs/photonentry/bin/pip install -r api/requirements-dev.txt -r api/requirements-local.txt
 ```
 
-The C build needs gcc, make, the libcurl and OpenSSL headers. The runner has them; they come with the system image. cJSON is vendored
-(`acap/vendor/cjson`).
+The C build needs gcc, make, and the libcurl and OpenSSL headers. cJSON is vendored. The web app needs Node 22.12 or newer (`cd web && npm ci`) and, for the
+check that the copied shell is current, the `photon-ui` repository beside this one.
 
 ## Tests
 
 | What | Command |
 |---|---|
-| Everything, with the 100% gate on the CRITICAL modules | `scripts/test-all.sh` (a throwaway local Postgres on the runner; about three minutes) |
-| The authoritative run | `scripts/test-all.sh --remote`, or `COVERAGE=1 scripts/remote-test.sh` (LXC 800, Postgres 16 in Docker) |
+| Everything, with the 100% gate on the CRITICAL modules | `scripts/test-all.sh` (a throwaway local Postgres from the `pgserver` package) |
+| The authoritative run | `scripts/test-all.sh --remote`, or `COVERAGE=1 scripts/remote-test.sh` (Postgres 16 in Docker on the suite's test host, SSH alias `lxc800`, or `ENTRY_TEST_SSH`) |
 | Python, no database | `~/.venvs/photonentry/bin/python -m pytest -p no:warnings` (from the repo root; the database suite is skipped) |
 | Python with the database | `~/.venvs/photonentry/bin/python scripts/with-local-pg.py -- ~/.venvs/photonentry/bin/python -m pytest -p no:warnings` |
 | One part | `... -m pytest api/tests`, `sim/tests`, `tests/e2e` |
 | entry-link | `make -C acap/entry-link` (host build, `-Werror`) |
 | The web app | `cd web && npx vitest run --coverage` (a ratchet: raise the thresholds, never lower them); `node scripts/screenshots.mjs [name]` shoots every page at 1440×900, 820×1180 and 390×844 into `web/screenshots/` (look at them) |
-| Sign-in against the dev PhotonID | `cd web && VITE_API_URL=https://api.test npx vite build --mode development && node scripts/signin-contract.mjs <dir>` (real PhotonID at 10.10.0.80:8085, the API faked in the browser; needs `~/keys/zitadel-dev-provisioner.pat`; makes one test person and deletes it) |
+| Sign-in against the dev PhotonID | `cd web && VITE_API_URL=https://api.test npx vite build --mode development && node scripts/signin-contract.mjs <dir>` (the development PhotonID on the test host, the API faked in the browser; needs `~/keys/zitadel-dev-provisioner.pat`; makes one test person and deletes it) |
 | photon-ui copies | `node ../photon-ui/scripts/sync-vendored.mjs web/src --css --base --auth` (never edit `web/src/shell`, `ph-auth`, `tokens.css`, `ph-*.css`) |
 | Python packages | `api/requirements.txt` is the list to edit; `scripts/relock.sh` then makes `api/requirements.lock` (every package with its checksum), which is what the images install. Commit both |
 | The contract files | `~/.venvs/photonentry/bin/python scripts/contract.py` writes them; `--check` (run by the tests) fails if they are stale |
@@ -54,7 +67,7 @@ curl "http://127.0.0.1:8135/v1/relay?intercom=<id>&key=<key>"
 `entry-link` prints its claim code. With the full API, an admin claims it with `POST /tenants/{org}/controllers/claim`; with the link alone,
 the tests claim through the store (`store.claim`).
 
-## The suite's addresses, app switcher and home dashboard (2026-11-14)
+## The suite's addresses, app switcher and home dashboard
 
 - **Addresses:** `/org/<org-slug>/…` and `/org/<org-slug>/site/<site-slug>/…` (photon-suite ARCHITECTURE §6). Slugs come only from the
   directory (`tenant.slug`, `former_slugs`, migration 0004); until it has sent one, the organization's id stands in. Old addresses redirect.
@@ -68,8 +81,9 @@ the tests claim through the store (`store.claim`).
 
 ## PhotonVox (docs/VOX.md)
 
-`VOX_API_URL` (default https://api.vox.photonind.com) is where door stations and call records are read. PhotonVox's side is not built:
-`api/tests/db/test_vox.py` has a fake that follows `contract/vox/`, and is the reference until it is.
+`VOX_API_URL` (default https://api.vox.photonind.com) is where door stations and call records are read. `api/tests/db/test_vox.py` uses
+a fake that follows `contract/vox/`; `scripts/vox-dev-check.py` and `api/tests/db/test_vox_dev.py` (skipped unless named) run against a development
+PhotonVox.
 
 ## Conventions
 

@@ -1,4 +1,4 @@
-"""Intercoms (Step 5): Akuvox intercoms at doors, provisioned from PhotonEntry, opening doors through entry-link
+"""Intercoms: Akuvox intercoms at doors, provisioned from PhotonEntry, opening doors through entry-link
 
 Revision ID: 0003
 Revises: 0002

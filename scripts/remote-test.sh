@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The whole suite on LXC 800 (Docker lives there, not on the runner), against Postgres 16 in Docker:
+# The whole suite on the test host (SSH alias lxc800, or ENTRY_TEST_SSH), against Postgres 16 in Docker:
 #   scripts/remote-test.sh [pytest args]            e.g. scripts/remote-test.sh api/tests/db/test_rls_entry.py -x
 #   COVERAGE=1 scripts/remote-test.sh               with branch coverage and the critical-module check
-# Its own folder (/root/entry-test/suite) and Compose project (photonentry-test); takes everything down afterwards. LXC 800 is shared and
+# Its own folder (/root/entry-test/suite) and Compose project (photonentry-test); takes everything down afterwards. The host is shared and
 # short of disk: this never prunes Docker globally (remove the image with `docker image rm photonentry-test-tests` when done for a while).
 set -euo pipefail
 cd "$(dirname "$0")/.."

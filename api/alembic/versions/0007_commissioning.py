@@ -1,4 +1,4 @@
-"""Commissioning (Step 6; ARCHITECTURE §7.2, §7.7): installers' licenses and each door's signed commissioning record
+"""Commissioning (ARCHITECTURE §7.2, §7.7): installers' licenses and each door's signed commissioning record
 
 Revision ID: 0007
 Revises: 0006

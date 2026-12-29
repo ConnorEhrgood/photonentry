@@ -9,7 +9,7 @@ Compiled 2026-11-13 from Axis's public docs only (no sign-up):
 
 Conventions in this file: "verbatim" blocks are copied from the docs (whitespace may differ). Anything marked INFERRED is my reading, not stated in the docs. `[min][max]` cardinalities are from the docs' message tables. The docs show both JSON and SOAP; only JSON is reproduced here.
 
-Cleaned text dumps of every source page are kept next to this file in `txt/` (`*.j.txt` = JSON-only, cleaned) if a detail needs re-checking.
+To re-check a detail, open the source page above; copies of the pages are not kept here.
 
 ## 1. Calling convention
 
