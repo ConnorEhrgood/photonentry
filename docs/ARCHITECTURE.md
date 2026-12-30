@@ -351,7 +351,7 @@ PhotonVox has a staging FusionPBX for H6.
   has been offline for 10 minutes, a change has not reached its doors within 5 (naming the doors), a controller refuses its settings or has a
   clock off by 30 seconds, a door is forced or held open for 5 minutes, or a reader sees 5 wrong PINs within 5 minutes; and whoever may lock
   down when a lockdown or its release is not confirmed within a minute. They are told again when it is over. The same alerts are on the
-  Overview page and in the PhotonConsole feed. Our own outage is not reported as the customer's controllers being offline.
+  Dashboard page and in the PhotonConsole feed. Our own outage is not reported as the customer's controllers being offline.
 - **A replaced controller** is claimed, and the cloud sends it the whole configuration; nothing on site is needed.
 - **Not built:** updating `entry-link` in the field. Planned: signed releases, rolled out by channel (lab → early → stable), with the previous version
   kept (PhotonEdge's release model, on the controller). The doors never depend on it.
@@ -502,7 +502,7 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   - signed;
   - its device key never leaves the controller;
   - each controller can only fetch its own settings;
-  - a controller can be taken out of service in the cloud (Overview, the controller's name). It decides alone, so it first gets **empty settings** (no cards, no
+  - a controller can be taken out of service in the cloud (Dashboard, the controller's name). It decides alone, so it first gets **empty settings** (no cards, no
     unlock schedules) and is out of service once it has them; until then it shows as going out of service (2026-12-22, ENT-5). One that is
     gone or was reset is marked as wiped. Replacing a controller moves its doors to the new one, and each door needs a new sign-off.
 

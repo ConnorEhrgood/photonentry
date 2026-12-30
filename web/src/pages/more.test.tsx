@@ -150,7 +150,7 @@ describe('every template in the wizard', () => {
 })
 
 describe('what needs someone (audit ENT-9)', () => {
-  it('lists the site’s open alerts on the overview, in the site’s time', async () => {
+  it('lists the site’s open alerts on the dashboard, in the site’s time', async () => {
     const alert = { id: 'a1', site_id: 's1', kind: 'offline', severity: 'critical', title: 'Front desk is offline', detail: 'Not heard from since then.', since: '2026-12-22T19:02:00Z' }
     app('/overview', { [`GET ${T}/controllers`]: [], [`GET ${T}/sites/s1/doors`]: [],
       [`GET ${T}/alerts`]: [alert, { ...alert, id: 'a2', kind: 'held_open', severity: 'warning', title: 'Gate is held open' }, { ...alert, id: 'a3', site_id: 's2', title: 'Elsewhere' }] })

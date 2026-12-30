@@ -39,13 +39,13 @@ export function OverviewPage() {
   const [managing, setManaging] = useState<Controller | null>(null)
   const alerts = useLoad(() => api.get<Alert[]>(`/tenants/${current!.id}/alerts`), [api, current?.id])
   if (sites.error || controllers.error) return <ErrorText>{sites.error || controllers.error}</ErrorText>
-  if (!sites.data || !controllers.data) return <Loading what="the overview" />
+  if (!sites.data || !controllers.data) return <Loading what="the dashboard" />
   const needs = (alerts.data ?? []).filter((a) => a.site_id === site?.id)
   const here = controllers.data.filter((c) => c.site_id === site?.id)
   const trouble = here.filter((c) => controllerState(c).tone === 'error').length
   return (
     <>
-      <PageHeader title="Overview">
+      <PageHeader title="Dashboard">
         <SitePicker sites={sites.data} site={site} onPick={pick} />
         {can('entry.config.manage') && site && <Link className="ph-btn" to={path(`/setup?site=${site.id}`)}>Set up this site</Link>}
       </PageHeader>

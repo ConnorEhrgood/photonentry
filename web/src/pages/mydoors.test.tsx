@@ -57,7 +57,7 @@ describe('my doors', () => {
     expect(await screen.findByText(/No doors yet/)).toBeInTheDocument()
   })
 
-  it('an owner keeps the overview as home and has My doors too', async () => {
+  it('an owner keeps the dashboard as home and has My doors too', async () => {
     app('/', { [`GET ${T}/controllers`]: [], [`GET ${T}/sites`]: [] }, meWith({ ...OWNER, capabilities: [...OWNER.capabilities, 'entry.unlock.own'] }))
     expect(await screen.findByRole('link', { name: 'My doors' })).toHaveAttribute('href', '/org/t1/my-doors')
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/org/t1/'))

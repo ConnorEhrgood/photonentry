@@ -112,7 +112,7 @@ describe('setting up an office, start to finish', () => {
 })
 
 describe('the daily pages', () => {
-  it('overview: controllers and what needs attention', async () => {
+  it('dashboard: controllers and what needs attention', async () => {
     app('/overview', {
       [`GET ${T}/controllers`]: [ctl(), ctl({ id: 'c2', name: 'Back', last_seen: null }), ctl({ id: 'c3', name: 'Stale', settings: { latest: 2, applied: 1, error: 'capacity', current: false } })],
       [`GET ${T}/sites/s1/doors`]: DOORS,
@@ -124,12 +124,12 @@ describe('the daily pages', () => {
     expect(screen.getByRole('link', { name: 'Set up this site' })).toHaveAttribute('href', '/org/t1/setup?site=s1')
   })
 
-  it('overview: Photon staff see which controllers are the demo\'s simulated ones', async () => {
+  it('dashboard: Photon staff see which controllers are the demo\'s simulated ones', async () => {
     app('/overview', { [`GET ${T}/controllers`]: [ctl({ simulated: true }), ctl({ id: 'c2', name: 'Back', simulated: false })], [`GET ${T}/sites/s1/doors`]: DOORS })
     expect(await screen.findAllByText('Simulated')).toHaveLength(1)
   })
 
-  it('overview: a wrong clock, and a controller that leaves service with its cards still on it', async () => {
+  it('dashboard: a wrong clock, and a controller that leaves service with its cards still on it', async () => {
     const wrong = { severity: 'critical' as const, text: 'Its clock is 2 hours fast, so it gets no changes, removals or lockdowns' }
     const seen = new Date().toISOString(), old = new Date(Date.now() - 3600_000).toISOString()
     app('/overview', { [`GET ${T}/controllers`]: [ctl({ name: 'Fast', last_seen: old, clock: wrong, health: { clock_refused_at: seen } }),

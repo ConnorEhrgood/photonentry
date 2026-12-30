@@ -27,9 +27,9 @@ const app = (route: string, me = meWith(CEDAR), routes: Record<string, unknown> 
 const where = () => screen.getByTestId('where').textContent
 
 describe('addresses', () => {
-  it('an organization by its slug; its home is the overview', async () => {
+  it('an organization by its slug; its home is the dashboard', async () => {
     app('/org/cedar-works/')
-    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Doors' })).toHaveAttribute('href', '/org/cedar-works/doors')
   })
 
@@ -63,14 +63,14 @@ describe('addresses', () => {
 
   it('a site’s home, and an unknown page inside an organization goes to its home', async () => {
     app('/org/cedar-works/site/cw-annex/')
-    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     app('/org/cedar-works/nothing-here')
-    expect(await screen.findAllByRole('heading', { name: 'Overview' })).not.toHaveLength(0)
+    expect(await screen.findAllByRole('heading', { name: 'Dashboard' })).not.toHaveLength(0)
   })
 
   it('other apps may link in with ?organization=&site=', async () => {
     app('/?organization=t1&site=cw-annex')
-    expect(await screen.findAllByRole('heading', { name: 'Overview' })).not.toHaveLength(0)
+    expect(await screen.findAllByRole('heading', { name: 'Dashboard' })).not.toHaveLength(0)
     expect(where()).toBe('/org/cedar-works/site/cw-annex/')
   })
 
@@ -79,7 +79,7 @@ describe('addresses', () => {
     app('/', meWith(CEDAR, BIRCH))
     expect(await screen.findByRole('heading', { name: 'Customers' })).toBeInTheDocument()
     await user.click(screen.getAllByRole('link', { name: 'Open' })[1])
-    expect(await screen.findAllByRole('heading', { name: 'Overview' })).not.toHaveLength(0)
+    expect(await screen.findAllByRole('heading', { name: 'Dashboard' })).not.toHaveLength(0)
     expect(where()).toBe('/org/birch/overview')
     await user.selectOptions(screen.getByLabelText('Customer'), 't1')
     expect(where()).toBe('/org/cedar-works/overview')

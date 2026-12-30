@@ -33,7 +33,7 @@ export function Layout() {
   // Daily work in the sidebar (DESIGN.md: about eight items at most); what a role cannot use is left out, and the API refuses it anyway.
   const items: (NavItem & { cap?: string })[] = [
     ...(isIntegrator(tenants) ? [{ to: '/customers', label: 'Customers', icon: 'clients' as const }] : []),
-    { to: path('/overview'), label: 'Overview', icon: 'overview', cap: 'entry.view' },
+    { to: path('/overview'), label: 'Dashboard', icon: 'overview', cap: 'entry.view' },
     { to: path('/doors'), label: 'Doors', icon: 'door', cap: 'entry.view' },
     { to: path('/people'), label: 'People', icon: 'people', cap: 'entry.cardholders.view' },
     { to: path('/access'), label: 'Access', icon: 'access', cap: 'entry.view' },
