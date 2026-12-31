@@ -7,7 +7,7 @@ Compiled 2026-11-13 from Axis's public docs only (no sign-up):
 - https://developer.axis.com/acap/how-to-guides/VAPIX-access-for-ACAP-applications/
 - ONVIF Access Control Service Spec and ONVIF Door Control Service Spec PDFs (onvif.org/specs/srv/access/..., /srv/door/...), for event message descriptions.
 
-Conventions in this file: "verbatim" blocks are copied from the docs (whitespace may differ). Anything marked INFERRED is my reading, not stated in the docs. `[min][max]` cardinalities are from the docs' message tables. The docs show both JSON and SOAP; only JSON is reproduced here.
+Conventions in this file: "verbatim" blocks are copied from the docs (whitespace may differ). Anything marked INFERRED is an inference, not stated in the docs. `[min][max]` cardinalities are from the docs' message tables. The docs show both JSON and SOAP; only JSON is reproduced here.
 
 To re-check a detail, open the source page above; copies of the pages are not kept here.
 
@@ -505,7 +505,7 @@ DoorMode event is stateful; initial state dispatched at start-up. Same for door 
 
 Source: https://developer.axis.com/vapix/physical-access-control/access-control-service/
 
-IMPORTANT for the brief: on the A1210/A1610, credentials, access profiles, authentication profiles, access points, areas and the access controller ALL live in this one service at `/vapix/pacs`. There is no separate `axcred` / `/vapix/credential` or `/vapix/accesspolicy` endpoint in Axis's documentation. The ONVIF Credential service (`tcr`), Access Rules service (`tar`) and Schedule service (`tsc`) with `GetCredentials`/`CreateCredential`/`ModifyCredential` etc. are NOT documented for these controllers; the Axis equivalents are `pacsaxis:SetCredential` etc. and `axsch:` (see section 6). "Extended" credential variants (ONVIF `tcr:...WithExtension`) do not appear anywhere in the Axis docs.
+IMPORTANT: on the A1210/A1610, credentials, access profiles, authentication profiles, access points, areas and the access controller ALL live in this one service at `/vapix/pacs`. There is no separate `axcred` / `/vapix/credential` or `/vapix/accesspolicy` endpoint in Axis's documentation. The ONVIF Credential service (`tcr`), Access Rules service (`tar`) and Schedule service (`tsc`) with `GetCredentials`/`CreateCredential`/`ModifyCredential` etc. are NOT documented for these controllers; the Axis equivalents are `pacsaxis:SetCredential` etc. and `axsch:` (see section 6). "Extended" credential variants (ONVIF `tcr:...WithExtension`) do not appear anywhere in the Axis docs.
 
 Namespaces:
 - `tac` = `http://www.onvif.org/ver10/accesscontrol/wsdl`
@@ -740,7 +740,7 @@ Anti-passback AccessPoint example (verbatim):
 ### 3.4 Area
 `AreaInfo` (tac): `token`, `Name`, `Description`?. `Area` (pacsaxis): `token`, `Name`, `Attribute`, `Description`?, `Extension`?. Methods `tac:GetAreaInfoList`, `tac:GetAreaInfo`, `pacsaxis:GetAreaList`, `GetArea`, `SetArea` (response `Token` list), `RemoveArea`. APB needs Areas created and referenced in AccessPoint `AreaFrom`/`AreaTo`.
 
-### 3.5 Credential (pacsaxis) - section 3 of the brief
+### 3.5 Credential (pacsaxis)
 `Credential` fields:
 - `token` (required)
 - `UserToken` (optional; links to axudb User)
@@ -1906,7 +1906,7 @@ Methods: `GetIoAssignmentList`, `GetIoUserInfoList`, `GetIoInfoList`, `SetIoAssi
 - Priorities: default PriorityConfiguration (`Standard`, single level) so manual actions, schedules and access all override each other (a manual unlock lasts until the next schedule transition).
 - `standard_always` must exist and stay "always".
 
-### 10.5 Not covered by Axis docs (relevant to the brief)
+### 10.5 Not covered by Axis docs (relevant to the simulator)
 - ONVIF Credential service (`tcr`: GetCredentials, CreateCredential, ModifyCredential, SetCredential, CredentialIdentifier, `*WithExtension`), ONVIF Access Rules (`tar`: AccessProfile with AccessPolicy {ScheduleToken, Entity, EntityType}), ONVIF Schedule service (`tsc`: SpecialDayGroup, SpecialDays, GetScheduleState) are NOT documented for A1210/A1610 in Axis's PACS docs. The Axis model differs: credential fields `IdData` (Name/Value) instead of ONVIF `CredentialIdentifier` (Type/ExemptedFromAuthentication/Value); `CredentialAccessProfile.AccessProfile` instead of `AccessProfileToken`; Axis schedules use `ExceptionScheduleDefinition` instead of SpecialDays. Whether the controllers additionally expose ONVIF Profile A/C `tcr`/`tar`/`tsc` services over SOAP is not stated (INFERRED: possibly on newer firmware; out of scope here).
 - No documented user-facing "door" GetDoorList pagination limit / MaxLimit value. INFERRED sensible MaxLimit: 1000 (matches FetchEvents).
 - No documented HTTP status codes for JSON faults.

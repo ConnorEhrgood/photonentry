@@ -4,8 +4,7 @@ Cloud access control with video intercom, for integrators who install it at thei
 alone who gets in. It takes its settings (people, cards, PINs, schedules) from the cloud through `entry-link`, our program on the controller, and sends its
 events back. Akuvox intercoms ring the customer's phones through PhotonVox, and whoever answers can open the door. People sign in with PhotonID.
 
-Where PhotonEntry sits among the Photon products, and the rules for all of them: `ARCHITECTURE.md` in the `photon-suite` repository. The product was first called
-PhotonAccess, so a local folder may still be named `photonaccess`; the repository is `photonentry`.
+Where PhotonEntry sits among the Photon products, and the rules for all of them: `ARCHITECTURE.md` in the `photon-suite` repository.
 
 ## State
 

@@ -10,14 +10,7 @@ What the product is and what is built: [README](../README.md). The design: [ARCH
 - **Every table has a row-level security policy, and every route a test that another organization is refused.** Tests fail otherwise.
 - Desktop and phone are equally first-class: look at every changed page at the three sizes.
 
-Layout:
-- `api/`: the cloud (FastAPI): the integrator's routes, the link service, the site document and the compiler, the directory copy, Postgres (Alembic).
-- `web/`: the integrator's and customer's web app (React 19 + Vite, photon-ui vendored, the shared PhotonID sign-in).
-- `acap/entry-link/`: the app on the controller (C); `acap/vendor/cjson`: cJSON.
-- `sim/`: the Axis controller simulator, with its reference.
-- `contract/`: JSON Schemas, samples and the signing vector.
-- `tests/e2e/`: the end-to-end tests.
-- `scripts/`, `docs/`.
+The folders: [README](../README.md#layout).
 
 **Development ports** (they collide with no other Photon product's): API and link **8133**, simulator **8134**, entry-link's intercom endpoint **8135**
 (8742 on a controller), web **5193**. The demo's end-to-end test uses 18701 to 18706 and 18801 to 18806.

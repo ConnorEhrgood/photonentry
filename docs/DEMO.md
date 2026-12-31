@@ -84,11 +84,13 @@ The intercoms' events in the history (call started, opened from the intercom, ca
 
 | Command | What it does |
 |---|---|
+| `scripts/demo.sh build <sim> [<commit>]` | Ships a commit (default `origin/main`) to the demo host and builds the `photonentry-demo` image there |
 | `scripts/demo.sh seed <sim> <entry>` | Starts the demo project afresh. Waits for its claim codes. Pipes them into `seed`, which removes any earlier demo data first, then sets everything up and waits until every controller has applied its settings. Pipes `seed`'s roster (which cards, doors and intercoms to drive) back to the demo container, which writes the history and goes live |
 | `scripts/demo.sh reset <sim> <entry>` | `remove`, then `seed`: a clean demo with a fresh 30-day history |
 | `scripts/demo.sh remove <sim> <entry>` | Stops the demo project, deletes its volumes and runs `remove` |
+| `scripts/demo.sh status <sim> <entry>` | Shows the demo containers and what the cloud holds for the demo organization |
 
-All three are idempotent.
+`seed`, `reset` and `remove` are idempotent.
 
 **The demo flag:**
 

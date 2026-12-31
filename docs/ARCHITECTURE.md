@@ -15,22 +15,21 @@ References like ENT-1 and PID-12 are findings of the security audits of 2026-11-
 managed in one place. Every door event comes with its clip. The intercom rings the customer's phones. **Every door controller is autonomous**
 and keeps working when everything above it is gone.
 
-**Direction (decided 2026-11-13):**
-- Each door controller is as autonomous as possible and only takes updated access settings from the cloud.
-- The name is **PhotonEntry**; the GitHub repository is `photonentry`. The earlier name PhotonAccess survives only in local folder names.
-- Operations are in **PA, OH and WV** only, for now.
-- **Akuvox** is the default intercom (Chinese vendors are fine for most customers), with Axis and 2N as options.
-- The **Axis** controllers are good options. Ideally there is no PhotonEdge requirement per site; the PhotonEdge stays optional, for
-  cameras and other on-site work.
-
-**Working assumptions (2026-11-13):**
-- **The build runs without hardware**, against a simulator of the Axis access-control API made from Axis's public documentation
+**Ground rules (decided 2026-11-13):**
+- **Each door controller is as autonomous as possible** and only takes updated access settings from the cloud.
+- **No site needs a PhotonEdge.** It stays optional, for cameras and other on-site work.
+- **Controllers are Axis. Intercoms are Akuvox by default**, with Axis and 2N as options for a customer who does not want a Chinese vendor.
+- **Operations are in Pennsylvania, Ohio and West Virginia** only, for now.
+- **`entry-link` connects out on its own.** Axis's cloud (O3C) is avoided and kept only as a documented fallback.
+- **The software is built without hardware**, against a simulator of the Axis access-control API made from Axis's public documentation
   ([SIMULATOR.md](SIMULATOR.md)); the bench tests in §3.6 wait for hardware.
-- **Assume the latest AXIS OS lets a third-party app use the access-control API.** (§3.2's firmware-track question becomes a bench check, not a blocker.)
-- **`entry-link` does not affect the UL 294 listing**: the working assumption.
-- **Avoid Axis's cloud (O3C).** `entry-link` connects out on its own. O3C is kept only as a documented fallback.
 - **Akuvox comes from Nelly's Security and SS&Si**, distributors Photon buys from.
-- **No contact with Axis or Akuvox for now.** The axis.com account for app signing is a later step, for when `entry-link` is ready to sign.
+- **Contact with Axis or Akuvox, including the axis.com account for app signing, waits for the owner's go-ahead** (GATE S,
+  [OPEN-WORK.md](OPEN-WORK.md)).
+
+**Assumed until verified:**
+- The latest AXIS OS lets a third-party app use the access-control API (§3.2's firmware track is a bench check).
+- `entry-link` does not affect the controller's UL 294 listing (§7.1).
 
 **Build decisions (2026-11-13):**
 - **The link is HTTPS long-polling, not a WebSocket.** `entry-link` is C on the controller; with libcurl alone (in the ACAP SDK) a held
@@ -730,13 +729,7 @@ Console offers **no door actions**: an automation must never open a door. **Stat
     provisioning);
   - directory key `entry`; database owner `photonentry`, roles `entry_app` and `entry_system`; scope `entry:read`; header
     `X-PhotonEntry-Signature`.
-- **Repo:**
-  - `api/` (FastAPI, Alembic, tests);
-  - `acap/` (`entry-link`, C; so far only the PC build for the tests);
-  - `sim/` (the Axis access-control API simulator, from Axis's public documentation);
-  - `web/`;
-  - `contract/` (compiled settings, link protocol, Guard and Vox payloads, templates, the directory's summary);
-  - `docs/`.
+- **Repo:** `photonentry`; its folders are listed in the [README](../README.md#layout).
 - **`entry-link` signing key** (does not exist yet): a release key kept like PhotonBoard's, with two copies apart from the working one. The Axis signing
   account is to be Photon's, held by the owner.
 

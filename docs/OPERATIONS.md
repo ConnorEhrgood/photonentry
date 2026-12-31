@@ -108,7 +108,8 @@ the template's values are production's, and a worker started with them asks the 
   app's `/pass/<token>`) are in their URLs. The API cuts them out of its log lines (`app/obs.py redact`). The host Caddy's access log, if the host turns it on, would hold them too: check at the first deploy, and leave it off for
   `prov.` and `/pass/`, or redact there.
 
-- In `.env` (mode 600) on the host, and (O1) encrypted in git with sops + age. Never printed, never logged.
+- In `.env` (mode 600) on the host. Never printed, never logged. The suite standard also keeps them encrypted in git with sops + age (`OPERATIONS.md`
+  Part 2 in `photon-suite`); that is not set up for PhotonEntry.
 - **`SECRETS_KEY`** (its copy outside the server: §4): add a new key first in the list (the old one stays to decrypt), deploy; re-seal is a later, separate job.
 - **The directory's product credential and notice secret:** issued by the PhotonID directory; rotate there, then `.env`, then restart the worker.
 - **Database logins:** the first migration sets them from `.env`; to rotate, `ALTER ROLE … PASSWORD` as the owner, then `.env`, then restart.
