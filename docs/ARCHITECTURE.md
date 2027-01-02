@@ -12,7 +12,7 @@ PhotonVox and PhotonGuard designs: Vox's phone systems and app, Guard's events, 
 References like ENT-1 and PID-12 are findings of the security audits of 2026-11-17 and 2026-12-22, kept as names for the rules that came out of them.
 
 **The product:** cloud access control with video intercom for integrators. Doors, readers, credentials, schedules and visitor passes are
-managed in one place. Every door event comes with its clip. The intercom rings the customer's phones. **Every door controller is autonomous**
+managed in one place. Every door event comes with its clip. The intercom rings people's phones and computers. **Every door controller is autonomous**
 and keeps working when everything above it is gone.
 
 **Ground rules (decided 2026-11-13):**
@@ -55,11 +55,11 @@ thing is built: §12 says what is. What is still open is in [OPEN-WORK.md](OPEN-
 | 6 | **PhotonEntry is the source of truth.** Settings are compiled into the controller's model (VAPIX access-control services). Edits made elsewhere are reported and replaced | The same rule as Vox decision 5 | 6 |
 | 7 | **Intercoms: Akuvox by default**, with Axis and 2N as options; **bought from Nelly's Security and SS&Si**. **Decided.** Akuvox's cloud, SmartPlus, is not used: Akuvox settings come from our cloud through Akuvox's auto-provisioning | No per-door Akuvox fees and no lock-in. Auto-provisioning is outbound, so it works without a box | 3.4 |
 | 8 | **The Akuvox intercom can act as the card reader** for an Axis door, by Wiegand output (34-bit). Its own card check and relay are off, so **the Axis controller decides and drives the lock, with one audit trail**. **Not** on doors that need a listed system (special locking): there, a UL-verified reader (Axis A4120-E or HID Signo 20) is fitted, and the intercom only takes calls | See §3.4. The Axis listing names its verified readers, and Akuvox is not one | 3.4 |
-| 9 | **Unlock from a call goes through the Axis controller, never through the intercom's relay.** The person answering presses the door's code. The Akuvox "web relay" calls `entry-link` on the controller over the LAN. `entry-link` asks the controller to open the door, and the audit entry names the person from Vox's call record. The PhotonVox app's Unlock button (R2) takes the cloud path | Works with the internet down. An intercom torn off the wall opens nothing. One audit trail | 3.4, 9.2 |
+| 9 | **Unlock from a call goes through the Axis controller, never through the intercom's relay.** The person answering presses the door's code. The Akuvox "web relay" calls `entry-link` on the controller over the LAN. `entry-link` asks the controller to open the door, and the audit entry names the person from Vox's call record. The Unlock button of a door call in an app or the web app takes the cloud path (not built, §9.7) | Works with the internet down. An intercom torn off the wall opens nothing. One audit trail | 3.4, 9.2 |
 | 10 | **Cardholders are PhotonEntry's own records**, optionally linked to a PhotonID person. Credentials belong to the cardholder | Issuing 200 badges must not mean 200 invitations (as Vox decision 15) | 8 |
 | 11 | **Roles: owner, admin, operator, viewer**, and door user (decision 25). All but owner can be limited to sites. Remote unlock, lockdown, issuing credentials and unlocking every door at once are sensitive capabilities | The same shape as Guard. These are what partner privacy controls must be able to gate (suite §5) | 7.3, 8 |
-| 12 | **Intercom calls go through PhotonVox.** The door station is a Vox **door station** extension, and its call flow is a Vox outcome | One phone system for the customer, following its hours and holidays | 9.2 |
-| 13 | **Intercom video:** at a site with a PhotonEdge, the intercom camera is a Guard camera and the PhotonVox app shows Guard's live view. At a site without one, the video travels over SIP through Vox (bench test H6). Live view is included with PhotonEntry; recording needs a Guard plan | No box required. The best path is used where a PhotonEdge already exists | 9.1, 9.2 |
+| 12 | **Door calls are PhotonEntry's own and need no phone system**: the intercom rings the Photon app and the web app, with video, talk and Unlock (**not built**). **A phone system is an addition**: PhotonVox (the door station is a Vox extension, its call flow a Vox outcome), or any other SIP phone system, by an account typed in | Every customer gets the same door calls, also one without PhotonVox. PhotonVox adds desk phones, hours and call flows | 9.2, 9.7 |
+| 13 | **Intercom video:** at a site with a PhotonEdge, the intercom camera is a Guard camera and the door call shows Guard's live view. At a site without one, the video travels with the call (§9.7; over SIP through Vox to its phones, bench test H6). Live view is included with PhotonEntry; recording needs a Guard plan | No box required. The best path is used where a PhotonEdge already exists | 9.1, 9.2, 9.7 |
 | 14 | **Door events go to Guard**: as events on bindings with their clips. **Forced and held-open doors open Guard incidents** (a new incident source, `access`) | Guard's ingest and incidents do this already. Axis reports forced and held-open doors itself | 9.1 |
 | 15 | **Fire alarm release is hardwired, never in software.** PhotonEntry reports it and offers no override | Codes and AHJ practice | 7 |
 | 16 | **A door enters service only after a signed commissioning record**: lock type, egress hardware, fire release tested, REX and door contact checked, the AHJ reference, and **the licensed installer** (WV low-voltage license number; Ohio fire-protection certification for a fire tie-in) | Puts the integrator's responsibility on record (§7.7) | 7.2 |
@@ -84,7 +84,7 @@ thing is built: §12 says what is. What is still open is in [OPEN-WORK.md](OPEN-
 | **door** | `door` | One opening with a lock (a door, gate or turnstile), at a site |
 | **reader** | `reader` | Where a credential is presented: an OSDP or Wiegand reader, or an intercom acting as one |
 | **controller** | `controller`, `kind` `axis` (later `suprema`, `unifi`) | The listed device that decides and drives the lock |
-| **intercom** | `door_station` | Call button, camera and speaker at a door; a Vox extension; optionally a reader; a Guard camera where a PhotonEdge exists |
+| **intercom** | `door_station` | Call button, camera and speaker at a door; a Vox extension where the customer has PhotonVox; optionally a reader; a Guard camera where a PhotonEdge exists |
 | (never shown) | `entry-link` | Our app running on each Axis controller: settings in, events out, remote commands |
 | **cardholder** | `cardholder` | A person who can open doors; not necessarily someone who signs in |
 | **credential** | `credential`, `kind` `card` / `pin` / `qr` / `mobile` | What a cardholder presents (`mobile` = app unlock over the network) |
@@ -118,7 +118,7 @@ primary user; the customer's admin, front desk and staff come second.
 |---|---|
 | Tenancy in every table, RLS on | `tenant_id` (directory organization id) everywhere, and a tenant-isolation test for every route |
 | PhotonID says who; products decide what | A read-only copy of the directory (notify, then pull); cardholders are PhotonEntry's own (decision 10) |
-| **Devices talk only outbound** | `entry-link` dials out (HTTPS, port 443). Intercoms pull their settings and register to Vox outbound. Nothing at a site listens on the internet |
+| **Devices talk only outbound** | `entry-link` dials out (HTTPS, port 443). Intercoms pull their settings and register outbound to what carries their calls (§9.7). Nothing at a site listens on the internet |
 | Device credentials are their own namespace | Each controller's `entry-link` has its own key made on the device; one revocation per controller |
 | **Site autonomy** | **Absolute for doors** (decision 5) |
 | Two timestamps | Every door event keeps the controller's time and ingest time. The controller's clock is compared with ours at every sync: a warning from 5 seconds, critical from 30; refused from 5 minutes (`app/clocks.py`) |
@@ -252,7 +252,7 @@ controller. OSDP works only on some models and is untested with third-party cont
   - **Record:** Claroty's 13 CVEs on the E11 (2023); S539 CVEs published 2025-12; default admin/admin; MD5 Digest on the API; "high security
     mode" only after a factory reset; and between Akuvox devices, a shared default OSDP key if none is set.
   - **Mitigations:**
-    - the intercom VLAN reaches only the Axis controller, Vox's SIP and media addresses, our provisioning address and NTP;
+    - the intercom VLAN reaches only the Axis controller, the SIP and media addresses of what carries its calls (§9.7), our provisioning address and NTP;
     - random passwords set by provisioning;
     - firmware pinned to a version we have tested.
   - **Akuvox's FCC and NDAA standing:** not on the FCC covered list; a Section 889 statement from about 2022; very likely not TAA compliant.
@@ -282,6 +282,7 @@ Axis tells integrators to use the VAPIX track; switching needs a factory reset. 
 | H12 | **Leaving during a lockdown** (sim/reference/AXIS-LOCKDOWN.md §3, 6 to 11): exit button on the controller's REX input, exit button that cuts the power, lever; strike and maglock; a lockdown and a release sent twice; the emergency override; an unlock schedule that ends during the lockdown; a restart and a power cut during it | Written down per lock and exit type; no lockdown on any door where leaving failed |
 | H13 | **The clock** (sim/reference/AXIS-TIME.md): the factory time zone and time servers; the site's zone set by `entry-link`; both daylight-saving changes; a holiday; no time server; the clock wrong by 1, 5 and 60 minutes | Doors unlock at the site's hours; a wrong clock shows in the app within a minute |
 | H14 | **Taking away**: an unlock schedule, and a door, removed during open hours; a schedule still in use removed; a controller taken out of service | The door locks; cards are gone whatever the controller refuses |
+| H17 | **Door calls without PhotonVox** (§9.7): one press calls two SIP accounts at once, or one account that passes the call on; H.264 and two-way sound from the intercom to a browser over WebRTC; `#` through another SIP phone system | How one press reaches both is written down; picture and sound in a browser |
 | H11 | UL Product iQ: A1210 and A1610 listings and their conditions; the -B variants | Written down |
 
 **The bench kit (nothing is bought):**
@@ -322,6 +323,7 @@ PhotonVox has a staging FusionPBX for H6.
 | **entry-worker** | Keeps the directory copy current; sends removals, lockdowns and their releases again until they have arrived; alerts and lockdown mail (Postmark); door events to Guard; PhotonVox's SIP accounts and who answered; trims the demo's events (`api/app/worker.py`) | Python, same image as the API |
 | **entry-web** | The integrator's and customer's app, including the phone unlock page; desktop and phone equally first-class | React 19 + Vite + `@photon/ui` |
 | **entry-link** (on the controller) | Applies settings, buffers and sends events, carries commands, receives the intercom's web relay | C. Built for a PC only so far; on the controller an ACAP Native SDK app, signed (not packaged yet) |
+| **Door-call service** | Takes the intercom's call and connects it to the Photon app and the web app (§9.7). **Not built** | Not chosen |
 | **entry-agent** (optional) | The same protocol on a PhotonEdge, for controllers that cannot host `entry-link` (UniFi, R2). Not built | Go, PhotonEdge service |
 
 ---
@@ -332,7 +334,7 @@ PhotonVox has a staging FusionPBX for H6.
 |---|---|---|---|---|---|
 | Nothing | Normal | At the door in seconds | 1–3 s | Works | Live |
 | **Cloud** | **Normal** | Wait; nothing lost | No | **Works** (LAN path) | Buffered by `entry-link`, sent later with source time |
-| **Uplink** | **Normal** | Wait | No | **Works** if the intercom still reaches Vox; otherwise no call | Buffered |
+| **Uplink** | **Normal** | Wait | No | **Works** if the intercom still reaches the phone system; otherwise no call. No door calls in the apps (§9.7) | Buffered |
 | **`entry-link`** (crashed, updating) | **Normal**: the controller decides alone | Wait | No | No: use a credential | Kept in the controller's event log (the last 30,000); backfilled when it returns |
 | **Controller power** | Battery or listed supply backup, then each lock goes to its **wired** state | — | — | — | Gap |
 
@@ -487,7 +489,7 @@ privacy controls when they exist (suite §5). Until then, every remote action by
   - `entry-link`: out to `link.entry.photonind.com`;
   - the controller itself: NTP (UDP 123) to its time server, `time.cloudflare.com` and `time.nist.gov` unless the network offers one. Without
     the right time its schedules are wrong, and more than five minutes off the link refuses it;
-  - intercoms: to `entry-link`'s port on their door's controller, Vox, our provisioning address and NTP. Not to each other, not to anything else.
+  - intercoms: to `entry-link`'s port on their door's controller, what carries their calls (§9.7), our provisioning address and NTP. Not to each other, not to anything else.
 - **The key that opens the door from a call crosses that network unencrypted** (`http://<controller>/v1/relay?…&key=…`; audits ENT-B-2). Whoever
   listens there can open that door. Until the bench shows that Akuvox's web relay does HTTPS (H8), the network of their own is the protection:
   the installer confirms it on the intercom, which says "Network not confirmed" until then. `entry-link` opens only within two minutes of a call
@@ -587,8 +589,7 @@ incidents and door bindings are not built, so no event has ever reached it.
 - **Unlock from a call:**
   - **Desk phones, R1:** the code, through Akuvox's web relay to `entry-link` (decision 9). The audit entry names the answering extension's
     user from Vox's call record.
-  - **The PhotonVox app, R2:** an **Unlock** button. It goes from the app to `entry-api` (the user's session and the call id), which checks
-    `entry.door.unlock`, then to `entry-link`.
+  - **The PhotonVox app, R2:** an **Unlock** button, by the same path as in the Photon app (§9.7).
 - **Video:**
   - **Sites with a PhotonEdge:** Guard's peer-to-peer live view in the app as the call rings.
   - **Sites without one:** H.264 over SIP through Vox to the app and to video desk phones, if H6 shows it works through ring groups.
@@ -644,6 +645,35 @@ Console offers **no door actions**: an automation must never open a door. **Stat
 - **Emergency alerts** (suite idea, not designed): a lockdown publishes an emergency event that Vox (paging, call lists), Board (messages on
   signs), Guard (incident, bookmarks) and Console can act on. It needs a suite design (§14).
 
+### 9.7 Door calls, with or without PhotonVox
+
+**State:** designed, **not built**. What works in the code today is a call through a phone system: PhotonVox (§9.2), or another one whose SIP account an
+admin types in on the intercom's page. Neither has been tried with a real intercom.
+
+**The same door call for every customer.** Somebody presses the button, and the people on that door's list are called in the Photon app and the web app. They
+see the visitor, talk, and press Unlock.
+
+- **Who is called, and when,** is set in PhotonEntry, per door: people, and the site's schedules.
+- **Unlock** goes from the signed-in person to `entry-api`, which checks `entry.door.unlock`, then to `entry-link` and the controller. The audit entry
+  names the person with no call record needed.
+- **Video:** PhotonGuard's live view where the intercom is a Guard camera (decision 13); otherwise it travels with the call.
+- **The door-call service** takes the intercom's SIP call and connects it to browsers and the app over WebRTC. It is one more service that has to be
+  up, and it carries the media when a direct connection is not possible. It stores no sound or picture.
+- **The app shows an ordinary notification first;** opening it joins the call. Ringing like a phone call needs native call support (CallKit and VoIP
+  pushes on an iPhone), which the Photon app does not have. That is a later step.
+- **It needs the internet at the site.** Without it nobody is called in the apps. Cards, PINs and passes work as always (§5).
+
+**A phone system is an addition:**
+
+| The customer has | What rings | How the door opens | Who opened it |
+|---|---|---|---|
+| **No phone system** | The Photon app and the web app | Unlock button | The signed-in person |
+| **PhotonVox** | The same, and Vox's phones by its call flow and hours | Unlock button, or `#` on a phone | The signed-in person, or the name from Vox's call record |
+| **Another SIP phone system** | The same, and its phones | Unlock button, or `#` if that system passes it on as RFC 2833 | The signed-in person; for `#` only "from the intercom" |
+
+**To settle before building** ([OPEN-WORK.md](OPEN-WORK.md) §4): how one press reaches both the door-call service and a phone system, what the service
+runs on, and whether being on a door's list is enough to open it during a call.
+
 ---
 
 ## 10. Product shape
@@ -681,7 +711,8 @@ Console offers **no door actions**: an automation must never open a door. **Stat
   the account app (the photonid repository).
   - Sign in with PhotonID, then **Unlock** on the doors you may open.
   - The path is cloud → `entry-link`, 1–3 s. The phone and the site must both be online.
-- **The PhotonVox app (R2):** door calls with video and Unlock, and the same door list.
+- **Door calls (R1, not built):** the Photon app and the web app ring, with video, talk and Unlock, with or without PhotonVox (§9.7).
+- **The PhotonVox app (R2):** the same door calls for PhotonVox's users, and the same door list.
 - **Guest:** the pass in an email or text, shown to the intercom.
   - **Built (2026-11-14):** a pass (front desk, `entry.visitors.manage`) in one access group an admin opened to visitors, for up to 31 days,
     with a 6-digit PIN and a 32-bit card number; the visitor's own page at a link (no sign-in) shows where, when and the PIN; emailed through
@@ -711,7 +742,7 @@ Console offers **no door actions**: an automation must never open a door. **Stat
 
 | Release | Contents |
 |---|---|
-| **R1** | **Axis controllers with `entry-link` (no box)**; Akuvox intercoms as readers and door stations with provisioning, calls through Vox and unlock from a call; site wizard, templates, bulk import; cardholders, cards, PIN, access groups, schedules, holidays; visitor QR and PIN; commissioning with licenses; Guard events, clips and access incidents; phone unlock page; lockdown (app and hardwired); audit and export; Console feed |
+| **R1** | **Axis controllers with `entry-link` (no box)**; Akuvox intercoms as readers and door stations with provisioning; door calls with video and Unlock in the Photon app and the web app; calls through PhotonVox or another SIP phone system, and unlock from them; site wizard, templates, bulk import; cardholders, cards, PIN, access groups, schedules, holidays; visitor QR and PIN; commissioning with licenses; Guard events, clips and access incidents; phone unlock page; lockdown (app and hardwired); audit and export; Console feed |
 | **R2** | The PhotonVox app: door calls with video and Unlock. UniFi Access sites through `entry-agent` on a PhotonEdge. Suprema if needed. 2N and Axis intercoms. Lockdown from Vox and Guard. Texted passes. SCIM. Metering |
 | **R3** | Mobile tap and Wallet credentials; emergency alerts across the suite; elevators; anti-passback and occupancy; multifamily (resident app, property-management sync); Mercury if a customer requires it; billing |
 
@@ -754,7 +785,7 @@ Built means: in this repository, and tested against the simulator, fakes and (on
 | Events to PhotonGuard, the PhotonConsole feed, the home dashboard's summary (PhotonEntry's side) | `api/app/guard.py`, `api/app/consolefeed.py`, `api/app/summary.py` |
 | The demo organization | [DEMO.md](DEMO.md) |
 
-**Not built:** the ACAP package for the controller (there is a manifest; the app does not read its parameter or the D-Bus service account yet) and its
+**Not built:** door calls in the Photon app and the web app, with their video (§9.7); the ACAP package for the controller (there is a manifest; the app does not read its parameter or the D-Bus service account yet) and its
 updates in the field; responders and the wired panic input; unlocking every door at once; a retention period, a PDF export; reminders before a
 license expires; pairing links for people without an account; texted passes; SCIM; `entry-agent` and UniFi; 2N and Axis intercoms; mobile
 credentials; metering and billing.
@@ -776,6 +807,7 @@ As of 2026-12-29, read in their repositories:
 - **PhotonConsole:** a PhotonEntry data source that reads `GET /integrations/console/v1/doors`.
 - **PhotonID directory:** `entry` made available in the catalog, with its product credential and notice secret, at the first deploy.
 - **PhotonVox:** the lockdown feature code, and the app's door-call screen. Door stations and call records are built ([VOX.md](VOX.md)).
+- **The Photon app:** PhotonEntry's pages, and the door-call screen (§9.7). Notifications go through the PhotonID directory, as for every product.
 - **PhotonEdge:** `entry-agent` as an optional service (UniFi, R2).
 - **Suite topics to design:** a shared **site calendar** (Vox and Entry); **emergency alerts** (Entry, Vox, Board, Guard); a **suite release-key list**
   that includes `entry-link`'s signing key.

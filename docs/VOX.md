@@ -1,6 +1,6 @@
 # PhotonEntry and PhotonVox: door stations and call records
 
-How an intercom's calls go through PhotonVox (ARCHITECTURE §9.2). The contract: `contract/vox/` (schemas and samples).
+How an intercom's calls go through PhotonVox (ARCHITECTURE §9.2), for customers who have it. PhotonEntry does not need PhotonVox: §9.7. The contract: `contract/vox/` (schemas and samples).
 
 **State:**
 - **PhotonEntry's side:** built, tested against a fake that follows `contract/vox/`. Not deployed.

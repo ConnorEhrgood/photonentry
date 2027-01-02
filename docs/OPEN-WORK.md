@@ -27,7 +27,7 @@ Three gates are named in the code and in other repositories:
 
 ## 2. The bench (GATE H)
 
-The tests are H1 to H14 in ARCHITECTURE §3.6; the probes in detail are in `sim/reference/` (`AXIS-LOCKDOWN.md` §3, `AXIS-TIME.md`, `AKUVOX-AUTOP.md` §6)
+The tests are the H rows in ARCHITECTURE §3.6; the probes in detail are in `sim/reference/` (`AXIS-LOCKDOWN.md` §3, `AXIS-TIME.md`, `AKUVOX-AUTOP.md` §6)
 and in [SIMULATOR.md](SIMULATOR.md), "Choices Axis does not document". **Leaving during a lockdown comes first** (H12).
 
 Write each result into a new `SPIKES.md` in this folder, with the firmware version. **Where the real controller differs from the simulator, change the
@@ -93,6 +93,9 @@ Then a pilot site in Pennsylvania, Ohio or West Virginia with a licensed install
 | Lockdown at doors with a magnetic lock | left alone (`LOCKDOWN_MAGLOCKS=false`); needs the bench | ARCHITECTURE §7.1 |
 | The price per door | nothing decided, no billing | ARCHITECTURE §10.3 |
 | Live view of an intercom without a PhotonGuard recording plan | proposed: included | ARCHITECTURE decision 13 |
+| Door calls: how one press reaches both the door-call service and a phone system | open; two SIP accounts on the intercom, or the service passes the call on (bench H17) | ARCHITECTURE §9.7 |
+| Door calls: what the door-call service runs on, and where | open | ARCHITECTURE §9.7 |
+| Door calls: who may open the door during a call | proposed: whoever has `entry.door.unlock`; open whether being on the door's list is enough (residents) | ARCHITECTURE §9.7 |
 | UniFi Access sites in R2, or not at all | proposed: R2, with a PhotonEdge | ARCHITECTURE §10.4 |
 | Who installs in West Virginia (SP-LV license) and does fire tie-ins in Ohio (State Fire Marshal certification); who drafts the partner agreement; whether Photon's liability insurance covers door products | open | ARCHITECTURE §7.7 |
 

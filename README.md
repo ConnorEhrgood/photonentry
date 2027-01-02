@@ -2,7 +2,8 @@
 
 Cloud access control with video intercom, for integrators who install it at their customers. Each door is run by an Axis network door controller that decides
 alone who gets in. It takes its settings (people, cards, PINs, schedules) from the cloud through `entry-link`, our program on the controller, and sends its
-events back. Akuvox intercoms ring the customer's phones through PhotonVox, and whoever answers can open the door. People sign in with PhotonID.
+events back. Akuvox intercoms ring the customer's phones through PhotonVox or another SIP phone system, and whoever answers can open the door. Door calls in
+the Photon app and the web app, which need no phone system, are designed and not built. People sign in with PhotonID.
 
 Where PhotonEntry sits among the Photon products, and the rules for all of them: `ARCHITECTURE.md` in the `photon-suite` repository.
 
@@ -19,6 +20,7 @@ tests are done. **Connect no real door before every line of [OPEN-WORK.md](docs/
 | Doors, lockdown, sign-off, removals, clock | Built; proven on the simulator only | The simulator is our reading of Axis's documents; its guesses are listed in [SIMULATOR.md](docs/SIMULATOR.md) |
 | Akuvox intercoms | Built; no intercom has ever fetched its settings | Tests against a stand-in; the keys come from public documents |
 | PhotonVox: door stations, who answered | Built on both sides | Seen working once against a development PhotonVox (2026-11-14), with a simulated call |
+| Door calls in the Photon app and the web app, with video | **Not built** | Designed: [ARCHITECTURE.md](docs/ARCHITECTURE.md) §9.7 |
 | PhotonGuard events, PhotonConsole feed | Built on this side only | Tests against fakes; the other sides are not built |
 | PhotonID sign-in and directory | Built. The directory does not offer PhotonEntry yet | Sign-in tried against the development PhotonID (2026-11-13); the directory only as a fake |
 | Images, compose file, deploy script | Prepared | The stack started once on a test host (2026-11-14); the deploy script only in its own test |
